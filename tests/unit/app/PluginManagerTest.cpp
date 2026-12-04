@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "PluginManager.h"
+
+#include <gtest/gtest.h>
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QTemporaryDir>
+#include <QtNetwork/QHostAddress>
+#include <QtNetwork/QTcpServer>
+#include <QtNetwork/QTcpSocket>
+
+namespace opus::ui {
+namespace {
+
+QCoreApplication& ensureApp() {
+    static int argc = 1;
+    static char name[] = "opus_ui_tests";
+    static char* argv[] = {name, nullptr};
+    static QCoreApplication instance(argc, argv);
+    return instance;
+}
+
+TEST(PluginManagerTest, EnforcesPermissionsIsolatesStorageAndQueriesProviders) {
+    ensureApp();
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    PluginManager::setPluginsDirForTests(temp.path());
+
+    // Loopback HTTP server for testing opt-in plugin network permission
+    QTcpServer httpSrv;
+    ASSERT_TRUE(httpSrv.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&httpSrv, &QTcpServer::newConnection, &httpSrv, [&httpSrv] {
+        while (QTcpSocket* sock = httpSrv.nextPendingConnection()) {
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock] {
+                (void)sock->readAll();
+                const QByteArray body = "[00:01.00]Hello from Plugin HTTP";
+                sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+                            QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QTcpSocket::deleteLater);
+        }
+    });
+
+    // 1. Restricted plugin WITHOUT network permission
+    const QString restrictedDir = QDir(temp.path()).filePath(QStringLiteral("restricted"));
+    ASSERT_TRUE(QDir().mkpath(restrictedDir));
+    {
+        QFile mf(QDir(restrictedDir).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"({"id":"restricted","name":"Restricted","permissions":["storage"]})");
+    }
+    {
+        QFile sf(QDir(restrictedDir).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(sf.open(QIODevice::WriteOnly));
+        sf.write(QString::fromUtf8(R"JS(
+function onLoad() {
+  var r = opus.httpGet("http://127.0.0.1:%1/lrc");
+  opus.storageSet("netDenied", r.ok ? "no" : r.error);
+}
+)JS")
+                     .arg(httpSrv.serverPort())
+                     .toUtf8());
+    }
+
+    // 2. Lyrics & Metadata provider plugin WITH network + playback.read + storage permissions
+    const QString providerDir = QDir(temp.path()).filePath(QStringLiteral("lrc-provider"));
+    ASSERT_TRUE(QDir().mkpath(providerDir));
+    {
+        QFile mf(QDir(providerDir).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(
+            R"({"id":"lrc-provider","name":"Demo Lyrics","permissions":["playback.read","network","storage"]})");
+    }
+    {
+        QFile sf(QDir(providerDir).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(sf.open(QIODevice::WriteOnly));
+        sf.write(QString::fromUtf8(R"JS(
+function onTrackChanged(track) {
+  opus.storageSet("seenTitle", track.title);
+}
+function searchLyrics(q) {
+  var r = opus.httpGet("http://127.0.0.1:%1/lrc");
+  return r.ok ? [{ title: q.title, artist: q.artist, synced: true, lyrics: r.body }] : [];
+}
+function searchMetadata(q) {
+  return [{ title: q.title + " (Remaster)", artist: q.artist, album: "Plugin Album", bpm: 185 }];
+}
+)JS")
+                     .arg(httpSrv.serverPort())
+                     .toUtf8());
+    }
+
+    PluginManager mgr;
+    ASSERT_EQ(mgr.plugins().size(), 2);
+    EXPECT_EQ(mgr.enabledCount(), 0); // Disabled by default (opt-in!)
+
+    mgr.setPluginEnabled(QStringLiteral("restricted"), true);
+    mgr.setPluginEnabled(QStringLiteral("lrc-provider"), true);
+    EXPECT_EQ(mgr.enabledCount(), 2);
+
+    // Restricted plugin's network request must have been denied and recorded in isolated storage.json
+    {
+        QFile st(QDir(restrictedDir).filePath(QStringLiteral("storage.json")));
+        ASSERT_TRUE(st.open(QIODevice::ReadOnly));
+        EXPECT_TRUE(st.readAll().contains("Permission denied: network"));
+    }
+
+    // Track event dispatched to lrc-provider (has playback.read)
+    mgr.notifyTrackChanged({{QStringLiteral("title"), QStringLiteral("Freedom Dive")}});
+    {
+        QFile st(QDir(providerDir).filePath(QStringLiteral("storage.json")));
+        ASSERT_TRUE(st.open(QIODevice::ReadOnly));
+        EXPECT_TRUE(st.readAll().contains("Freedom Dive"));
+    }
+
+    // Online lyrics & metadata provider queries return structured plugin candidates
+    const QVariantList lrcs = mgr.queryPluginLyrics(QStringLiteral("Freedom Dive"), QStringLiteral("xi"));
+    ASSERT_EQ(lrcs.size(), 1);
+    EXPECT_EQ(lrcs.at(0).toMap().value(QStringLiteral("lyrics")).toString(),
+              QStringLiteral("[00:01.00]Hello from Plugin HTTP"));
+
+    const QVariantList metas = mgr.queryPluginMetadata(QStringLiteral("Freedom Dive"), QStringLiteral("xi"));
+    ASSERT_EQ(metas.size(), 1);
+    EXPECT_EQ(metas.at(0).toMap().value(QStringLiteral("album")).toString(), QStringLiteral("Plugin Album"));
+
+    // Sample plugin installer creates a disabled starter plugin
+    EXPECT_TRUE(mgr.installSamplePlugin());
+    EXPECT_EQ(mgr.plugins().size(), 3);
+
+    PluginManager::setPluginsDirForTests({});
+}
+
+} // namespace
+} // namespace opus::ui

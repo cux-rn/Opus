@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 216 201">
+
+  <rect width="216" height="201"
+        rx="18" fill="#111113"/>
+
+  <g transform="translate(18 18)" fill="none">
+
+    <circle cx="90" cy="45" r="30"
+            stroke="#777777"
+            stroke-width="1"/>
+
+    <circle cx="90" cy="45" r="23"
+            stroke="#aaaaaa"
+            stroke-width="1"/>
+
+    <path d="M57 45 H73 L81 30 L91 62 L101 35 L109 45 H123"
+          stroke="#eeeeee"
+          stroke-width="2"
+          stroke-linejoin="round"/>
+
+  </g>
+
+  <text x="108" y="147"
+        fill="#eeeeee"
+        font-family="Arial, Helvetica, sans-serif"
+        font-size="30"
+        font-weight="500"
+        text-anchor="middle">opus.</text>
+
+  <text x="108" y="179"
+        fill="#aaaaaa"
+        font-family="Arial, Helvetica, sans-serif"
+        font-size="14"
+        text-anchor="middle">Beyond listening.</text>
+
+</svg>

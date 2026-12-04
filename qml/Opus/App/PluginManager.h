@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QtCore/QObject>
+#include <QtCore/QPointer>
+#include <QtCore/QSet>
+#include <QtCore/QString>
+#include <QtCore/QStringList>
+#include <QtCore/QVariantList>
+#include <QtCore/QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+#include <memory>
+#include <vector>
+
+class QJSEngine;
+
+namespace opus::ui {
+
+class AppSettings;
+class LibraryModel;
+class PlaybackController;
+class UserLibrary;
+
+/// Permission-gated sandboxed plugin host supporting both JavaScript extensions (`QJSEngine`) and
+/// strictly read-only native audio container plugins (C ABI v1, ADR-0004).
+/// Discovers plugins in `%APPDATA%/Opus/plugins/<id>/manifest.json`. Every plugin is disabled
+/// until explicitly enabled by the user after reviewing its requested permission badges:
+///   - `playback.read`    : inspect active track & playback state
+///   - `playback.control` : play/pause, next/prev, seek, speed, volume
+///   - `library.read`     : search loaded catalog (read-only)
+///   - `settings.read`    : read theme & UI language
+///   - `network`          : opt-in HTTP(S) requests via Opus's configured proxy
+///   - `storage`          : isolated per-plugin JSON key-value store
+///   - `audio.container`  : load read-only native audio container shared library (ADR-0004)
+/// Supports lifecycle hooks (`onLoad`, `onUnload`, `onTrackChanged`) and provider hooks
+/// (`searchLyrics`, `searchMetadata`, `importPlaylist`).
+/// [thread: ui]
+class PluginManager : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+
+    Q_PROPERTY(QString pluginsDirectory READ pluginsDirectory CONSTANT)
+    /// Discovered plugins: { id, name, version, author, description, permissions, extensions, enabled,
+    /// loaded, error }.
+    Q_PROPERTY(QVariantList plugins READ plugins NOTIFY pluginsChanged)
+    Q_PROPERTY(int enabledCount READ enabledCount NOTIFY pluginsChanged)
+    /// File extensions currently provided by enabled native audio container plugins (e.g. [".foo"]).
+    Q_PROPERTY(QStringList containerExtensions READ containerExtensions NOTIFY pluginsChanged)
+
+public:
+    struct PluginInfo {
+        QString id;
+        QString name;
+        QString version;
+        QString author;
+        QString description;
+        QString entryFile;
+        QString nativeContainer;
+        QString dirPath;
+        QStringList permissions;
+        QStringList containerExtensions;
+        bool enabled = false;
+        bool loaded = false;
+        QString error;
+    };
+
+    explicit PluginManager(QObject* parent = nullptr);
+    ~PluginManager() override;
+
+    /// Redirects plugin discovery & enabled-list persistence to a temporary directory (unit tests).
+    static void setPluginsDirForTests(const QString& dirPath);
+
+    /// Fast pre-scan loader for enabled native `audio.container` plugins (zero QJSEngine overhead),
+    /// safe to call before initial LibraryModel rescan or headless playback restore.
+    static void preloadEnabledContainerPlugins();
+
+    /// Wires live app singletons for runtime plugin API calls and `onTrackChanged` events.
+    void attachHost(PlaybackController* playback, LibraryModel* library, AppSettings* settings,
+                    UserLibrary* userLibrary = nullptr);
+
+    [[nodiscard]] QString pluginsDirectory() const;
+    [[nodiscard]] QVariantList plugins() const;
+    [[nodiscard]] int enabledCount() const;
+    [[nodiscard]] QStringList containerExtensions() const;
+
+    /// Scans `pluginsDirectory` for `manifest.json` entries and loads enabled plugins.
+    Q_INVOKABLE void reloadPlugins();
+    /// Enables or disables plugin `id` (persisted in settings.ini) and loads/unloads it immediately.
+    Q_INVOKABLE void setPluginEnabled(const QString& id, bool enabled);
+    /// Opens the plugins directory in the OS file manager (creating it if absent).
+    Q_INVOKABLE void openPluginsDirectory() const;
+    /// Writes a clean, well-documented starter plugin into `plugins/hello-opus/` (disabled by default).
+    Q_INVOKABLE bool installSamplePlugin();
+    /// Installs an opt-in LRCLIB open-data online lyrics provider plugin (disabled by default; zero
+    /// background traffic, strictly on-demand via `searchLyrics`).
+    Q_INVOKABLE bool installLrclibPlugin();
+
+    /// Queries all enabled plugins implementing `searchLyrics(query)` and returns merged candidates:
+    /// `{ pluginId, pluginName, title, artist, synced, lyrics }`.
+    Q_INVOKABLE [[nodiscard]] QVariantList queryPluginLyrics(const QString& title, const QString& artist);
+    /// Queries all enabled plugins implementing `searchMetadata(query)` and returns merged candidates:
+    /// `{ pluginId, pluginName, title, artist, album, bpm }`.
+    Q_INVOKABLE [[nodiscard]] QVariantList queryPluginMetadata(const QString& title, const QString& artist);
+    /// Imports a playlist from a URL / ID (via enabled JS plugins implementing `importPlaylist(input)`)
+    /// or from a pasted plain-text tracklist (`Artist - Title`), matches every entry against the local
+    /// library, creates an Opus playlist, and returns `{ ok, playlistId, name, pluginName, totalCount,
+    /// matchedCount, unmatchedCount, unmatched, error }`.
+    Q_INVOKABLE [[nodiscard]] QVariantMap importPlaylistFromInput(const QString& input,
+                                                                  const QString& fallbackName = QString());
+    /// Imports a local playlist file (`.kgl`, `.txt`, `.m3u`, `.m3u8`, `.xspf`, `.pls`), fuzzy-matching
+    /// metadata-only lists (`.kgl` / `.txt`) against the local library.
+    Q_INVOKABLE [[nodiscard]] QVariantMap importPlaylistFile(const QUrl& fileUrl);
+
+    /// Dispatches `onTrackChanged(track)` to all loaded plugins with `playback.read` permission.
+    void notifyTrackChanged(const QVariantMap& trackInfo);
+
+signals:
+    void pluginsChanged();
+
+private:
+    struct LoadedRuntime {
+        QString id;
+        QSet<QString> permissions;
+        std::unique_ptr<QJSEngine> engine;
+        QString storagePath;
+    };
+
+    void loadEnabledSet();
+    void saveEnabledSet() const;
+    void loadPluginRuntime(PluginInfo& info);
+    void unloadPluginRuntime(const QString& id);
+    void unloadAllRuntimes();
+
+    QPointer<PlaybackController> m_playback;
+    QPointer<LibraryModel> m_library;
+    QPointer<AppSettings> m_settings;
+    QPointer<UserLibrary> m_userLibrary;
+    QSet<QString> m_enabledIds;
+    std::vector<PluginInfo> m_plugins;
+    std::vector<LoadedRuntime> m_runtimes;
+};
+
+} // namespace opus::ui

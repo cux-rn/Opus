@@ -1,0 +1,1045 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "PluginManager.h"
+
+#include "AppSettings.h"
+#include "LibraryModel.h"
+#include "PlaybackController.h"
+#include "UserLibrary.h"
+#include "opus/audio/ContainerPluginRegistry.h"
+#include "opus/library/ThirdPartyImport.h"
+
+#include <QtCore/QDir>
+#include <QtCore/QEventLoop>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QSaveFile>
+#include <QtCore/QSettings>
+#include <QtCore/QStandardPaths>
+#include <QtCore/QTimer>
+#include <QtCore/QUrl>
+#include <QtGui/QDesktopServices>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkProxy>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
+#include <QtQml/QJSEngine>
+#include <QtQml/QJSValue>
+
+#include <algorithm>
+
+namespace opus::ui {
+
+namespace {
+
+constexpr int kHttpTimeoutMs = 8000;
+constexpr qint64 kMaxHttpBytes = 2 * 1024 * 1024; // 2 MiB cap per plugin HTTP response
+
+QString& testDirOverride() {
+    static QString dir;
+    return dir;
+}
+
+QString resolvePluginsDir() {
+    if (!testDirOverride().isEmpty()) {
+        return testDirOverride();
+    }
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/plugins");
+}
+
+QString resolveSettingsFile() {
+    if (!testDirOverride().isEmpty()) {
+        return testDirOverride() + QStringLiteral("/plugins.ini");
+    }
+    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) +
+           QStringLiteral("/settings.ini");
+}
+
+QStringList sanitizePermissions(const QJsonArray& arr) {
+    static const QSet<QString> kKnown = {
+        QStringLiteral("playback.read"),   QStringLiteral("playback.control"), QStringLiteral("library.read"),
+        QStringLiteral("settings.read"),   QStringLiteral("network"),          QStringLiteral("storage"),
+        QStringLiteral("audio.container"),
+    };
+    QStringList out;
+    for (const QJsonValue& v : arr) {
+        const QString p = v.toString().trimmed();
+        if (kKnown.contains(p) && !out.contains(p)) {
+            out.append(p);
+        }
+    }
+    return out;
+}
+
+bool isSafeRelativePluginPath(const QString& rel) {
+    if (rel.isEmpty() || rel.startsWith(u'/') || rel.startsWith(u'\\') ||
+        rel.contains(QStringLiteral(".."))) {
+        return false;
+    }
+    return QDir::isRelativePath(rel);
+}
+
+/// Permission-checked bridge object injected as `opus` inside each plugin's isolated QJSEngine.
+class PluginHostBridge final : public QObject {
+    Q_OBJECT
+
+public:
+    PluginHostBridge(QString pluginId, QSet<QString> permissions, QString storagePath,
+                     QPointer<PlaybackController> playback, QPointer<LibraryModel> library,
+                     QPointer<AppSettings> settings, QObject* parent = nullptr)
+        : QObject(parent)
+        , m_pluginId(std::move(pluginId))
+        , m_permissions(std::move(permissions))
+        , m_storagePath(std::move(storagePath))
+        , m_playback(std::move(playback))
+        , m_library(std::move(library))
+        , m_settings(std::move(settings)) {}
+
+    Q_INVOKABLE [[nodiscard]] bool hasPermission(const QString& perm) const {
+        return m_permissions.contains(perm);
+    }
+
+    Q_INVOKABLE [[nodiscard]] QVariantMap playbackState() const {
+        if (!m_permissions.contains(QStringLiteral("playback.read")) || !m_playback) {
+            return {{QStringLiteral("denied"), !m_permissions.contains(QStringLiteral("playback.read"))}};
+        }
+        return {{QStringLiteral("hasTrack"), m_playback->hasTrack()},
+                {QStringLiteral("playing"), m_playback->playing()},
+                {QStringLiteral("title"), m_playback->title()},
+                {QStringLiteral("artist"), m_playback->artist()},
+                {QStringLiteral("path"), m_playback->currentPath()},
+                {QStringLiteral("position"), m_playback->position()},
+                {QStringLiteral("duration"), m_playback->duration()},
+                {QStringLiteral("speed"), m_playback->speed()},
+                {QStringLiteral("volume"), m_playback->volume()}};
+    }
+
+    Q_INVOKABLE bool playbackCommand(const QString& action, double value = 0.0) {
+        if (!m_permissions.contains(QStringLiteral("playback.control")) || !m_playback) {
+            return false;
+        }
+        if (action == QLatin1String("togglePlay")) {
+            if (m_playback->hasTrack()) {
+                m_playback->togglePlay();
+            }
+            return true;
+        }
+        if (action == QLatin1String("next")) {
+            if (m_playback->hasTrack()) {
+                m_playback->next();
+            }
+            return true;
+        }
+        if (action == QLatin1String("previous")) {
+            if (m_playback->hasTrack()) {
+                m_playback->previous();
+            }
+            return true;
+        }
+        if (action == QLatin1String("seek")) {
+            if (m_playback->hasTrack()) {
+                m_playback->seek(value);
+            }
+            return true;
+        }
+        if (action == QLatin1String("setSpeed")) {
+            m_playback->setSpeed(value);
+            return true;
+        }
+        if (action == QLatin1String("setVolume")) {
+            m_playback->setVolume(value);
+            return true;
+        }
+        return false;
+    }
+
+    Q_INVOKABLE [[nodiscard]] QVariantList searchLibrary(const QString& query, int maxResults = 20) const {
+        if (!m_permissions.contains(QStringLiteral("library.read")) || !m_library) {
+            return {};
+        }
+        return m_library->quickSearch(query, std::clamp(maxResults, 1, 100));
+    }
+
+    Q_INVOKABLE [[nodiscard]] int libraryCount() const {
+        if (!m_permissions.contains(QStringLiteral("library.read")) || !m_library) {
+            return -1;
+        }
+        return m_library->totalCount();
+    }
+
+    Q_INVOKABLE [[nodiscard]] QVariantMap settingsInfo() const {
+        if (!m_permissions.contains(QStringLiteral("settings.read")) || !m_settings) {
+            return {{QStringLiteral("denied"), !m_permissions.contains(QStringLiteral("settings.read"))}};
+        }
+        return {{QStringLiteral("theme"), m_settings->theme()},
+                {QStringLiteral("accentTheme"), m_settings->accentTheme()}};
+    }
+
+    Q_INVOKABLE [[nodiscard]] QVariantMap httpGet(const QString& urlStr) {
+        return httpRequest(QStringLiteral("GET"), urlStr, {}, {});
+    }
+
+    Q_INVOKABLE [[nodiscard]] QVariantMap httpRequest(const QString& method, const QString& urlStr,
+                                                      const QVariantMap& headers = {},
+                                                      const QString& bodyStr = {}) {
+        if (!m_permissions.contains(QStringLiteral("network"))) {
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("error"), QStringLiteral("Permission denied: network")}};
+        }
+        const QString trimmed = urlStr.trimmed();
+        if (!trimmed.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
+            !trimmed.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("error"), QStringLiteral("Only http:// and https:// URLs are allowed.")}};
+        }
+        QNetworkAccessManager nam;
+        if (m_settings) {
+            nam.setProxy(AppSettings::parseNetworkProxy(m_settings->networkProxyUrl()));
+        }
+        QNetworkRequest req{QUrl(trimmed)};
+        req.setTransferTimeout(kHttpTimeoutMs);
+        req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OpusPlugin/%1").arg(m_pluginId));
+        for (auto it = headers.constBegin(); it != headers.constEnd(); ++it) {
+            const QByteArray k = it.key().trimmed().toUtf8();
+            const QByteArray v = it.value().toString().toUtf8();
+            if (!k.isEmpty()) {
+                req.setRawHeader(k, v);
+            }
+        }
+        const QString upperMethod = method.trimmed().toUpper();
+        QNetworkReply* reply =
+            (upperMethod == QLatin1String("POST")) ? nam.post(req, bodyStr.toUtf8()) : nam.get(req);
+        QEventLoop loop;
+        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+        QTimer::singleShot(kHttpTimeoutMs + 500, &loop, &QEventLoop::quit);
+        if (!reply->isFinished()) {
+            loop.exec();
+        }
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = reply->error() == QNetworkReply::NoError;
+        const QString err = ok ? QString() : reply->errorString();
+        const QByteArray body = reply->read(kMaxHttpBytes);
+        reply->deleteLater();
+        return {{QStringLiteral("ok"), ok},
+                {QStringLiteral("status"), status},
+                {QStringLiteral("body"), QString::fromUtf8(body)},
+                {QStringLiteral("error"), err}};
+    }
+
+    Q_INVOKABLE [[nodiscard]] QString storageGet(const QString& key) const {
+        if (!m_permissions.contains(QStringLiteral("storage")) || m_storagePath.isEmpty()) {
+            return {};
+        }
+        QFile f(m_storagePath);
+        if (!f.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+        return obj.value(key).toString();
+    }
+
+    Q_INVOKABLE bool storageSet(const QString& key, const QString& value) {
+        if (!m_permissions.contains(QStringLiteral("storage")) || m_storagePath.isEmpty() || key.isEmpty()) {
+            return false;
+        }
+        QJsonObject obj;
+        {
+            QFile f(m_storagePath);
+            if (f.open(QIODevice::ReadOnly)) {
+                obj = QJsonDocument::fromJson(f.readAll()).object();
+            }
+        }
+        obj.insert(key, value);
+        QSaveFile out(m_storagePath);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return false;
+        }
+        out.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+        return out.commit();
+    }
+
+    Q_INVOKABLE void log(const QString& message) const {
+        qInfo("[plugin:%s] %s", qPrintable(m_pluginId), qPrintable(message));
+    }
+
+private:
+    QString m_pluginId;
+    QSet<QString> m_permissions;
+    QString m_storagePath;
+    QPointer<PlaybackController> m_playback;
+    QPointer<LibraryModel> m_library;
+    QPointer<AppSettings> m_settings;
+};
+
+} // namespace
+
+PluginManager::PluginManager(QObject* parent)
+    : QObject(parent) {
+    loadEnabledSet();
+    reloadPlugins();
+}
+
+PluginManager::~PluginManager() {
+    unloadAllRuntimes();
+}
+
+void PluginManager::setPluginsDirForTests(const QString& dirPath) {
+    testDirOverride() = dirPath;
+}
+
+void PluginManager::preloadEnabledContainerPlugins() {
+    QSettings settings(resolveSettingsFile(), QSettings::IniFormat);
+    const QStringList list = settings.value(QStringLiteral("plugins/enabled")).toStringList();
+    QSet<QString> enabledIds;
+    for (const QString& id : list) {
+        if (!id.trimmed().isEmpty()) {
+            enabledIds.insert(id.trimmed());
+        }
+    }
+    if (enabledIds.isEmpty()) {
+        return;
+    }
+    const QDir root(resolvePluginsDir());
+    if (!root.exists()) {
+        return;
+    }
+    const QFileInfoList subdirs = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo& sub : subdirs) {
+        QFile mf(QDir(sub.absoluteFilePath()).filePath(QStringLiteral("manifest.json")));
+        if (!mf.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QJsonObject obj = QJsonDocument::fromJson(mf.readAll()).object();
+        QString id = obj.value(QStringLiteral("id")).toString().trimmed();
+        if (id.isEmpty()) {
+            id = sub.fileName();
+        }
+        if (!enabledIds.contains(id)) {
+            continue;
+        }
+        const QString nativeRel = obj.value(QStringLiteral("nativeContainer")).toString().trimmed();
+        if (nativeRel.isEmpty() || !isSafeRelativePluginPath(nativeRel)) {
+            continue;
+        }
+        const QStringList perms = sanitizePermissions(obj.value(QStringLiteral("permissions")).toArray());
+        if (!perms.contains(QStringLiteral("audio.container"))) {
+            continue;
+        }
+        const QString dllPath = QDir(sub.absoluteFilePath()).filePath(nativeRel);
+        (void)audio::ContainerPluginRegistry::instance().loadPlugin(
+            id.toStdString(), std::filesystem::path(dllPath.toStdWString()));
+    }
+}
+
+void PluginManager::attachHost(PlaybackController* playback, LibraryModel* library, AppSettings* settings,
+                               UserLibrary* userLibrary) {
+    m_playback = playback;
+    m_library = library;
+    m_settings = settings;
+    m_userLibrary = userLibrary;
+    if (m_playback) {
+        connect(m_playback, &PlaybackController::trackChanged, this, [this] {
+            if (!m_playback || !m_playback->hasTrack()) {
+                return;
+            }
+            notifyTrackChanged({{QStringLiteral("title"), m_playback->title()},
+                                {QStringLiteral("artist"), m_playback->artist()},
+                                {QStringLiteral("path"), m_playback->currentPath()},
+                                {QStringLiteral("duration"), m_playback->duration()}});
+        });
+    }
+    reloadPlugins();
+}
+
+QString PluginManager::pluginsDirectory() const {
+    return resolvePluginsDir();
+}
+
+QVariantList PluginManager::plugins() const {
+    QVariantList out;
+    out.reserve(static_cast<qsizetype>(m_plugins.size()));
+    for (const PluginInfo& p : m_plugins) {
+        out.append(QVariantMap{{QStringLiteral("id"), p.id},
+                               {QStringLiteral("name"), p.name},
+                               {QStringLiteral("version"), p.version},
+                               {QStringLiteral("author"), p.author},
+                               {QStringLiteral("description"), p.description},
+                               {QStringLiteral("permissions"), p.permissions},
+                               {QStringLiteral("extensions"), p.containerExtensions},
+                               {QStringLiteral("nativeContainer"), p.nativeContainer},
+                               {QStringLiteral("enabled"), p.enabled},
+                               {QStringLiteral("loaded"), p.loaded},
+                               {QStringLiteral("error"), p.error}});
+    }
+    return out;
+}
+
+int PluginManager::enabledCount() const {
+    int n = 0;
+    for (const PluginInfo& p : m_plugins) {
+        if (p.enabled) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+QStringList PluginManager::containerExtensions() const {
+    const auto exts = audio::ContainerPluginRegistry::instance().registeredExtensions();
+    QStringList out;
+    out.reserve(static_cast<qsizetype>(exts.size()));
+    for (const std::string& e : exts) {
+        out.append(QString::fromUtf8(e.data(), static_cast<qsizetype>(e.size())));
+    }
+    return out;
+}
+
+void PluginManager::loadEnabledSet() {
+    m_enabledIds.clear();
+    QSettings settings(resolveSettingsFile(), QSettings::IniFormat);
+    const QStringList list = settings.value(QStringLiteral("plugins/enabled")).toStringList();
+    for (const QString& id : list) {
+        if (!id.trimmed().isEmpty()) {
+            m_enabledIds.insert(id.trimmed());
+        }
+    }
+}
+
+void PluginManager::saveEnabledSet() const {
+    QSettings settings(resolveSettingsFile(), QSettings::IniFormat);
+    QStringList list(m_enabledIds.begin(), m_enabledIds.end());
+    std::sort(list.begin(), list.end());
+    settings.setValue(QStringLiteral("plugins/enabled"), list);
+}
+
+void PluginManager::unloadAllRuntimes() {
+    for (LoadedRuntime& rt : m_runtimes) {
+        if (rt.engine) {
+            QJSValue fn = rt.engine->globalObject().property(QStringLiteral("onUnload"));
+            if (fn.isCallable()) {
+                (void)fn.call();
+            }
+        }
+    }
+    m_runtimes.clear();
+    audio::ContainerPluginRegistry::instance().unloadAll();
+}
+
+void PluginManager::unloadPluginRuntime(const QString& id) {
+    audio::ContainerPluginRegistry::instance().unloadPlugin(id.toStdString());
+    for (auto it = m_runtimes.begin(); it != m_runtimes.end(); ++it) {
+        if (it->id == id) {
+            if (it->engine) {
+                QJSValue fn = it->engine->globalObject().property(QStringLiteral("onUnload"));
+                if (fn.isCallable()) {
+                    (void)fn.call();
+                }
+            }
+            m_runtimes.erase(it);
+            return;
+        }
+    }
+}
+
+void PluginManager::loadPluginRuntime(PluginInfo& info) {
+    unloadPluginRuntime(info.id);
+    info.loaded = false;
+    info.error.clear();
+    info.containerExtensions.clear();
+
+    bool loadedAny = false;
+    if (!info.nativeContainer.isEmpty()) {
+        if (!info.permissions.contains(QStringLiteral("audio.container"))) {
+            info.error = QStringLiteral("Missing required permission: audio.container");
+            return;
+        }
+        if (!isSafeRelativePluginPath(info.nativeContainer)) {
+            info.error = QStringLiteral("Invalid nativeContainer path: %1").arg(info.nativeContainer);
+            return;
+        }
+        const QString dllPath = QDir(info.dirPath).filePath(info.nativeContainer);
+        auto res = audio::ContainerPluginRegistry::instance().loadPlugin(
+            info.id.toStdString(), std::filesystem::path(dllPath.toStdWString()));
+        if (!res) {
+            info.error = QString::fromStdString(res.error().message);
+            return;
+        }
+        for (const std::string& ext : *res) {
+            info.containerExtensions.append(
+                QString::fromUtf8(ext.data(), static_cast<qsizetype>(ext.size())));
+        }
+        loadedAny = true;
+    }
+
+    const QString scriptPath =
+        info.entryFile.isEmpty() ? QString() : QDir(info.dirPath).filePath(info.entryFile);
+    if (scriptPath.isEmpty() || (loadedAny && !QFile::exists(scriptPath))) {
+        info.loaded = loadedAny;
+        return;
+    }
+    QFile f(scriptPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (!loadedAny) {
+            info.error = QStringLiteral("Cannot open entry script: %1").arg(info.entryFile);
+        } else {
+            info.loaded = true;
+        }
+        return;
+    }
+    const QString source = QString::fromUtf8(f.readAll());
+
+    auto engine = std::make_unique<QJSEngine>();
+    const QSet<QString> permSet(info.permissions.begin(), info.permissions.end());
+    const QString storagePath = QDir(info.dirPath).filePath(QStringLiteral("storage.json"));
+    auto* bridge =
+        new PluginHostBridge(info.id, permSet, storagePath, m_playback, m_library, m_settings, engine.get());
+    engine->globalObject().setProperty(QStringLiteral("opus"), engine->newQObject(bridge));
+
+    const QJSValue evalRes = engine->evaluate(source, scriptPath);
+    if (evalRes.isError()) {
+        info.error = QStringLiteral("Line %1: %2")
+                         .arg(evalRes.property(QStringLiteral("lineNumber")).toInt())
+                         .arg(evalRes.toString());
+        return;
+    }
+    QJSValue onLoad = engine->globalObject().property(QStringLiteral("onLoad"));
+    if (onLoad.isCallable()) {
+        const QJSValue loadRes = onLoad.call();
+        if (loadRes.isError()) {
+            info.error = loadRes.toString();
+            return;
+        }
+    }
+    info.loaded = true;
+    m_runtimes.push_back({info.id, permSet, std::move(engine), storagePath});
+}
+
+void PluginManager::reloadPlugins() {
+    unloadAllRuntimes();
+    m_plugins.clear();
+
+    const QDir root(resolvePluginsDir());
+    if (root.exists()) {
+        const QFileInfoList subdirs = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QFileInfo& sub : subdirs) {
+            const QString manifestPath =
+                QDir(sub.absoluteFilePath()).filePath(QStringLiteral("manifest.json"));
+            QFile mf(manifestPath);
+            if (!mf.open(QIODevice::ReadOnly)) {
+                continue;
+            }
+            const QJsonObject obj = QJsonDocument::fromJson(mf.readAll()).object();
+            if (obj.isEmpty()) {
+                continue;
+            }
+            PluginInfo info;
+            info.id = obj.value(QStringLiteral("id")).toString().trimmed();
+            if (info.id.isEmpty()) {
+                info.id = sub.fileName();
+            }
+            info.name = obj.value(QStringLiteral("name")).toString().trimmed();
+            if (info.name.isEmpty()) {
+                info.name = info.id;
+            }
+            info.version = obj.value(QStringLiteral("version")).toString(QStringLiteral("1.0.0")).trimmed();
+            info.author = obj.value(QStringLiteral("author")).toString().trimmed();
+            info.description = obj.value(QStringLiteral("description")).toString().trimmed();
+            info.nativeContainer = obj.value(QStringLiteral("nativeContainer")).toString().trimmed();
+            info.entryFile =
+                obj.value(QStringLiteral("entry"))
+                    .toString(info.nativeContainer.isEmpty() ? QStringLiteral("main.js") : QString())
+                    .trimmed();
+            info.dirPath = sub.absoluteFilePath();
+            info.permissions = sanitizePermissions(obj.value(QStringLiteral("permissions")).toArray());
+            info.enabled = m_enabledIds.contains(info.id);
+            if (info.enabled) {
+                loadPluginRuntime(info);
+            }
+            m_plugins.push_back(std::move(info));
+        }
+    }
+    emit pluginsChanged();
+}
+
+void PluginManager::setPluginEnabled(const QString& id, bool enabled) {
+    if (enabled) {
+        m_enabledIds.insert(id);
+    } else {
+        m_enabledIds.remove(id);
+    }
+    saveEnabledSet();
+    bool containerChanged = false;
+    for (PluginInfo& info : m_plugins) {
+        if (info.id == id) {
+            info.enabled = enabled;
+            containerChanged = !info.nativeContainer.isEmpty();
+            if (enabled) {
+                loadPluginRuntime(info);
+            } else {
+                unloadPluginRuntime(id);
+                info.containerExtensions.clear();
+                info.loaded = false;
+                info.error.clear();
+            }
+            break;
+        }
+    }
+    emit pluginsChanged();
+    if (containerChanged && m_library) {
+        m_library->rescan();
+    }
+}
+
+void PluginManager::openPluginsDirectory() const {
+    const QString path = resolvePluginsDir();
+    QDir().mkpath(path);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+bool PluginManager::installSamplePlugin() {
+    const QString sampleDir = QDir(resolvePluginsDir()).filePath(QStringLiteral("hello-opus"));
+    if (!QDir().mkpath(sampleDir)) {
+        return false;
+    }
+    const QByteArray manifest = R"({
+  "id": "hello-opus",
+  "name": "Sample Lyrics & Track Logger",
+  "version": "1.0.0",
+  "author": "Opus Community",
+  "description": "Starter plugin showing playback events, isolated storage, and custom searchLyrics/searchMetadata hooks.",
+  "entry": "main.js",
+  "permissions": ["playback.read", "storage"]
+}
+)";
+    const QByteArray script = R"(function onLoad() {
+  opus.log("Sample plugin loaded.");
+}
+
+function onTrackChanged(track) {
+  if (track && track.title) {
+    opus.storageSet("lastTitle", String(track.title));
+  }
+}
+
+function searchLyrics(query) {
+  return [];
+}
+
+function searchMetadata(query) {
+  return [];
+}
+)";
+    QFile mf(QDir(sampleDir).filePath(QStringLiteral("manifest.json")));
+    if (!mf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    mf.write(manifest);
+    mf.close();
+
+    QFile sf(QDir(sampleDir).filePath(QStringLiteral("main.js")));
+    if (!sf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    sf.write(script);
+    sf.close();
+
+    reloadPlugins();
+    return true;
+}
+
+bool PluginManager::installLrclibPlugin() {
+    const QString pluginDir = QDir(resolvePluginsDir()).filePath(QStringLiteral("lrclib-lyrics"));
+    if (!QDir().mkpath(pluginDir)) {
+        return false;
+    }
+    const QByteArray manifest = R"({
+  "id": "lrclib-lyrics",
+  "name": "LRCLIB Open Synced Lyrics",
+  "version": "1.0.0",
+  "author": "Opus Community",
+  "description": "On-demand synced & plain lyrics lookup via lrclib.net open public API (zero background network traffic).",
+  "entry": "main.js",
+  "permissions": ["network"]
+}
+)";
+    const QByteArray script = R"(function onLoad() {
+  opus.log("LRCLIB lyrics provider ready (strictly on-demand).");
+}
+
+function searchLyrics(query) {
+  if (!query || !query.title) {
+    return [];
+  }
+  var title = String(query.title || "").trim();
+  var artist = String(query.artist || "").trim();
+  if (!title) {
+    return [];
+  }
+  var url = "https://lrclib.net/api/search?track_name=" + encodeURIComponent(title);
+  if (artist) {
+    url += "&artist_name=" + encodeURIComponent(artist);
+  }
+  var resp = opus.httpGet(url);
+  if (!resp || !resp.ok || !resp.body) {
+    return [];
+  }
+  var rows = [];
+  try {
+    rows = JSON.parse(resp.body);
+  } catch (e) {
+    return [];
+  }
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  var out = [];
+  for (var i = 0; i < rows.length && out.length < 10; ++i) {
+    var row = rows[i] || {};
+    var synced = String(row.syncedLyrics || "").trim();
+    var plain = String(row.plainLyrics || "").trim();
+    var text = synced || plain;
+    if (!text) {
+      continue;
+    }
+    out.push({
+      title: String(row.trackName || title),
+      artist: String(row.artistName || artist),
+      synced: synced.length > 0,
+      lyrics: text
+    });
+  }
+  return out;
+}
+)";
+    QFile mf(QDir(pluginDir).filePath(QStringLiteral("manifest.json")));
+    if (!mf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    mf.write(manifest);
+    mf.close();
+
+    QFile sf(QDir(pluginDir).filePath(QStringLiteral("main.js")));
+    if (!sf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    sf.write(script);
+    sf.close();
+
+    reloadPlugins();
+    return true;
+}
+
+void PluginManager::notifyTrackChanged(const QVariantMap& trackInfo) {
+    for (LoadedRuntime& rt : m_runtimes) {
+        if (!rt.engine || !rt.permissions.contains(QStringLiteral("playback.read"))) {
+            continue;
+        }
+        QJSValue fn = rt.engine->globalObject().property(QStringLiteral("onTrackChanged"));
+        if (fn.isCallable()) {
+            (void)fn.call({rt.engine->toScriptValue(trackInfo)});
+        }
+    }
+}
+
+QVariantList PluginManager::queryPluginLyrics(const QString& title, const QString& artist) {
+    QVariantList out;
+    const QVariantMap query{{QStringLiteral("title"), title}, {QStringLiteral("artist"), artist}};
+    for (LoadedRuntime& rt : m_runtimes) {
+        if (!rt.engine) {
+            continue;
+        }
+        QJSValue fn = rt.engine->globalObject().property(QStringLiteral("searchLyrics"));
+        if (!fn.isCallable()) {
+            continue;
+        }
+        const QJSValue res = fn.call({rt.engine->toScriptValue(query)});
+        if (res.isError() || !res.isArray()) {
+            continue;
+        }
+        QString pluginName = rt.id;
+        for (const PluginInfo& info : m_plugins) {
+            if (info.id == rt.id) {
+                pluginName = info.name;
+                break;
+            }
+        }
+        const QVariantList arr = res.toVariant().toList();
+        for (const QVariant& item : arr) {
+            QVariantMap m = item.toMap();
+            if (m.value(QStringLiteral("lyrics")).toString().trimmed().isEmpty()) {
+                continue;
+            }
+            m.insert(QStringLiteral("pluginId"), rt.id);
+            m.insert(QStringLiteral("pluginName"), pluginName);
+            out.append(m);
+        }
+    }
+    return out;
+}
+
+QVariantList PluginManager::queryPluginMetadata(const QString& title, const QString& artist) {
+    QVariantList out;
+    const QVariantMap query{{QStringLiteral("title"), title}, {QStringLiteral("artist"), artist}};
+    for (LoadedRuntime& rt : m_runtimes) {
+        if (!rt.engine) {
+            continue;
+        }
+        QJSValue fn = rt.engine->globalObject().property(QStringLiteral("searchMetadata"));
+        if (!fn.isCallable()) {
+            continue;
+        }
+        const QJSValue res = fn.call({rt.engine->toScriptValue(query)});
+        if (res.isError() || !res.isArray()) {
+            continue;
+        }
+        QString pluginName = rt.id;
+        for (const PluginInfo& info : m_plugins) {
+            if (info.id == rt.id) {
+                pluginName = info.name;
+                break;
+            }
+        }
+        const QVariantList arr = res.toVariant().toList();
+        for (const QVariant& item : arr) {
+            QVariantMap m = item.toMap();
+            if (m.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                continue;
+            }
+            m.insert(QStringLiteral("pluginId"), rt.id);
+            m.insert(QStringLiteral("pluginName"), pluginName);
+            out.append(m);
+        }
+    }
+    return out;
+}
+
+QVariantMap PluginManager::importPlaylistFromInput(const QString& input, const QString& fallbackName) {
+    const QString trimmed = input.trimmed();
+    if (trimmed.isEmpty()) {
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), tr("Please paste a link or tracklist.")}};
+    }
+    if (!m_library || !m_userLibrary) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Library is not ready yet.")}};
+    }
+
+    QString playlistName = fallbackName.trimmed();
+    QString pluginName;
+    std::vector<library::ImportedTrackHint> hints;
+
+    // 1. If input is a single line (URL / playlist ID / share link), query enabled JS plugins first.
+    const bool singleLine = !trimmed.contains(u'\n');
+    if (singleLine) {
+        for (LoadedRuntime& rt : m_runtimes) {
+            if (!rt.engine) {
+                continue;
+            }
+            QJSValue fn = rt.engine->globalObject().property(QStringLiteral("importPlaylist"));
+            if (!fn.isCallable()) {
+                continue;
+            }
+            const QJSValue res = fn.call({QJSValue(trimmed)});
+            if (res.isError()) {
+                continue;
+            }
+            const QVariantMap map = res.toVariant().toMap();
+            const QVariantList tracksVar = map.value(QStringLiteral("tracks")).toList();
+            if (tracksVar.isEmpty()) {
+                if (const QString pErr = map.value(QStringLiteral("error")).toString().trimmed();
+                    !pErr.isEmpty()) {
+                    return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), pErr}};
+                }
+                continue;
+            }
+            for (const PluginInfo& info : m_plugins) {
+                if (info.id == rt.id) {
+                    pluginName = info.name;
+                    break;
+                }
+            }
+            if (pluginName.isEmpty()) {
+                pluginName = rt.id;
+            }
+            const QString remoteName = map.value(QStringLiteral("name")).toString().trimmed();
+            if (!remoteName.isEmpty()) {
+                playlistName = remoteName;
+            }
+            hints.reserve(static_cast<std::size_t>(tracksVar.size()));
+            for (const QVariant& item : tracksVar) {
+                const QVariantMap tm = item.toMap();
+                library::ImportedTrackHint h;
+                h.title = tm.value(QStringLiteral("title")).toString().trimmed().toStdString();
+                h.artist = tm.value(QStringLiteral("artist")).toString().trimmed().toStdString();
+                h.album = tm.value(QStringLiteral("album")).toString().trimmed().toStdString();
+                h.durationSeconds = tm.value(QStringLiteral("duration")).toDouble();
+                h.rawLine = h.artist.empty() ? h.title : (h.title + " — " + h.artist);
+                if (!h.title.empty()) {
+                    hints.push_back(std::move(h));
+                }
+            }
+            break;
+        }
+    }
+
+    // 2. Fall back to plain-text tracklist parsing when no plugin claimed the input.
+    if (hints.empty()) {
+        if (singleLine && (trimmed.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+                           trimmed.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))) {
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("error"),
+                     tr("No enabled playlist plugin recognized this link. Enable a playlist plugin in "
+                        "Settings -> Plugins or paste a plain-text tracklist.")}};
+        }
+        const QByteArray utf8 = trimmed.toUtf8();
+        const auto parsed = library::parsePlainTextTracklist(
+            std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())),
+            playlistName.isEmpty() ? "Imported Playlist" : playlistName.toStdString());
+        if (playlistName.isEmpty()) {
+            playlistName = QString::fromStdString(parsed.name);
+        }
+        hints = parsed.tracks;
+    }
+
+    if (hints.empty()) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("No tracks found in input.")}};
+    }
+    if (playlistName.isEmpty()) {
+        playlistName = tr("Imported Playlist");
+    }
+
+    QStringList matchedPaths;
+    QSet<QString> seenPaths;
+    QStringList unmatched;
+    matchedPaths.reserve(static_cast<qsizetype>(hints.size()));
+    for (const library::ImportedTrackHint& h : hints) {
+        const QString title = QString::fromUtf8(h.title.data(), static_cast<qsizetype>(h.title.size()));
+        const QString artist = QString::fromUtf8(h.artist.data(), static_cast<qsizetype>(h.artist.size()));
+        const QString match = m_library->matchTrackHint(title, artist, h.durationSeconds, h.ambiguousOrder);
+        if (!match.isEmpty()) {
+            const QString key = QDir::fromNativeSeparators(match).toLower();
+            if (!seenPaths.contains(key)) {
+                seenPaths.insert(key);
+                matchedPaths.append(match);
+            }
+        } else {
+            unmatched.append(
+                h.rawLine.empty()
+                    ? (artist.isEmpty() ? title : (title + QStringLiteral(" — ") + artist))
+                    : QString::fromUtf8(h.rawLine.data(), static_cast<qsizetype>(h.rawLine.size())));
+        }
+    }
+
+    QString playlistId;
+    if (!matchedPaths.isEmpty()) {
+        playlistId = m_userLibrary->createPlaylist(playlistName, matchedPaths);
+        if (!playlistId.isEmpty()) {
+            emit m_userLibrary->playlistImported(playlistId, playlistName);
+        }
+    }
+
+    return {{QStringLiteral("ok"), !matchedPaths.isEmpty()},
+            {QStringLiteral("playlistId"), playlistId},
+            {QStringLiteral("name"), playlistName},
+            {QStringLiteral("pluginName"), pluginName},
+            {QStringLiteral("totalCount"), static_cast<int>(hints.size())},
+            {QStringLiteral("matchedCount"), matchedPaths.size()},
+            {QStringLiteral("unmatchedCount"), unmatched.size()},
+            {QStringLiteral("unmatched"), unmatched},
+            {QStringLiteral("error"),
+             matchedPaths.isEmpty()
+                 ? tr("None of the %1 track(s) matched songs in your local library.").arg(hints.size())
+                 : QString()}};
+}
+
+QVariantMap PluginManager::importPlaylistFile(const QUrl& fileUrl) {
+    const QString localPath = fileUrl.isLocalFile() ? fileUrl.toLocalFile() : fileUrl.toString();
+    if (localPath.isEmpty()) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Invalid file path.")}};
+    }
+    const QFileInfo fi(localPath);
+    const QString ext = fi.suffix().toLower();
+    if (ext == QLatin1String("kgl") || ext == QLatin1String("txt")) {
+        if (!m_library || !m_userLibrary) {
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("error"), tr("Library is not ready yet.")}};
+        }
+        QFile f(localPath);
+        if (!f.open(QIODevice::ReadOnly)) {
+            return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Cannot open file.")}};
+        }
+        const QByteArray raw = f.readAll();
+        const std::string fallback = fi.completeBaseName().toStdString();
+        const library::ParsedTracklist parsed =
+            (ext == QLatin1String("kgl"))
+                ? library::parseKglPlaylist(
+                      std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())), fallback)
+                : library::parsePlainTextTracklist(
+                      std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())), fallback);
+        if (parsed.tracks.empty()) {
+            return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("No tracks found in file.")}};
+        }
+        const QString playlistName = QString::fromStdString(parsed.name);
+        QStringList matchedPaths;
+        QSet<QString> seenPaths;
+        QStringList unmatched;
+        for (const library::ImportedTrackHint& h : parsed.tracks) {
+            const QString title = QString::fromUtf8(h.title.data(), static_cast<qsizetype>(h.title.size()));
+            const QString artist =
+                QString::fromUtf8(h.artist.data(), static_cast<qsizetype>(h.artist.size()));
+            const QString match =
+                m_library->matchTrackHint(title, artist, h.durationSeconds, h.ambiguousOrder);
+            if (!match.isEmpty()) {
+                const QString key = QDir::fromNativeSeparators(match).toLower();
+                if (!seenPaths.contains(key)) {
+                    seenPaths.insert(key);
+                    matchedPaths.append(match);
+                }
+            } else {
+                unmatched.append(
+                    QString::fromUtf8(h.rawLine.data(), static_cast<qsizetype>(h.rawLine.size())));
+            }
+        }
+        QString playlistId;
+        if (!matchedPaths.isEmpty()) {
+            playlistId = m_userLibrary->createPlaylist(playlistName, matchedPaths);
+            if (!playlistId.isEmpty()) {
+                emit m_userLibrary->playlistImported(playlistId, playlistName);
+            }
+        }
+        return {{QStringLiteral("ok"), !matchedPaths.isEmpty()},
+                {QStringLiteral("playlistId"), playlistId},
+                {QStringLiteral("name"), playlistName},
+                {QStringLiteral("totalCount"), static_cast<int>(parsed.tracks.size())},
+                {QStringLiteral("matchedCount"), matchedPaths.size()},
+                {QStringLiteral("unmatchedCount"), unmatched.size()},
+                {QStringLiteral("unmatched"), unmatched},
+                {QStringLiteral("error"),
+                 matchedPaths.isEmpty() ? tr("None of the %1 track(s) matched songs in your local library.")
+                                              .arg(parsed.tracks.size())
+                                        : QString()}};
+    }
+    if (!m_userLibrary) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Library is not ready yet.")}};
+    }
+    if (ext == QLatin1String("xspf") || ext == QLatin1String("pls") || ext == QLatin1String("xml")) {
+        return m_userLibrary->importThirdPartyLibrary(fileUrl);
+    }
+    const QVariantMap m3uRes = m_userLibrary->importPlaylistM3u8(fileUrl);
+    if (m3uRes.isEmpty()) {
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), tr("No valid tracks found in playlist file.")}};
+    }
+    return {{QStringLiteral("ok"), true},
+            {QStringLiteral("playlistId"), m3uRes.value(QStringLiteral("id"))},
+            {QStringLiteral("name"), m3uRes.value(QStringLiteral("name"))},
+            {QStringLiteral("totalCount"), m3uRes.value(QStringLiteral("count"))},
+            {QStringLiteral("matchedCount"), m3uRes.value(QStringLiteral("count"))},
+            {QStringLiteral("unmatchedCount"), 0},
+            {QStringLiteral("unmatched"), QStringList{}}};
+}
+
+} // namespace opus::ui
+
+#include "PluginManager.moc"

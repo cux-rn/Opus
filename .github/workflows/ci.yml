@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (MSVC, Release)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      QT_VERSION: 6.11.3
+      QT_ROOT_DIR: C:/Qt/6.11.3/msvc2022_64
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-cache,readwrite
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore Qt
+        id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: C:/Qt/${{ env.QT_VERSION }}
+          key: qt-${{ env.QT_VERSION }}-msvc2022_64-shadertools-multimedia-imageformats-v1
+
+      - name: Install Qt
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: python -I tools/install_qt.py --version $env:QT_VERSION --out C:/Qt --modules qtshadertools qtmultimedia qtimageformats
+
+      - name: Restore vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ hashFiles('vcpkg.json') }}-v1
+          restore-keys: vcpkg-
+
+      - name: Prepare vcpkg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .vcpkg-cache | Out-Null
+          git -C $env:VCPKG_INSTALLATION_ROOT pull --quiet
+          & "$env:VCPKG_INSTALLATION_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+
+      - name: Build and test
+        shell: pwsh
+        run: |
+          $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+          ./tools/build.ps1 -Preset windows-release -Test
+
+  format:
+    name: Formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang-format (pinned to the version the project uses)
+        run: |
+          python3 -m pip install --quiet clang-format==21.1.0
+          git ls-files '*.cpp' '*.h' | xargs clang-format --dry-run --Werror --style=file

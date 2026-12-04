@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "AppSettings.h"
+#include "CoverImageProvider.h"
+#include "GamepadController.h"
+#include "GlobalHotkeyBinder.h"
+#include "LanguageManager.h"
+#include "LibraryModel.h"
+#include "ListenBrainzScrobbler.h"
+#include "MediaControlsBinder.h"
+#include "OverlayServer.h"
+#include "PlaybackController.h"
+#include "PluginManager.h"
+#include "StartupProbe.h"
+#include "TrayBinder.h"
+#include "UserLibrary.h"
+#include "WindowChromeBinder.h"
+#include "platform/ProcessTime.h"
+
+#include <QtCore/QCommandLineParser>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QStandardPaths>
+#include <QtCore/QTimer>
+#include <QtGui/QFontDatabase>
+#include <QtGui/QGuiApplication>
+#include <QtQml/QQmlApplicationEngine>
+#include <QtQml/QQmlExtensionPlugin>
+#include <QtQuick/QQuickGraphicsConfiguration>
+#include <QtQuick/QQuickWindow>
+
+#include <memory>
+
+Q_IMPORT_QML_PLUGIN(Opus_DesignPlugin)
+Q_IMPORT_QML_PLUGIN(Opus_AppPlugin)
+
+namespace {
+
+void loadBundledFonts() {
+    const QDir fonts(QStringLiteral(":/fonts"));
+    const QStringList files =
+        fonts.entryList({QStringLiteral("*.ttf"), QStringLiteral("*.otf")}, QDir::Files);
+    for (const QString& file : files) {
+        QFontDatabase::addApplicationFont(fonts.filePath(file));
+    }
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    const double mainEnteredMs = opus::app::platform::millisecondsSinceProcessStart();
+    QGuiApplication app(argc, argv);
+    const double appCreatedMs = opus::app::platform::millisecondsSinceProcessStart();
+    // No organization name: data lives directly in %APPDATA%\Opus and %LOCALAPPDATA%\Opus (ARCHITECTURE §6).
+    QGuiApplication::setApplicationName(QStringLiteral("Opus"));
+    QGuiApplication::setApplicationVersion(QStringLiteral(OPUS_VERSION));
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Opus music player"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    const QCommandLineOption langOption(QStringLiteral("lang"),
+                                        QStringLiteral("Interface language: system, en, zh_CN or ja."),
+                                        QStringLiteral("code"), QStringLiteral("system"));
+    const QCommandLineOption themeOption(QStringLiteral("theme"),
+                                         QStringLiteral("Appearance: system, light or dark."),
+                                         QStringLiteral("mode"), QStringLiteral("system"));
+    const QCommandLineOption galleryOption(QStringLiteral("gallery"),
+                                           QStringLiteral("Open the design gallery on start."));
+    const QCommandLineOption settingsOption(QStringLiteral("settings"),
+                                            QStringLiteral("Open the settings page on start."));
+    const QCommandLineOption captureOption(QStringLiteral("capture"),
+                                           QStringLiteral("Save a screenshot to <png> and quit."),
+                                           QStringLiteral("png"));
+    const QCommandLineOption captureDelayOption(
+        QStringLiteral("capture-delay"),
+        QStringLiteral("Milliseconds after the first frame before capturing."), QStringLiteral("ms"),
+        QStringLiteral("1200"));
+    const QCommandLineOption reportOption(
+        QStringLiteral("report"), QStringLiteral("Write startup timings to <json>."), QStringLiteral("json"));
+    const QCommandLineOption qmlOption(
+        QStringLiteral("qml"),
+        QStringLiteral("Developer: load <file> (a QML Window) instead of the main window."),
+        QStringLiteral("file"));
+    const QCommandLineOption silentOption(
+        QStringLiteral("silent"),
+        QStringLiteral("Developer: run the audio pipeline but send silence to the device."));
+    const QCommandLineOption headlessOption(
+        QStringLiteral("headless"),
+        QStringLiteral("Run Opus as a headless playback core with the HTTP remote/library/room server."));
+    parser.addOptions({langOption, themeOption, galleryOption, settingsOption, captureOption,
+                       captureDelayOption, reportOption, qmlOption, silentOption, headlessOption});
+    parser.process(app);
+    opus::ui::PlaybackController::setSilentOutput(parser.isSet(silentOption));
+
+    if (parser.isSet(headlessOption)) {
+        (void)opus::ui::AppSettings::initStartup({}, {});
+        opus::ui::PluginManager::preloadEnabledContainerPlugins();
+        opus::ui::AppSettings appSettings;
+        opus::ui::LibraryModel libraryModel;
+        libraryModel.notifyFirstFrameRendered();
+        opus::ui::PlaybackController playback;
+        opus::ui::OverlayServer server(&playback, nullptr, &appSettings);
+        server.setLibraryModel(&libraryModel);
+        if (!server.isRunning()) {
+            server.start(static_cast<std::uint16_t>(appSettings.obsOverlayPort()),
+                         appSettings.obsOverlayLan(), appSettings.remotePin());
+        }
+        qInfo("Opus headless core listening at %s (remote: /remote, room: /room)", qPrintable(server.url()));
+        return QGuiApplication::exec();
+    }
+
+    loadBundledFonts();
+    const double fontsLoadedMs = opus::app::platform::millisecondsSinceProcessStart();
+    const QString startupLanguage =
+        opus::ui::AppSettings::initStartup(parser.isSet(themeOption) ? parser.value(themeOption) : QString(),
+                                           parser.isSet(langOption) ? parser.value(langOption) : QString());
+    opus::ui::LanguageManager::applyStartupLanguage(startupLanguage);
+    const double languageReadyMs = opus::app::platform::millisecondsSinceProcessStart();
+
+    QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("cover"), new opus::ui::CoverImageProvider); // engine owns it
+    QObject::connect(
+        &engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); },
+        Qt::QueuedConnection);
+    if (parser.isSet(qmlOption)) {
+        engine.load(QUrl::fromLocalFile(parser.value(qmlOption)));
+    } else {
+        QVariantMap properties{{QStringLiteral("showGallery"), parser.isSet(galleryOption)}};
+        if (parser.isSet(settingsOption)) {
+            properties.insert(QStringLiteral("page"), QStringLiteral("settings"));
+        }
+        engine.setInitialProperties(properties);
+        engine.loadFromModule("Opus.App", "Main");
+    }
+    const double qmlLoadedMs = opus::app::platform::millisecondsSinceProcessStart();
+
+    auto* window = engine.rootObjects().isEmpty()
+                       ? nullptr
+                       : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    if (window == nullptr) {
+        return 1;
+    }
+
+    // Persist compiled graphics pipelines so later starts skip shader compilation.
+    const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (QDir().mkpath(cacheDir)) {
+        const QString pipelineCache = cacheDir + QStringLiteral("/pipeline.cache");
+        QQuickGraphicsConfiguration graphics = window->graphicsConfiguration();
+        if (QFile::exists(pipelineCache)) {
+            graphics.setPipelineCacheLoadFile(pipelineCache);
+        }
+        graphics.setPipelineCacheSaveFile(pipelineCache);
+        window->setGraphicsConfiguration(graphics);
+    }
+
+    opus::app::WindowChromeBinder chrome(window);
+    auto* playback =
+        engine.singletonInstance<opus::ui::PlaybackController*>("Opus.App", "PlaybackController");
+    if (!parser.isSet(qmlOption)) {
+        auto* libraryModel = engine.singletonInstance<opus::ui::LibraryModel*>("Opus.App", "LibraryModel");
+        if (playback != nullptr && libraryModel != nullptr) {
+            playback->setCompanionLibrary(libraryModel);
+        }
+        if (libraryModel != nullptr) {
+            QObject::connect(
+                window, &QQuickWindow::frameSwapped, window,
+                [window, libraryModel] {
+                    QTimer::singleShot(0, window, [libraryModel] {
+                        opus::ui::PluginManager::preloadEnabledContainerPlugins();
+                        libraryModel->notifyFirstFrameRendered();
+                    });
+                },
+                Qt::SingleShotConnection);
+        }
+    }
+    opus::app::MediaControlsBinder mediaControls(window, playback);
+    std::unique_ptr<opus::app::TrayBinder> trayBinder;
+    std::unique_ptr<opus::app::GlobalHotkeyBinder> hotkeyBinder;
+    std::unique_ptr<opus::ui::GamepadController> gamepadController;
+    std::unique_ptr<opus::ui::OverlayServer> overlayServer;
+    std::unique_ptr<opus::ui::ListenBrainzScrobbler> scrobbler;
+    if (!parser.isSet(captureOption)) {
+        // Defer non-visual host integrations until right after the first frame is presented so
+        // system tray, global hotkeys, XInput, HTTP overlay, and LyricsModel never delay Frame 1.
+        QObject::connect(
+            window, &QQuickWindow::frameSwapped, window,
+            [window, &engine, playback, &trayBinder, &hotkeyBinder, &gamepadController, &overlayServer,
+             &scrobbler] {
+                QTimer::singleShot(
+                    0, window,
+                    [window, &engine, playback, &trayBinder, &hotkeyBinder, &gamepadController,
+                     &overlayServer, &scrobbler] {
+                        auto* appSettings =
+                            engine.singletonInstance<opus::ui::AppSettings*>("Opus.App", "AppSettings");
+                        trayBinder = std::make_unique<opus::app::TrayBinder>(
+                            window, playback, appSettings,
+                            engine.singletonInstance<opus::ui::LanguageManager*>("Opus.App",
+                                                                                 "LanguageManager"));
+                        hotkeyBinder = std::make_unique<opus::app::GlobalHotkeyBinder>(playback, appSettings);
+                        gamepadController =
+                            std::make_unique<opus::ui::GamepadController>(window, playback, appSettings);
+                        overlayServer = std::make_unique<opus::ui::OverlayServer>(
+                            playback, engine.singletonInstance<QObject*>("Opus.App", "LyricsModel"),
+                            appSettings);
+                        overlayServer->setLibraryModel(
+                            engine.singletonInstance<opus::ui::LibraryModel*>("Opus.App", "LibraryModel"));
+                        if (auto* plugins = engine.singletonInstance<opus::ui::PluginManager*>(
+                                "Opus.App", "PluginManager")) {
+                            plugins->attachHost(
+                                playback,
+                                engine.singletonInstance<opus::ui::LibraryModel*>("Opus.App", "LibraryModel"),
+                                appSettings,
+                                engine.singletonInstance<opus::ui::UserLibrary*>("Opus.App", "UserLibrary"));
+                        }
+                        scrobbler = std::make_unique<opus::ui::ListenBrainzScrobbler>(playback, appSettings);
+                    });
+            },
+            Qt::SingleShotConnection);
+    }
+    opus::app::StartupProbe probe(window, {.capturePath = parser.value(captureOption),
+                                           .captureDelayMs = parser.value(captureDelayOption).toInt(),
+                                           .reportPath = parser.value(reportOption),
+                                           .mainEnteredMs = mainEnteredMs,
+                                           .appCreatedMs = appCreatedMs,
+                                           .fontsLoadedMs = fontsLoadedMs,
+                                           .languageReadyMs = languageReadyMs,
+                                           .qmlLoadedMs = qmlLoadedMs});
+    window->show();
+    return QGuiApplication::exec();
+}

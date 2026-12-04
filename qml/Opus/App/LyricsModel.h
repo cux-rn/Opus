@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "opus/lyrics/Lyrics.h"
+
+#include <QtCore/QAbstractListModel>
+#include <QtCore/QPointer>
+#include <QtCore/QString>
+#include <QtCore/QThread>
+#include <QtCore/QUrl>
+#include <QtCore/QVariantList>
+#include <QtCore/QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+#include <cstdint>
+
+namespace opus::ui {
+
+/// Loads and exposes lyrics for the currently playing track (sidecar .lrc or embedded tags).
+/// Disk and FFmpeg header reads run on a worker thread so the UI thread never blocks.
+/// [thread: ui]
+class LyricsModel : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+
+    Q_PROPERTY(QString trackPath READ trackPath WRITE setTrackPath NOTIFY trackPathChanged)
+    Q_PROPERTY(bool hasLyrics READ hasLyrics NOTIFY lyricsChanged)
+    /// True when the loaded lyric file contains only instrumental placeholder notices
+    /// (e.g. "纯音乐，请欣赏" / "Pure Music" / "Instrumental") and/or credit lines.
+    Q_PROPERTY(bool instrumentalOnly READ instrumentalOnly NOTIFY lyricsChanged)
+    Q_PROPERTY(bool synced READ synced NOTIFY lyricsChanged)
+    Q_PROPERTY(bool wordSynced READ wordSynced NOTIFY lyricsChanged)
+    Q_PROPERTY(int count READ count NOTIFY lyricsChanged)
+    /// "lrc", "embedded", "inline" or "".
+    Q_PROPERTY(QString source READ source NOTIFY lyricsChanged)
+    /// Per-track lyric sync offset in milliseconds (-10000..+10000, persisted in UserLibrary).
+    Q_PROPERTY(int offsetMs READ offsetMs WRITE setOffsetMs NOTIFY offsetChanged)
+
+public:
+    enum Role {
+        TextRole = Qt::UserRole + 1,
+        TranslationRole,
+        TextFontRole,
+        TranslationFontRole,
+        StartSecondsRole,
+        EndSecondsRole,
+        IsInterludeRole,
+        WordsRole,
+    };
+
+    explicit LyricsModel(QObject* parent = nullptr);
+    ~LyricsModel() override;
+
+    [[nodiscard]] int rowCount(const QModelIndex& parent = {}) const override;
+    [[nodiscard]] QVariant data(const QModelIndex& index, int role) const override;
+    [[nodiscard]] QHash<int, QByteArray> roleNames() const override;
+
+    [[nodiscard]] QString trackPath() const { return m_trackPath; }
+    void setTrackPath(const QString& path);
+
+    [[nodiscard]] bool hasLyrics() const { return !m_lyrics.empty(); }
+    [[nodiscard]] bool instrumentalOnly() const { return m_instrumentalOnly; }
+    [[nodiscard]] bool synced() const { return m_lyrics.synced; }
+    [[nodiscard]] bool wordSynced() const { return m_lyrics.wordSynced; }
+    [[nodiscard]] int count() const { return static_cast<int>(m_lyrics.lines.size()); }
+    [[nodiscard]] QString source() const { return m_source; }
+    [[nodiscard]] int offsetMs() const { return m_offsetMs; }
+    void setOffsetMs(int offsetMs);
+
+    /// Index of the active line at `seconds` (with 120 ms lead + user offset), or -1.
+    Q_INVOKABLE [[nodiscard]] int lineIndexAt(double seconds) const;
+    /// Full line payload for `row` ({ text, translation, textFont, translationFont, startSeconds,
+    /// endSeconds, isInterlude, words }), used by DesktopLyricsWindow.
+    Q_INVOKABLE [[nodiscard]] QVariantMap lineAt(int row) const;
+    /// Start time of `row` in seconds (adjusted for user offset, for click-to-seek).
+    Q_INVOKABLE [[nodiscard]] double lineStartSeconds(int row) const;
+    /// Steps the per-track lyric offset by `deltaMs` (e.g. -100 / +100).
+    Q_INVOKABLE void adjustOffsetMs(int deltaMs);
+    /// Binds a dropped external .lrc/.txt file to the current track and loads it immediately.
+    Q_INVOKABLE bool bindLyricFile(const QUrl& fileUrl);
+    /// Saves plugin/edited LRC text into Opus's own cache folder (never touches user's music folder),
+    /// binds it to the current track in user.db, and loads it immediately.
+    Q_INVOKABLE bool saveAndBindLyricsText(const QString& lrcText);
+    /// Exports currently loaded lyrics back into editable UTF-8 LRC text for Lyrics Studio.
+    Q_INVOKABLE [[nodiscard]] QString exportCurrentLrcText() const;
+    /// Parses plain text or LRC into editable draft rows `{ text, timeMs }` for Tap-to-Sync Studio.
+    Q_INVOKABLE [[nodiscard]] QVariantList parseStudioDraft(const QString& text) const;
+    /// Formats draft rows `{ text, timeMs }` back into standard UTF-8 LRC text.
+    Q_INVOKABLE [[nodiscard]] QString buildStudioLrc(const QVariantList& lines) const;
+    /// Formats a position in seconds as `[MM:SS.xx]`.
+    Q_INVOKABLE [[nodiscard]] QString formatTimestamp(double seconds) const;
+    /// Copies exported LRC text to the system clipboard.
+    Q_INVOKABLE void copyTextToClipboard(const QString& text) const;
+    /// Parses inline LRC text directly (used by previews and tests).
+    Q_INVOKABLE void loadLrcText(const QString& lrcText);
+
+signals:
+    void trackPathChanged();
+    void lyricsChanged();
+    void offsetChanged();
+
+private:
+    void loadFromDisk(const QString& trackPath, const QString& customLrcPath);
+    void applyLyrics(lyrics::Lyrics parsed, const QString& source);
+
+    QString m_trackPath;
+    lyrics::Lyrics m_lyrics;
+    QString m_source;
+    bool m_instrumentalOnly = false;
+    int m_offsetMs = 0;
+    std::uint64_t m_generation = 0;
+    QPointer<QThread> m_worker;
+};
+
+} // namespace opus::ui

@@ -1,0 +1,4875 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Effects
+import Opus.Design
+
+/// Full-window Now Playing stage (DESIGN_SYSTEM §9.2): fluid cover backdrop, large cover +
+/// transport controls on the left, and Apple Music-style synced lyrics on the right. When a track
+/// has no lyrics, the cover and controls center cleanly.
+Item {
+    id: overlay
+
+    property bool open: false
+    property bool queueOpen: false
+    property bool signalPathOpen: false
+    property bool speedOpen: false
+    property bool eqOpen: false
+    property bool fullScreen: false
+    property bool cinemaMode: false
+    property bool orbStageMode: false
+    property bool coverHiddenForTransition: false
+    readonly property bool immersiveStage: cinemaMode || orbStageMode
+
+    /// Maps the live screen-space cover artwork rectangle into `targetItem` coordinates
+    /// (including `stage` slide/scale, `lyricsSplit`, and cover-style scale) so the shared-element
+    /// cover flight tracks the real destination frame-by-frame with 0.00 px handoff error.
+    function coverStageRect(targetItem: Item): var {
+        if (!targetItem || !coverWrap || overlay.immersiveStage || overlay.showOnlyLyrics)
+            return null;
+        let refItem = coverWrap;
+        let ox = 0;
+        let oy = 0;
+        let w = coverWrap.width;
+        let h = coverWrap.height;
+        let rad = Theme.radius.r16;
+        if (overlay.orbCover && orbCoverItem.coverArtworkItem) {
+            refItem = orbCoverItem.coverArtworkItem;
+            w = refItem.width;
+            h = refItem.height;
+            rad = w * 0.5;
+        } else if (overlay.orbCover) {
+            const d = orbCoverItem.orbDiameter;
+            w = d;
+            h = d;
+            ox = (coverWrap.width - d) * 0.5;
+            oy = (coverWrap.height - d) * 0.5;
+            rad = d * 0.5;
+        } else if (overlay.vinylCover) {
+            const d = vinylCoverItem.labelDiameter;
+            w = d;
+            h = d;
+            ox = (coverWrap.width - d) * 0.5;
+            oy = (coverWrap.height - d) * 0.5;
+            rad = d * 0.5;
+        } else if (overlay.prismCover) {
+            const d = prismCoverItem.artDiameter;
+            w = d;
+            h = d;
+            ox = (coverWrap.width - d) * 0.5;
+            oy = (coverWrap.height - d) * 0.5;
+            rad = d * 0.5;
+        } else if (overlay.squareCover || (overlay.extensionCover && extensionCoverLoader.status === Loader.Error)) {
+            refItem = squareCoverRoot;
+            w = squareCoverRoot.width;
+            h = squareCoverRoot.height;
+            rad = Theme.radius.r16;
+        }
+        const tl = refItem.mapToItem(targetItem, ox, oy);
+        const br = refItem.mapToItem(targetItem, ox + w, oy + h);
+        const mappedW = Math.max(1, br.x - tl.x);
+        const mappedH = Math.max(1, br.y - tl.y);
+        const scaleRatio = w > 0 ? (mappedW / w) : 1.0;
+        return { x: tl.x, y: tl.y, width: mappedW, height: mappedH, radius: rad * scaleRatio };
+    }
+    readonly property var coverStyleList: AppSettings.availableCoverStyles
+    readonly property var activeCoverEntry: {
+        const list = coverStyleList;
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === AppSettings.coverStyle)
+                return list[i];
+        }
+        return list.length > 0 ? list[0] : ({ id: "square", name: "Rounded Square", builtIn: true, qmlSource: "" });
+    }
+    readonly property bool orbCover: AppSettings.coverStyle === "orb"
+    readonly property bool vinylCover: AppSettings.coverStyle === "vinyl"
+    readonly property bool prismCover: AppSettings.coverStyle === "prism"
+    readonly property bool extensionCover: !orbCover && !vinylCover && !prismCover
+        && String(activeCoverEntry.id ?? "") !== "square"
+        && String(activeCoverEntry.qmlSource ?? "") !== ""
+    readonly property bool squareCover: !orbCover && !vinylCover && !prismCover && !extensionCover
+
+    function coverStyleTitle(entry: var): string {
+        const id = String(entry && entry.id ? entry.id : "square");
+        if (id === "square")
+            return qsTr("Rounded Square");
+        if (id === "orb")
+            return qsTr("Beat Orb");
+        if (id === "vinyl")
+            return qsTr("Vinyl Turntable");
+        if (id === "prism")
+            return qsTr("Prism Shader");
+        return String(entry && entry.name ? entry.name : id);
+    }
+
+    function coverStyleSubtitle(entry: var): string {
+        const id = String(entry && entry.id ? entry.id : "square");
+        if (id === "square")
+            return qsTr("Apple-style sleeve with rhythmic ambient glow");
+        if (id === "orb")
+            return qsTr("Nova Core orb with orbital arcs & radial spectrum");
+        if (id === "vinyl")
+            return qsTr("Spinning 180g grooved vinyl platter & tonearm");
+        if (id === "prism")
+            return qsTr("Real-time GPU GLSL iridescent plasma shader");
+        return String(entry && entry.description ? entry.description : "");
+    }
+
+    function nextCoverStyleEntry(): var {
+        const list = overlay.coverStyleList;
+        if (!list || list.length === 0)
+            return { id: "square", name: "Rounded Square", builtIn: true };
+        let idx = 0;
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i].id) === AppSettings.coverStyle) {
+                idx = i;
+                break;
+            }
+        }
+        return list[(idx + 1) % list.length];
+    }
+    property bool chromeVisible: true
+    property bool narrowLyrics: false
+    property bool sleepMenuOpen: false
+    property bool visualMenuOpen: false
+    property bool onlineLyricsOpen: false
+    property bool lyricsStudioOpen: false
+    property bool titleCopied: false
+    property real tapDetectedBpm: 0.0
+    property int tapCount: 0
+    property real lastTapTrackPosMs: 0.0
+    /// Active beat-grid segment at the current playback position (zero per-frame work on single-BPM tracks).
+    readonly property var activeBeatSegment: {
+        const pts = PlaybackController.beatTimingPoints;
+        if (!pts || pts.length === 0)
+            return null;
+        if (pts.length === 1)
+            return pts[0];
+        const tMs = PlaybackController.position * 1000.0;
+        let chosen = pts[0];
+        for (let i = 0; i < pts.length; ++i) {
+            if (Number(pts[i].timeMs) <= tMs)
+                chosen = pts[i];
+            else
+                break;
+        }
+        return chosen;
+    }
+    readonly property real liveBaseBpm: {
+        const seg = overlay.activeBeatSegment;
+        if (!seg)
+            return 0.0;
+        const beatLen = Number(seg.beatLengthMs) || 0.0;
+        if (beatLen <= 0.0 || !isFinite(beatLen))
+            return 0.0;
+        const bpm = 60000.0 / beatLen;
+        return (isFinite(bpm) && bpm > 0.0) ? bpm : 0.0;
+    }
+    readonly property real liveBpm: {
+        if (overlay.liveBaseBpm <= 0.0)
+            return 0.0;
+        const rate = Math.max(0.25, Number(PlaybackController.speed) || 1.0);
+        return overlay.liveBaseBpm * rate;
+    }
+    readonly property real liveBeatAnchorMs: {
+        const seg = overlay.activeBeatSegment;
+        return seg ? (Number(seg.timeMs) || 0.0) : 0.0;
+    }
+    property var onlineLyricsResults: []
+    property string onlineLyricsMessage: ""
+    property real lastVolume: 0.8
+    readonly property real bassEnergy: {
+        if (!overlay.visible || !PlaybackController.playing || AppSettings.reducedEffects || Motion.reduceMotion)
+            return 0.0;
+        const bands = PlaybackController.spectrum;
+        if (!bands || bands.length < 4)
+            return 0.0;
+        const avg = (Number(bands[0]) + Number(bands[1]) + Number(bands[2]) + Number(bands[3])) * 0.25;
+        return isFinite(avg) ? Math.max(0.0, Math.min(1.0, avg)) : 0.0;
+    }
+    property color stageAccent: PlaybackController.hasCoverAccent
+        ? PlaybackController.coverAccent : Theme.darkPalette.accent
+
+    Behavior on stageAccent {
+        ColorAnimation {
+            duration: Motion.reduceMotion ? 0 : Motion.durationColor
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+    }
+    readonly property var currentBookmarks: {
+        void UserLibrary.revision;
+        if (!PlaybackController.hasTrack || PlaybackController.currentPath === "")
+            return [];
+        return UserLibrary.trackBookmarks(PlaybackController.currentPath);
+    }
+    readonly property bool wide: width >= 920
+    readonly property bool hasLyrics: LyricsModel.hasLyrics && !LyricsModel.instrumentalOnly
+    readonly property bool lyricsExpanded: (wide || immersiveStage) ? AppSettings.nowPlayingLyricsOpen : narrowLyrics
+    readonly property bool showSplitLyrics: wide && hasLyrics && AppSettings.nowPlayingLyricsOpen
+    readonly property bool showOnlyLyrics: !wide && hasLyrics && narrowLyrics
+
+    function toggleLyrics(): void {
+        if (overlay.wide || overlay.immersiveStage)
+            AppSettings.nowPlayingLyricsOpen = !AppSettings.nowPlayingLyricsOpen;
+        else
+            overlay.narrowLyrics = !overlay.narrowLyrics;
+    }
+
+    signal closed()
+    signal queueToggled()
+    signal signalPathToggled()
+    signal speedToggled()
+    signal eqToggled()
+    signal fullScreenToggled()
+    signal cinemaToggled()
+    signal orbStageToggled()
+    signal artistClicked()
+    signal addToPlaylistRequested()
+
+    onFullScreenChanged: {
+        overlay.chromeVisible = true;
+        if (overlay.fullScreen || overlay.immersiveStage)
+            chromeIdleTimer.restart();
+    }
+    onCinemaModeChanged: {
+        overlay.chromeVisible = true;
+        if (overlay.immersiveStage || overlay.fullScreen)
+            chromeIdleTimer.restart();
+    }
+    onOrbStageModeChanged: {
+        overlay.chromeVisible = true;
+        if (overlay.immersiveStage || overlay.fullScreen)
+            chromeIdleTimer.restart();
+    }
+
+    function searchOnlineLyrics(): void {
+        overlay.sleepMenuOpen = false;
+        overlay.onlineLyricsOpen = true;
+        if (PluginManager.enabledCount <= 0) {
+            overlay.onlineLyricsResults = [];
+            overlay.onlineLyricsMessage = qsTr("No plugins enabled. Enable a lyrics provider plugin in Settings → Plugins.");
+            return;
+        }
+        const list = PluginManager.queryPluginLyrics(PlaybackController.title, PlaybackController.artist);
+        overlay.onlineLyricsResults = list;
+        overlay.onlineLyricsMessage = list.length === 0
+            ? qsTr("No online lyrics matched this track from enabled plugins.")
+            : "";
+    }
+
+    Timer {
+        id: chromeIdleTimer
+        interval: overlay.immersiveStage ? 2500 : 3200
+        running: overlay.open && (overlay.fullScreen || overlay.immersiveStage) && overlay.chromeVisible
+            && !overlay.sleepMenuOpen && !overlay.visualMenuOpen && !overlay.queueOpen && !overlay.signalPathOpen
+            && !overlay.speedOpen && !overlay.eqOpen && !overlay.onlineLyricsOpen && !overlay.lyricsStudioOpen
+        onTriggered: overlay.chromeVisible = false
+    }
+
+    Timer {
+        id: titleCopiedTimer
+        interval: 1400
+        onTriggered: overlay.titleCopied = false
+    }
+
+    visible: opacity > 0.005 || slide.value < 0.995
+    opacity: overlay.open ? 1.0 : 0.0
+
+    Behavior on opacity {
+        NumberAnimation {
+            duration: Motion.reduceMotion ? 0 : (overlay.open ? Motion.durationMedium : Motion.durationShort)
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: overlay.open ? Motion.easeStandard : Motion.easeExit
+        }
+    }
+
+    function formatTime(seconds: real): string {
+        const s = Math.max(0, Math.floor(seconds));
+        const m = Math.floor(s / 60);
+        const rest = s % 60;
+        return m + ":" + (rest < 10 ? "0" : "") + rest;
+    }
+
+    function speedLabel(speed: real): string {
+        return speed.toFixed(2) + "×";
+    }
+
+    function sleepBadgeText(): string {
+        if (PlaybackController.sleepAfterTrack)
+            return qsTr("1 track");
+        if (PlaybackController.sleepTimerRemaining > 0)
+            return formatTime(PlaybackController.sleepTimerRemaining);
+        return qsTr("Sleep");
+    }
+
+    function loopBadgeText(): string {
+        if (PlaybackController.loopA >= 0 && PlaybackController.loopB > PlaybackController.loopA)
+            return "A⇄B";
+        if (PlaybackController.loopA >= 0)
+            return "A…";
+        return "A-B";
+    }
+
+    // 0 = open, 1 = closed: rises cleanly from below with a subtle spatial unfold (DESIGN_SYSTEM §7.4).
+    Spring {
+        id: slide
+        spec: Motion.smooth
+        target: overlay.open ? 0 : 1
+    }
+
+    // Block clicks from leaking to the library beneath and wake auto-hidden full-screen/immersive chrome.
+    MouseArea {
+        anchors.fill: parent
+        hoverEnabled: true
+        onPositionChanged: {
+            if (overlay.fullScreen || overlay.immersiveStage) {
+                overlay.chromeVisible = true;
+                chromeIdleTimer.restart();
+            }
+        }
+        onPressed: {
+            if (overlay.fullScreen || overlay.immersiveStage) {
+                overlay.chromeVisible = true;
+                chromeIdleTimer.restart();
+            }
+        }
+        onDoubleClicked: {
+            if (overlay.immersiveStage)
+                overlay.fullScreenToggled();
+            else if (PlaybackController.hasVideo || PlaybackController.hasStoryboard)
+                overlay.cinemaToggled();
+        }
+    }
+
+    Item {
+        id: stage
+        anchors.fill: parent
+        transformOrigin: Item.Center
+        scale: Motion.reduceMotion ? 1.0 : (1.0 - slide.value * 0.024)
+        transform: Translate { y: Motion.reduceMotion ? 0 : slide.value * Theme.spacing.s32 }
+
+        readonly property bool visualActive: (videoBackdrop.active && videoBackdrop.hasFrame)
+            || (storyboardBackdrop.active && storyboardBackdrop.loaded)
+        readonly property bool hideFluidBackdrop: visualActive || overlay.cinemaMode
+        property real smoothPosition: 0.0
+        /// Beat-synced luminous pulse [0..1] for the Rounded Square cover's wave border.
+        property real squareBeatPulse: 0.0
+        property real squareBeatKick: 0.0
+        /// Real-time audio transient & climax impact [0..1] (multi-drum hits & chorus punch, restrained).
+        property real squareImpact: 0.0
+        property real squarePrevDrum: 0.0
+        property real squarePrevMid: 0.0
+        property real squareWaveTime: 0.0
+        property real squareMidEnergy: 0.0
+        property real squareHighEnergy: 0.0
+
+        Component.onCompleted: stage.smoothPosition = PlaybackController.position
+
+        // Drive Storyboard, Video, Beat Orb, Rounded Square beat bleed, and synced Lyrics at full
+        // native display refresh rate (60-240 Hz) via PlaybackController's lock-free QPC clock.
+        FrameAnimation {
+            id: visualClock
+            running: overlay.visible && PlaybackController.playing
+                && (videoBackdrop.active || storyboardBackdrop.active
+                    || !Motion.reduceMotion
+                    || ((overlay.showSplitLyrics || overlay.showOnlyLyrics
+                        || (overlay.immersiveStage && AppSettings.nowPlayingLyricsOpen))
+                        && overlay.hasLyrics && LyricsModel.synced))
+            onTriggered: {
+                stage.smoothPosition = PlaybackController.extrapolatedPosition();
+                if (!Motion.reduceMotion && !overlay.orbCover && !overlay.immersiveStage) {
+                    const rate = Math.max(0.25, PlaybackController.speed);
+                    const earlyMs = 38.0 * rate;
+                    const tMs = stage.smoothPosition * 1000.0 + AppSettings.beatVisualOffsetMs + earlyMs;
+                    let tpTime = 0.0;
+                    let beatLen = 500.0;
+                    const pts = PlaybackController.beatTimingPoints;
+                    if (pts && pts.length > 0) {
+                        let chosen = pts[0];
+                        for (let i = 0; i < pts.length; ++i) {
+                            if (Number(pts[i].timeMs) <= tMs)
+                                chosen = pts[i];
+                            else
+                                break;
+                        }
+                        tpTime = Number(chosen.timeMs) || 0.0;
+                        beatLen = Number(chosen.beatLengthMs) || 500.0;
+                    }
+                    while (beatLen > 0.0 && beatLen < 50.0)
+                        beatLen *= 2.0;
+                    if (beatLen <= 0.0 || !isFinite(beatLen))
+                        beatLen = 500.0;
+
+                    let elapsed = (tMs - tpTime) % beatLen;
+                    if (elapsed < 0.0)
+                        elapsed += beatLen;
+                    const maxAmp = Math.max(PlaybackController.meterLeftPeak, PlaybackController.meterRightPeak);
+                    const rmsAvg = (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5;
+                    const ampAdj = Math.min(1.0, 0.35 + maxAmp * 0.85) * (PlaybackController.kiaiActive ? 1.25 : 1.0);
+                    let env = 0.0;
+                    if (elapsed <= earlyMs) {
+                        const u = elapsed / earlyMs;
+                        env = 1.0 - (1.0 - u) * (1.0 - u);
+                    } else {
+                        const u = Math.min(1.0, (elapsed - earlyMs) / Math.max(80.0, beatLen - earlyMs));
+                        env = Math.pow(1.0 - u, 3.2);
+                    }
+                    const dtMs = Math.min(50.0, Math.max(0.5, frameTime * 1000.0));
+                    // Melody-rejecting kick-drum detector: pure sub-bass/kick (spec[0..4] ~32-85 Hz)
+                    // vs melodic midrange (spec[10..19] ~220-1450 Hz) so melodic bridges stay calm.
+                    let kickE = overlay.bassEnergy;
+                    let midMelE = 0.0;
+                    const spec = PlaybackController.spectrum;
+                    if (spec && spec.length >= 20) {
+                        kickE = (Number(spec[0]) * 1.2 + Number(spec[1]) * 1.3
+                            + Number(spec[2]) * 1.1 + Number(spec[3]) * 0.8 + Number(spec[4]) * 0.6) / 5.0;
+                        for (let bi = 10; bi < 20; ++bi)
+                            midMelE += Number(spec[bi]) || 0.0;
+                        midMelE *= 0.1;
+                    }
+                    const kickFlux = Math.max(0.0, kickE - stage.squarePrevDrum);
+                    const midFlux = Math.max(0.0, midMelE - stage.squarePrevMid);
+                    const kEnv = 1.0 - Math.exp(-dtMs / 75.0);
+                    stage.squarePrevDrum += (kickE - stage.squarePrevDrum) * kEnv;
+                    stage.squarePrevMid += (midMelE - stage.squarePrevMid) * kEnv;
+                    const pureKickFlux = (kickE >= midMelE * 0.85 && kickFlux >= midFlux * 0.90) ? kickFlux : 0.0;
+
+                    const intensity = Math.max(0.0, AppSettings.orbBeatIntensity);
+                    stage.squareBeatKick = Math.min(1.0, env * ampAdj * intensity);
+                    // Crisp beat attack with graceful release so Rounded Square / Vinyl / Prism
+                    // always pulse cleanly on every beat with authentic osu!lazer responsiveness.
+                    const rawPulse = Math.min(1.0, stage.squareBeatKick * 0.84 + overlay.bassEnergy * 0.34 * Math.min(1.3, intensity));
+                    const k = rawPulse > stage.squareBeatPulse
+                        ? (1.0 - Math.exp(-dtMs * 0.032))
+                        : (1.0 - Math.exp(-dtMs * 0.009));
+                    stage.squareBeatPulse += (rawPulse - stage.squareBeatPulse) * k;
+
+                    const climaxLift = Math.min(1.0, Math.max(0.0, (rmsAvg - 0.36) * 1.45)
+                        + (PlaybackController.kiaiActive ? 0.34 : 0.0));
+                    const rawImpact = Math.min(1.0, (pureKickFlux * 3.2 + climaxLift * stage.squareBeatKick * 0.52) * intensity);
+                    const ki = rawImpact > stage.squareImpact
+                        ? (1.0 - Math.exp(-dtMs * 0.048))
+                        : (1.0 - Math.exp(-dtMs * 0.0085));
+                    stage.squareImpact += (rawImpact - stage.squareImpact) * ki;
+
+                    // Smooth mid/high band envelopes & wave clock for the Rounded Square filament border.
+                    let rawMid = 0.0;
+                    let rawHigh = 0.0;
+                    if (spec && spec.length >= 24) {
+                        for (let bi = 6; bi < 14; ++bi)
+                            rawMid += Number(spec[bi]) || 0.0;
+                        rawMid = Math.min(1.0, rawMid / 8.0);
+                        for (let bi = 14; bi < 24; ++bi)
+                            rawHigh += Number(spec[bi]) || 0.0;
+                        rawHigh = Math.min(1.0, rawHigh / 10.0);
+                    }
+                    const kBand = 1.0 - Math.exp(-dtMs * 0.018);
+                    stage.squareMidEnergy += (rawMid - stage.squareMidEnergy) * kBand;
+                    stage.squareHighEnergy += (rawHigh - stage.squareHighEnergy) * kBand;
+                    stage.squareWaveTime = (stage.squareWaveTime + dtMs * 0.001 * (1.0 + stage.squareBeatKick * 0.55)) % 628.3185;
+                } else {
+                    stage.squareBeatKick = 0.0;
+                    stage.squareBeatPulse = 0.0;
+                    stage.squareImpact = 0.0;
+                    stage.squarePrevDrum = 0.0;
+                    stage.squareMidEnergy = 0.0;
+                    stage.squareHighEnergy = 0.0;
+                }
+            }
+        }
+
+        Connections {
+            target: PlaybackController
+            function onPositionChanged(): void {
+                if (!visualClock.running)
+                    stage.smoothPosition = PlaybackController.position;
+            }
+            function onStateChanged(): void {
+                stage.smoothPosition = PlaybackController.playing
+                    ? PlaybackController.extrapolatedPosition()
+                    : PlaybackController.position;
+                if (!PlaybackController.playing) {
+                    stage.squareBeatKick = 0.0;
+                    stage.squareBeatPulse = 0.0;
+                    stage.squareImpact = 0.0;
+                    stage.squarePrevDrum = 0.0;
+                }
+            }
+            function onTrackChanged(): void {
+                stage.smoothPosition = PlaybackController.position;
+            }
+        }
+
+        // Pure theater black base beneath video / storyboard so blurred cover art never bleeds through.
+        Rectangle {
+            anchors.fill: parent
+            color: "#000000"
+        }
+
+        FluidBackground {
+            anchors.fill: parent
+            source: PlaybackController.artwork
+            accentColor: overlay.stageAccent
+            audioEnergy: overlay.bassEnergy
+            active: overlay.visible && !stage.hideFluidBackdrop
+            opacity: stage.hideFluidBackdrop ? 0.0 : 1.0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+        }
+
+        // Crisp unblurred beatmap background image beneath Storyboard when the storyboard does NOT
+        // explicitly hide the static beatmap BG (osu! wiki General Rules), or while waiting for a
+        // delayed video/storyboard cue in Cinema Mode.
+        Image {
+            anchors.fill: parent
+            source: PlaybackController.artwork
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            smooth: true
+            opacity: (!videoBackdrop.hasFrame && storyboardBackdrop.hasSprites && !storyboardBackdrop.hidesBeatmapBackground)
+                ? 1.0
+                : ((overlay.cinemaMode && !stage.visualActive) ? 0.35 : 0.0)
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+        }
+
+        // Beatmap background video layer (osu! [Events] Video sync + offset, fades in seamlessly over cover)
+        VideoBackdrop {
+            id: videoBackdrop
+            anchors.fill: parent
+            source: PlaybackController.videoPath
+            offsetMs: PlaybackController.videoOffsetMs
+            position: stage.smoothPosition
+            active: overlay.visible && PlaybackController.hasVideo
+                && PlaybackController.videoBackdropEnabled && !Motion.reduceMotion
+            opacity: hasFrame ? 1.0 : 0.0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+        }
+
+        // osu! Storyboard GPU layer (DESIGN_SYSTEM §9.5: renders above video, completely untouched in Cinema Mode).
+        // Bound to `loaded` (not `hasSprites`) so intentional blackout gaps stay pure theater black
+        // and beat-synced flashes after gaps are never softened by an artificial fade-in.
+        StoryboardBackdrop {
+            id: storyboardBackdrop
+            anchors.fill: parent
+            source: PlaybackController.storyboardPath
+            position: stage.smoothPosition - PlaybackController.storyboardOffsetMs / 1000.0
+            active: overlay.visible && PlaybackController.hasStoryboard
+                && PlaybackController.storyboardEnabled && !Motion.reduceMotion
+            opacity: loaded ? 1.0 : 0.0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+        }
+
+        // Readability scrim over background video / storyboard: 0.0 (completely off) in Cinema Mode,
+        // subtle 0.36 in Beat Orb Stage, 0.42 in split Now Playing mode so lyrics and controls stay legible.
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.darkPalette.bgWindow
+            opacity: overlay.cinemaMode ? 0.0 : (stage.visualActive ? (overlay.orbStageMode ? 0.36 : 0.42) : 0.0)
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+        }
+
+        // Top controls bar (auto-fades and gently tucks up after idle in full-screen, Cinema, or Beat Orb Stage)
+        Item {
+            id: topBar
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 56
+            z: 5
+            opacity: ((overlay.fullScreen || overlay.immersiveStage) && !overlay.chromeVisible) ? 0.0 : 1.0
+            enabled: opacity > 0.05
+            transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - topBar.opacity) * -10 }
+
+            Behavior on opacity {
+                NumberAnimation { duration: Motion.reduceMotion ? 0 : Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+
+            // Soft top-edge contrast vignette only while immersive stage HUD is awake.
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 88
+                visible: overlay.immersiveStage
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.62) }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+
+            IconButton {
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spacing.s20
+                anchors.verticalCenter: parent.verticalCenter
+                iconName: "chevronDown"
+                iconSize: 22
+                iconColor: Theme.darkPalette.labelPrimary
+                hoverColor: Theme.darkPalette.fillHover
+                accessibleName: qsTr("Close Now Playing")
+                onClicked: overlay.closed()
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacing.s20
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacing.s8
+
+                // Subtle per-track lyric sync offset pill (visible when synced lyrics are shown)
+                Rectangle {
+                    visible: overlay.hasLyrics && LyricsModel.synced
+                        && (overlay.showSplitLyrics || overlay.showOnlyLyrics
+                            || (overlay.immersiveStage && AppSettings.nowPlayingLyricsOpen))
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: offsetRow.implicitWidth + Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: Theme.darkPalette.surfaceSunken
+
+                    Row {
+                        id: offsetRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacing.s4
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "−0.1s"
+                            textStyle: Theme.typography.micro
+                            tabularNumbers: true
+                            color: decOffArea.containsMouse ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+
+                            MouseArea {
+                                id: decOffArea
+                                anchors.fill: parent
+                                anchors.margins: -Theme.spacing.s4
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: LyricsModel.adjustOffsetMs(-100)
+                            }
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: {
+                                const s = LyricsModel.offsetMs / 1000.0;
+                                if (Math.abs(s) < 0.01)
+                                    return "0.0s";
+                                return (s > 0 ? "+" : "−") + Math.abs(s).toFixed(1) + "s";
+                            }
+                            textStyle: Theme.typography.captionStrong
+                            tabularNumbers: true
+                            color: LyricsModel.offsetMs !== 0 ? Theme.darkPalette.accent : Theme.darkPalette.labelPrimary
+
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -Theme.spacing.s4
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: LyricsModel.offsetMs = 0
+                            }
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "+0.1s"
+                            textStyle: Theme.typography.micro
+                            tabularNumbers: true
+                            color: incOffArea.containsMouse ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+
+                            MouseArea {
+                                id: incOffArea
+                                anchors.fill: parent
+                                anchors.margins: -Theme.spacing.s4
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: LyricsModel.adjustOffsetMs(100)
+                            }
+                        }
+                    }
+                }
+
+                // Cross-source lossless + rhythm-game companion indicator pill (e.g. local FLAC synced with osu! timing/SB)
+                Rectangle {
+                    visible: PlaybackController.companionLabel !== ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: compPillLbl.implicitWidth + 2 * Theme.spacing.s12
+                    height: 26
+                    radius: height / 2
+                    color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.22)
+                    border.width: 1
+                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
+
+                    Label {
+                        id: compPillLbl
+                        anchors.centerIn: parent
+                        text: qsTr("+ %1 Sync").arg(PlaybackController.companionLabel)
+                        textStyle: Theme.typography.micro
+                        color: overlay.stageAccent
+                    }
+                }
+
+                // A-B loop quick toggle pill
+                Rectangle {
+                    readonly property bool loopActive: PlaybackController.loopA >= 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: abLabel.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: loopActive ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                        : abArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        id: abLabel
+                        anchors.centerIn: parent
+                        text: overlay.loopBadgeText()
+                        textStyle: Theme.typography.captionStrong
+                        tabularNumbers: true
+                        color: parent.loopActive ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    }
+                    MouseArea {
+                        id: abArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: PlaybackController.toggleLoopAB()
+                    }
+                }
+
+                // Sleep timer quick pill
+                Rectangle {
+                    id: sleepPill
+                    readonly property bool timerActive: PlaybackController.sleepTimerRemaining > 0 || PlaybackController.sleepAfterTrack
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: sleepLabel.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: timerActive ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                        : sleepArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        id: sleepLabel
+                        anchors.centerIn: parent
+                        text: overlay.sleepBadgeText()
+                        textStyle: Theme.typography.captionStrong
+                        tabularNumbers: true
+                        color: parent.timerActive ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    }
+                    MouseArea {
+                        id: sleepArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            overlay.visualMenuOpen = false;
+                            overlay.sleepMenuOpen = !overlay.sleepMenuOpen;
+                        }
+                    }
+                }
+
+                // osu! beatmap hitsound toggle + inline volume & sample source control (visible on osu! beatmaps)
+                Rectangle {
+                    id: hitsoundPill
+                    visible: PlaybackController.hasHitsounds
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: hsRow.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: PlaybackController.hitsoundEnabled
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                        : hsToggleArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    WheelHandler {
+                        enabled: PlaybackController.hitsoundEnabled
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: wheel => {
+                            const delta = wheel.angleDelta.y > 0 ? 0.05 : -0.05;
+                            PlaybackController.hitsoundGain = Math.max(0.05, Math.min(1.0, PlaybackController.hitsoundGain + delta));
+                        }
+                    }
+
+                    Row {
+                        id: hsRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacing.s8
+
+                        Item {
+                            id: hsToggleBtn
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: hsLabel.implicitWidth
+                            height: 24
+
+                            Label {
+                                id: hsLabel
+                                anchors.centerIn: parent
+                                text: qsTr("Hitsounds")
+                                textStyle: Theme.typography.captionStrong
+                                color: PlaybackController.hitsoundEnabled ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                            MouseArea {
+                                id: hsToggleArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: PlaybackController.hitsoundEnabled = !PlaybackController.hitsoundEnabled
+                            }
+                            Tooltip {
+                                target: hsToggleBtn
+                                hovered: hsToggleArea.containsMouse
+                                suppressed: hsToggleArea.pressed
+                                preferredSide: "bottom"
+                                text: PlaybackController.hitsoundEnabled
+                                    ? (PlaybackController.hasBeatmapHitsoundSamples && PlaybackController.hitsoundUseBeatmapSamples
+                                        ? qsTr("Hitsounds on (beatmap samples) — click to mute")
+                                        : qsTr("Hitsounds on (built-in synth) — click to mute"))
+                                    : qsTr("Enable beatmap hitsounds")
+                            }
+                        }
+
+                        // Compact inline volume slider + percentage when enabled
+                        Slider {
+                            id: hsVolumeSlider
+                            visible: PlaybackController.hitsoundEnabled
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 72
+                            value: Math.max(0, Math.min(1, (PlaybackController.hitsoundGain - 0.05) / 0.95))
+                            stepSize: 0.05
+                            accessibleName: qsTr("Hitsound volume")
+                            trackColor: Theme.darkPalette.fillTrack
+                            fillColor: overlay.stageAccent
+                            knobColor: Theme.darkPalette.labelPrimary
+                            onMoved: v => PlaybackController.hitsoundGain = 0.05 + v * 0.95
+                        }
+
+                        Label {
+                            visible: PlaybackController.hitsoundEnabled
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Math.round(PlaybackController.hitsoundGain * 100) + "%"
+                            textStyle: Theme.typography.captionStrong
+                            tabularNumbers: true
+                            color: Theme.darkPalette.labelPrimary
+                        }
+
+                        // Quick Map / Synth source switcher when the beatmap bundles custom hitsound files
+                        Rectangle {
+                            id: hsSourceChip
+                            visible: PlaybackController.hitsoundEnabled && PlaybackController.hasBeatmapHitsoundSamples
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: hsSourceLabel.implicitWidth + 2 * Theme.spacing.s8
+                            height: 20
+                            radius: height / 2
+                            color: PlaybackController.hitsoundUseBeatmapSamples
+                                ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.34)
+                                : hsSourceArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                            Label {
+                                id: hsSourceLabel
+                                anchors.centerIn: parent
+                                text: PlaybackController.hitsoundUseBeatmapSamples ? qsTr("Map") : qsTr("Synth")
+                                textStyle: Theme.typography.captionStrong
+                                color: PlaybackController.hitsoundUseBeatmapSamples
+                                    ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+                            }
+                            MouseArea {
+                                id: hsSourceArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: PlaybackController.hitsoundUseBeatmapSamples = !PlaybackController.hitsoundUseBeatmapSamples
+                            }
+                            Tooltip {
+                                target: hsSourceChip
+                                hovered: hsSourceArea.containsMouse
+                                suppressed: hsSourceArea.pressed
+                                preferredSide: "bottom"
+                                text: PlaybackController.hitsoundUseBeatmapSamples
+                                    ? qsTr("Using beatmap custom hitsounds — click for built-in synth")
+                                    : qsTr("Using built-in synth — click to prefer beatmap custom hitsounds")
+                            }
+                        }
+                    }
+                }
+
+                IconButton {
+                    visible: PlaybackController.hasVideo
+                    iconName: "video"
+                    iconColor: PlaybackController.videoBackdropEnabled ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    hoverColor: Theme.darkPalette.fillHover
+                    highlighted: PlaybackController.videoBackdropEnabled
+                    accessibleName: PlaybackController.videoBackdropEnabled
+                        ? qsTr("Disable Background Video") : qsTr("Enable Background Video")
+                    onClicked: PlaybackController.videoBackdropEnabled = !PlaybackController.videoBackdropEnabled
+                }
+                IconButton {
+                    visible: PlaybackController.hasStoryboard
+                    iconName: "smart"
+                    iconColor: PlaybackController.storyboardEnabled ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    hoverColor: Theme.darkPalette.fillHover
+                    highlighted: PlaybackController.storyboardEnabled
+                    accessibleName: PlaybackController.storyboardEnabled
+                        ? qsTr("Disable Storyboard") : qsTr("Enable Storyboard")
+                    onClicked: PlaybackController.storyboardEnabled = !PlaybackController.storyboardEnabled
+                }
+
+                // Pure Cinema Mode toggle pill (hides cover, scrim, blur & UI for unobstructed Video / Storyboard)
+                Rectangle {
+                    visible: PlaybackController.hasVideo || PlaybackController.hasStoryboard || overlay.cinemaMode
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: cinemaLabel.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: overlay.cinemaMode
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                        : cinemaArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        id: cinemaLabel
+                        anchors.centerIn: parent
+                        text: overlay.cinemaMode ? qsTr("Exit Cinema") : qsTr("Cinema")
+                        textStyle: Theme.typography.captionStrong
+                        color: overlay.cinemaMode ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                    }
+                    MouseArea {
+                        id: cinemaArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: overlay.cinemaToggled()
+                    }
+                }
+
+                // Immersive Beat Orb Stage toggle pill (osu!-style giant pulsing center orb)
+                Rectangle {
+                    visible: PlaybackController.hasTrack || overlay.orbStageMode
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: orbStageLabel.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: overlay.orbStageMode
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                        : orbStageArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        id: orbStageLabel
+                        anchors.centerIn: parent
+                        text: overlay.orbStageMode ? qsTr("Exit Beat Orb") : qsTr("Beat Orb")
+                        textStyle: Theme.typography.captionStrong
+                        color: overlay.orbStageMode ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                    }
+                    MouseArea {
+                        id: orbStageArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: overlay.orbStageToggled()
+                    }
+                }
+
+                // Live Visual Effects & Beat Orb Customization popover button
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: visualBtnLabel.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: overlay.visualMenuOpen
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                        : visualBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        id: visualBtnLabel
+                        anchors.centerIn: parent
+                        text: qsTr("Visuals")
+                        textStyle: Theme.typography.captionStrong
+                        color: overlay.visualMenuOpen ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                    }
+                    MouseArea {
+                        id: visualBtnArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            overlay.sleepMenuOpen = false;
+                            overlay.visualMenuOpen = !overlay.visualMenuOpen;
+                        }
+                    }
+                }
+                IconButton {
+                    iconName: AppSettings.desktopLyricsOpen && AppSettings.desktopLyricsLocked ? "unlock" : "desktopLyrics"
+                    iconColor: AppSettings.desktopLyricsOpen ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    hoverColor: Theme.darkPalette.fillHover
+                    highlighted: AppSettings.desktopLyricsOpen
+                    accessibleName: AppSettings.desktopLyricsOpen && AppSettings.desktopLyricsLocked
+                        ? qsTr("Unlock Desktop Lyrics")
+                        : (AppSettings.desktopLyricsOpen ? qsTr("Hide Desktop Lyrics") : qsTr("Show Desktop Lyrics"))
+                    onClicked: {
+                        if (AppSettings.desktopLyricsOpen && AppSettings.desktopLyricsLocked)
+                            AppSettings.desktopLyricsLocked = false;
+                        else
+                            AppSettings.desktopLyricsOpen = !AppSettings.desktopLyricsOpen;
+                    }
+                }
+                IconButton {
+                    visible: overlay.hasLyrics
+                    iconName: "lyrics"
+                    iconColor: overlay.lyricsExpanded ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    hoverColor: Theme.darkPalette.fillHover
+                    highlighted: overlay.lyricsExpanded
+                    accessibleName: overlay.lyricsExpanded ? qsTr("Hide Lyrics") : qsTr("Show Lyrics")
+                    onClicked: overlay.toggleLyrics()
+                }
+                IconButton {
+                    iconName: "eq"
+                    iconColor: PlaybackController.eqActive ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    hoverColor: Theme.darkPalette.fillHover
+                    highlighted: overlay.eqOpen || PlaybackController.eqActive
+                    accessibleName: qsTr("Equalizer")
+                    onClicked: overlay.eqToggled()
+                }
+                IconButton {
+                    iconName: "signal"
+                    iconColor: PlaybackController.bitPerfect ? Theme.darkPalette.success : Theme.darkPalette.labelSecondary
+                    hoverColor: Theme.darkPalette.fillHover
+                    highlighted: overlay.signalPathOpen
+                    accessibleName: qsTr("Signal Path")
+                    onClicked: overlay.signalPathToggled()
+                }
+                IconButton {
+                    iconName: "queue"
+                    iconColor: Theme.darkPalette.labelSecondary
+                    hoverColor: Theme.darkPalette.fillHover
+                    highlighted: overlay.queueOpen
+                    accessibleName: qsTr("Up Next")
+                    onClicked: overlay.queueToggled()
+                }
+
+                // Immersive full-screen toggle pill (F11)
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: fsLabel.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: overlay.fullScreen ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                        : fsArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        id: fsLabel
+                        anchors.centerIn: parent
+                        text: overlay.fullScreen ? qsTr("Exit Full Screen") : qsTr("Full Screen")
+                        textStyle: Theme.typography.captionStrong
+                        color: overlay.fullScreen ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    }
+                    MouseArea {
+                        id: fsArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: overlay.fullScreenToggled()
+                    }
+                }
+            }
+        }
+
+        // Main content area (fades away completely in Cinema Mode or Beat Orb Stage)
+        Item {
+            id: body
+            anchors.top: topBar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            opacity: overlay.immersiveStage ? 0.0 : 1.0
+            enabled: !overlay.immersiveStage
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+
+            // 1 = split layout (cover left 44%, lyrics right 56%), 0 = centered cover (no lyrics or collapsed).
+            Spring {
+                id: lyricsSplit
+                spec: Motion.smooth
+                target: overlay.showSplitLyrics ? 1 : 0
+            }
+
+            // Left (or centered) cover & controls pane
+            Item {
+                id: leftPane
+                visible: !overlay.showOnlyLyrics
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                x: 0
+                width: overlay.wide ? Math.round(parent.width * 0.44) : parent.width
+                transform: Translate {
+                    x: overlay.wide
+                        ? Math.round((1.0 - lyricsSplit.value) * (body.width - leftPane.width) / 2)
+                        : 0
+                }
+
+                Column {
+                    id: playerColumn
+                    readonly property real innerWidth: Math.min(380, leftPane.width - 2 * Theme.spacing.s32)
+                    readonly property real artSize: Math.max(168, Math.min(innerWidth, leftPane.height - 384))
+
+                    anchors.centerIn: parent
+                    width: innerWidth
+                    spacing: Theme.spacing.s16
+
+                    // Cover art: user-selectable Rounded Square or osu!-style pulsing Beat Orb
+                    Item {
+                        id: coverWrap
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: playerColumn.artSize
+                        height: playerColumn.artSize
+                        opacity: overlay.coverHiddenForTransition ? 0.0 : 1.0
+
+                        // Signature Apple Music cover elevation: tucks gently to 0.88 when paused
+                        // and blooms to 1.00 with deep ambient shadow while playing.
+                        Spring {
+                            id: artPlayScale
+                            spec: Motion.smooth
+                            target: PlaybackController.playing ? 1.0 : 0.88
+                        }
+
+                        readonly property real playLift: Math.max(0.0, Math.min(1.0, (artPlayScale.value - 0.88) / 0.12))
+                        readonly property bool coverHovered: squareCoverArea.containsMouse || orbCoverItem.hovered || styleSwitchArea.containsMouse
+
+                        // Apple Music Rounded Square cover presentation: poised sleeve over a calm
+                        // gallery shadow, framed by a razor-thin audio-reactive liquid-glass wave filament.
+                        Item {
+                            id: squareCoverRoot
+                            anchors.fill: parent
+                            visible: overlay.squareCover || (overlay.extensionCover && extensionCoverLoader.status === Loader.Error)
+                            transformOrigin: Item.Center
+                            scale: Motion.reduceMotion
+                                ? 1.0
+                                : (artPlayScale.value * (1.0 + stage.squareBeatPulse * 0.004 + stage.squareImpact * 0.0035))
+
+                            // Soft padded dark elevation shadow beneath the album sleeve (never puffs or bloats)
+                            Item {
+                                id: squareShadowCanvas
+                                width: 160
+                                height: 160
+                                visible: false
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 96
+                                    height: 96
+                                    radius: 10
+                                    color: "#000000"
+                                }
+                            }
+
+                            MultiEffect {
+                                readonly property real pad: Math.round(squareCoverRoot.width * 0.28)
+                                anchors.fill: parent
+                                anchors.margins: -pad
+                                anchors.topMargin: -(pad - Math.round(12 + coverWrap.playLift * 10))
+                                anchors.bottomMargin: -(pad + Math.round(12 + coverWrap.playLift * 10))
+                                source: squareShadowCanvas
+                                visible: !AppSettings.reducedEffects
+                                autoPaddingEnabled: false
+                                blurEnabled: true
+                                blur: 1.0
+                                blurMax: 42
+                                opacity: 0.36 + coverWrap.playLift * 0.26
+                            }
+
+                            Artwork {
+                                anchors.fill: parent
+                                radius: Theme.radius.r16
+                                crossfade: true
+                                forceDarkPlaceholder: true
+                                source: PlaybackController.artwork
+                            }
+
+                            // Refined sapphire-glass chamfer bezel + ultra-thin concentric specular hairline.
+                            // Strictly straight & parallel to the rounded sleeve — zero wobble, zero bloat.
+                            ShaderEffect {
+                                id: squareWaveBorder
+                                anchors.fill: parent
+                                anchors.margins: -22
+                                visible: !AppSettings.reducedEffects && !Motion.reduceMotion
+                                property real uQuadW: width
+                                property real uQuadH: height
+                                property real uCoverW: squareCoverRoot.width
+                                property real uCoverH: squareCoverRoot.height
+                                property real uRadius: Theme.radius.r16
+                                property real uTime: stage.squareWaveTime
+                                property real uBass: overlay.bassEnergy
+                                property real uMid: stage.squareMidEnergy
+                                property real uHigh: stage.squareHighEnergy
+                                property real uBeat: stage.squareBeatPulse
+                                property real uImpact: stage.squareImpact
+                                property real uSaturation: AppSettings.visualSaturation
+                                property real uActive: PlaybackController.playing ? 1.0 : 0.0
+                                property color uAccent: overlay.stageAccent
+                                fragmentShader: "qrc:/opus/shaders/square_frame.frag.qsb"
+
+                                Behavior on uActive {
+                                    NumberAnimation {
+                                        duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                                        easing.type: Easing.BezierSpline
+                                        easing.bezierCurve: Motion.easeStandard
+                                    }
+                                }
+                            }
+
+                            // Crisp 1 px glass edge fallback for reduced-effects / reduced-motion modes
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: AppSettings.reducedEffects || Motion.reduceMotion
+                                radius: Theme.radius.r16
+                                antialiasing: true
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Qt.rgba(1, 1, 1, 0.16)
+                            }
+
+                            MouseArea {
+                                id: squareCoverArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onDoubleClicked: overlay.fullScreenToggled()
+                            }
+                        }
+
+                        // osu!-inspired pulsing Beat Orb cover presentation
+                        BeatOrb {
+                            id: orbCoverItem
+                            anchors.fill: parent
+                            visible: overlay.orbCover
+                            active: overlay.visible && !overlay.immersiveStage && overlay.orbCover
+                            source: PlaybackController.artwork
+                            trackPositionMs: stage.smoothPosition * 1000.0
+                            timingPoints: PlaybackController.beatTimingPoints
+                            playbackRate: PlaybackController.speed
+                            bands: PlaybackController.spectrum
+                            peakLevel: Math.max(PlaybackController.meterLeftPeak, PlaybackController.meterRightPeak)
+                            rmsLevel: (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5
+                            accentColor: overlay.stageAccent
+                            playing: PlaybackController.playing
+                            kiaiBoost: PlaybackController.kiaiActive
+                            stageMode: false
+                            spectrumScale: AppSettings.orbSpectrumScale
+                            beatIntensity: AppSettings.orbBeatIntensity
+                            rotationSpeed: 1.0
+                            outerRotationSpeed: AppSettings.orbOuterRingSpeed
+                            outerRotationDirection: AppSettings.orbOuterRingDirection
+                            innerRotationSpeed: AppSettings.orbInnerRingSpeed
+                            innerRotationDirection: AppSettings.orbInnerRingDirection
+                            coverRotationSpeed: AppSettings.orbCoverRotationSpeed
+                            coverRotationDirection: AppSettings.orbCoverRotationDirection
+                            colorSaturation: AppSettings.visualSaturation
+                            barCount: AppSettings.orbBarCount
+                            beatOffsetMs: AppSettings.beatVisualOffsetMs
+                            arcsEnabled: AppSettings.orbShowArcs
+                            peaksEnabled: AppSettings.orbShowPeaks
+                            particlesEnabled: AppSettings.orbShowParticles
+                            rippleEnabled: AppSettings.orbShowRipple
+                            onDoubleClicked: overlay.fullScreenToggled()
+                        }
+
+                        // Optional Hi-Fi spinning Vinyl Turntable cover presentation
+                        VinylTurntable {
+                            id: vinylCoverItem
+                            anchors.fill: parent
+                            visible: overlay.vinylCover
+                            active: overlay.visible && !overlay.immersiveStage && overlay.vinylCover
+                            source: PlaybackController.artwork
+                            accentColor: overlay.stageAccent
+                            playing: PlaybackController.playing
+                            playbackRate: PlaybackController.speed
+                            rotationSpeed: AppSettings.vinylRotationSpeed
+                            rotationDirection: AppSettings.vinylRotationDirection
+                            beatPulse: stage.squareBeatPulse
+                            beatIntensity: AppSettings.orbBeatIntensity
+                            colorSaturation: AppSettings.visualSaturation
+                            onClicked: {
+                                if (PlaybackController.hasTrack)
+                                    PlaybackController.togglePlay();
+                            }
+                            onDoubleClicked: overlay.fullScreenToggled()
+                        }
+
+                        // GPU GLSL Shader visual theme ("Prism Shader")
+                        PrismShaderCover {
+                            id: prismCoverItem
+                            anchors.fill: parent
+                            visible: overlay.prismCover
+                            active: overlay.visible && !overlay.immersiveStage && overlay.prismCover
+                            source: PlaybackController.artwork
+                            accentColor: overlay.stageAccent
+                            playing: PlaybackController.playing
+                            playbackRate: PlaybackController.speed
+                            bands: PlaybackController.spectrum
+                            rmsLevel: (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5
+                            beatPulse: stage.squareBeatPulse
+                            beatIntensity: AppSettings.orbBeatIntensity
+                            colorSaturation: AppSettings.visualSaturation
+                            outerRotationSpeed: AppSettings.orbOuterRingSpeed
+                            outerRotationDirection: AppSettings.orbOuterRingDirection
+                            coverRotationSpeed: AppSettings.orbCoverRotationSpeed
+                            coverRotationDirection: AppSettings.orbCoverRotationDirection
+                            onClicked: {
+                                if (PlaybackController.hasTrack)
+                                    PlaybackController.togglePlay();
+                            }
+                            onDoubleClicked: overlay.fullScreenToggled()
+                        }
+
+                        // Extension-supplied custom cover/visual theme host (loaded dynamically by qmlSource,
+                        // with safe property guards and automatic fallback to Rounded Square on QML load error)
+                        Loader {
+                            id: extensionCoverLoader
+                            anchors.fill: parent
+                            active: overlay.extensionCover
+                            visible: active && status === Loader.Ready
+                            source: active ? String(overlay.activeCoverEntry.qmlSource ?? "") : ""
+
+                            Binding { target: extensionCoverLoader.item; property: "source"; value: PlaybackController.artwork; when: extensionCoverLoader.item !== null && ("source" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "accentColor"; value: overlay.stageAccent; when: extensionCoverLoader.item !== null && ("accentColor" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "playing"; value: PlaybackController.playing; when: extensionCoverLoader.item !== null && ("playing" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "active"; value: overlay.visible && !overlay.immersiveStage && overlay.extensionCover; when: extensionCoverLoader.item !== null && ("active" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "playbackRate"; value: PlaybackController.speed; when: extensionCoverLoader.item !== null && ("playbackRate" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "bands"; value: PlaybackController.spectrum; when: extensionCoverLoader.item !== null && ("bands" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "rmsLevel"; value: (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5; when: extensionCoverLoader.item !== null && ("rmsLevel" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "peakLevel"; value: Math.max(PlaybackController.meterLeftPeak, PlaybackController.meterRightPeak); when: extensionCoverLoader.item !== null && ("peakLevel" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "beatPulse"; value: stage.squareBeatPulse; when: extensionCoverLoader.item !== null && ("beatPulse" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "beatIntensity"; value: AppSettings.orbBeatIntensity; when: extensionCoverLoader.item !== null && ("beatIntensity" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "colorSaturation"; value: AppSettings.visualSaturation; when: extensionCoverLoader.item !== null && ("colorSaturation" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "coverRotationSpeed"; value: AppSettings.orbCoverRotationSpeed; when: extensionCoverLoader.item !== null && ("coverRotationSpeed" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "coverRotationDirection"; value: AppSettings.orbCoverRotationDirection; when: extensionCoverLoader.item !== null && ("coverRotationDirection" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "title"; value: PlaybackController.title; when: extensionCoverLoader.item !== null && ("title" in extensionCoverLoader.item) }
+                            Binding { target: extensionCoverLoader.item; property: "artist"; value: PlaybackController.artist; when: extensionCoverLoader.item !== null && ("artist" in extensionCoverLoader.item) }
+                        }
+
+                        // Subtle hover-only quick switcher pill cycling dynamically through registered themes
+                        Rectangle {
+                            id: coverStyleSwitch
+                            readonly property var nextEntry: overlay.nextCoverStyleEntry()
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.rightMargin: Theme.spacing.s8
+                            anchors.bottomMargin: Theme.spacing.s8
+                            z: 3
+                            width: styleSwitchLbl.implicitWidth + 2 * Theme.spacing.s12
+                            height: 26
+                            radius: height / 2
+                            color: styleSwitchArea.containsMouse
+                                ? Qt.rgba(0, 0, 0, 0.72)
+                                : Qt.rgba(0, 0, 0, 0.52)
+                            border.width: 1
+                            border.color: Qt.rgba(1, 1, 1, 0.22)
+                            opacity: coverWrap.coverHovered ? 1.0 : 0.0
+                            visible: opacity > 0.01 && overlay.coverStyleList.length > 1
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
+
+                            Label {
+                                id: styleSwitchLbl
+                                anchors.centerIn: parent
+                                text: overlay.coverStyleTitle(coverStyleSwitch.nextEntry)
+                                textStyle: Theme.typography.micro
+                                color: Theme.darkPalette.labelPrimary
+                            }
+
+                            MouseArea {
+                                id: styleSwitchArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: AppSettings.coverStyle = String(coverStyleSwitch.nextEntry.id)
+                            }
+                        }
+                    }
+
+                    // Track title, artist, format and love button
+                    Column {
+                        width: parent.width
+                        spacing: Theme.spacing.s4
+
+                        Item {
+                            width: parent.width
+                            height: Math.max(titleLabel.implicitHeight, titleActionRow.implicitHeight)
+
+                            Label {
+                                id: titleLabel
+                                anchors.left: parent.left
+                                anchors.right: copiedBadge.visible ? copiedBadge.left : titleActionRow.left
+                                anchors.rightMargin: Theme.spacing.s8
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: PlaybackController.hasTrack ? PlaybackController.title : qsTr("Not playing")
+                                family: PlaybackController.hasTrack ? PlaybackController.titleFont : ""
+                                textStyle: Theme.typography.title1
+                                color: Theme.darkPalette.labelPrimary
+                                opacity: titleCopyArea.containsMouse && PlaybackController.hasTrack ? 0.85 : 1.0
+
+                                MouseArea {
+                                    id: titleCopyArea
+                                    anchors.fill: parent
+                                    enabled: PlaybackController.hasTrack
+                                    hoverEnabled: true
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        const txt = PlaybackController.artist !== ""
+                                            ? (PlaybackController.title + " — " + PlaybackController.artist)
+                                            : PlaybackController.title;
+                                        AppSettings.copyToClipboard(txt);
+                                        overlay.titleCopied = true;
+                                        titleCopiedTimer.restart();
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                id: copiedBadge
+                                visible: overlay.titleCopied
+                                anchors.right: titleActionRow.left
+                                anchors.rightMargin: Theme.spacing.s8
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: copiedBadgeLbl.implicitWidth + Theme.spacing.s12
+                                height: 22
+                                radius: height / 2
+                                color: Theme.darkPalette.success
+
+                                Label {
+                                    id: copiedBadgeLbl
+                                    anchors.centerIn: parent
+                                    text: qsTr("Copied")
+                                    textStyle: Theme.typography.micro
+                                    color: Theme.darkPalette.bgWindow
+                                }
+                            }
+                            Row {
+                                id: titleActionRow
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s4
+
+                                IconButton {
+                                    readonly property bool inAnyPlaylist: PlaybackController.hasTrack
+                                        && UserLibrary.revision >= 0
+                                        && UserLibrary.trackPlaylistCount(PlaybackController.currentPath) > 0
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    enabled: PlaybackController.hasTrack
+                                    iconSize: 18
+                                    iconName: "playlist"
+                                    iconColor: inAnyPlaylist ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                    hoverColor: Theme.darkPalette.fillHover
+                                    accessibleName: qsTr("Add to Playlist")
+                                    onClicked: overlay.addToPlaylistRequested()
+                                }
+
+                                LoveButton {
+                                    id: nowPlayingLove
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    enabled: PlaybackController.hasTrack
+                                    iconSize: 20
+                                    iconColor: Theme.darkPalette.labelSecondary
+                                    hoverColor: Theme.darkPalette.fillHover
+                                    loved: PlaybackController.hasTrack && UserLibrary.revision >= 0 && UserLibrary.isLoved(PlaybackController.currentPath)
+                                    onToggled: UserLibrary.toggleLove(PlaybackController.currentPath)
+                                }
+                            }
+                        }
+                        Label {
+                            id: artistLabel
+                            width: parent.width
+                            text: PlaybackController.hasTrack ? PlaybackController.artist : qsTr("Pick a song to start")
+                            family: PlaybackController.hasTrack ? PlaybackController.artistFont : ""
+                            textStyle: Theme.typography.body
+                            color: artistJumpArea.containsMouse && PlaybackController.hasTrack
+                                ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+                            font.underline: artistJumpArea.containsMouse && PlaybackController.hasTrack
+
+                            MouseArea {
+                                id: artistJumpArea
+                                anchors.fill: parent
+                                enabled: PlaybackController.hasTrack && PlaybackController.artist !== ""
+                                hoverEnabled: true
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: overlay.artistClicked()
+                            }
+                        }
+                        Row {
+                            visible: PlaybackController.formatText !== "" || PlaybackController.bitPerfect
+                                || overlay.liveBpm > 0.5 || PlaybackController.kiaiActive
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Rectangle {
+                                id: qualityStripPill
+                                visible: PlaybackController.formatText !== "" || PlaybackController.bitPerfect || PlaybackController.kiaiActive
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(
+                                    Math.max(0, parent.width - (stageBpmPill.visible ? (stageBpmPill.width + Theme.spacing.s8) : 0)),
+                                    qualityStripRow.implicitWidth + Theme.spacing.s8)
+                                height: qualityStripRow.implicitHeight + Theme.spacing.s4
+                                radius: Theme.radius.r8
+                                clip: true
+                                color: qualityStripArea.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+
+                                Row {
+                                    id: qualityStripRow
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: qualityStripArea.containsMouse ? Theme.spacing.s4 : 0
+                                    spacing: Theme.spacing.s8
+
+                                    Label {
+                                        visible: PlaybackController.formatText !== ""
+                                        text: PlaybackController.formatText
+                                        textStyle: Theme.typography.caption
+                                        color: qualityStripArea.containsMouse ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelTertiary
+                                    }
+                                    Label {
+                                        visible: PlaybackController.bitPerfect
+                                        text: "· " + qsTr("Bit-perfect")
+                                        textStyle: Theme.typography.captionStrong
+                                        color: Theme.darkPalette.success
+                                    }
+                                    Label {
+                                        visible: PlaybackController.kiaiActive
+                                        text: "· KIAI"
+                                        textStyle: Theme.typography.captionStrong
+                                        color: overlay.stageAccent
+                                    }
+                                    Label {
+                                        visible: PlaybackController.playing && PlaybackController.meterPeakDb > -59.5 && leftPane.width >= 380
+                                        text: "· " + PlaybackController.meterPeakDb.toFixed(1) + " dBFS · Φ "
+                                            + (PlaybackController.meterCorrelation >= 0 ? "+" : "")
+                                            + PlaybackController.meterCorrelation.toFixed(2)
+                                            + (PlaybackController.meterCrestDb > 0.5 ? (" · DR " + Math.round(PlaybackController.meterCrestDb)) : "")
+                                        textStyle: Theme.typography.caption
+                                        tabularNumbers: true
+                                        color: PlaybackController.meterPeakDb > -0.5 ? Theme.darkPalette.danger : Theme.darkPalette.labelTertiary
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: qualityStripArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.signalPathToggled()
+                                }
+                            }
+
+                            // Clickable live BPM pill (opens Beat Sync / ÷2 / ×2 popover)
+                            Rectangle {
+                                id: stageBpmPill
+                                visible: overlay.liveBpm > 0.5
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: stageBpmLbl.implicitWidth + Theme.spacing.s12
+                                height: 20
+                                radius: height / 2
+                                color: stageBpmArea.containsMouse
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                                    : (PlaybackController.hasManualBeatOverride
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.20)
+                                        : Qt.rgba(1, 1, 1, 0.10))
+                                border.width: 1
+                                border.color: PlaybackController.hasManualBeatOverride || stageBpmArea.containsMouse
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.52)
+                                    : Qt.rgba(1, 1, 1, 0.14)
+
+                                Label {
+                                    id: stageBpmLbl
+                                    anchors.centerIn: parent
+                                    text: Math.round(overlay.liveBpm) + " BPM"
+                                        + (PlaybackController.hasManualBeatOverride ? "*" : "")
+                                    textStyle: Theme.typography.micro
+                                    tabularNumbers: true
+                                    color: PlaybackController.hasManualBeatOverride || stageBpmArea.containsMouse
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+
+                                MouseArea {
+                                    id: stageBpmArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.visualMenuOpen = !overlay.visualMenuOpen
+                                }
+                            }
+                        }
+                    }
+
+                    // Live quad-mode audio visualizer (Spectrum / Mirrored / Oscilloscope / Studio VU)
+                    SpectrumVisualizer {
+                        visible: PlaybackController.spectrumEnabled && !Motion.reduceMotion
+                        width: parent.width
+                        height: 30
+                        bands: PlaybackController.spectrum
+                        oscilloscope: PlaybackController.oscilloscope
+                        leftPeak: PlaybackController.meterLeftPeak
+                        rightPeak: PlaybackController.meterRightPeak
+                        leftRms: PlaybackController.meterLeftRms
+                        rightRms: PlaybackController.meterRightRms
+                        peakDb: PlaybackController.meterPeakDb
+                        correlation: PlaybackController.meterCorrelation
+                        accentColor: overlay.stageAccent
+                        active: overlay.visible && PlaybackController.spectrumEnabled
+                        kiaiBoost: PlaybackController.kiaiActive
+                    }
+
+                    // Seek bar + times (96-bar waveform scrubber when extracted, Slider fallback otherwise)
+                    Column {
+                        width: parent.width
+                        spacing: Theme.spacing.s4
+
+                        Item {
+                            id: seekContainer
+                            readonly property bool hasWaveform: PlaybackController.duration > 0 && PlaybackController.trackWaveform.length > 0
+                            width: parent.width
+                            height: hasWaveform ? 30 : 16
+
+                            Row {
+                                id: waveRow
+                                visible: seekContainer.hasWaveform
+                                anchors.fill: parent
+                                spacing: 2
+
+                                Repeater {
+                                    model: seekContainer.hasWaveform ? PlaybackController.trackWaveform : []
+
+                                    delegate: Item {
+                                        id: wBar
+                                        required property int index
+                                        required property var modelData
+                                        readonly property real progress: seekSlider.shownValue
+                                        readonly property real frac: (wBar.index + 0.5) / Math.max(1, PlaybackController.trackWaveform.length)
+                                        readonly property bool played: frac <= progress
+                                        readonly property real amp: Math.max(0.08, Math.min(1.0, Number(wBar.modelData)))
+
+                                        width: Math.max(1, (waveRow.width - (PlaybackController.trackWaveform.length - 1) * waveRow.spacing) / Math.max(1, PlaybackController.trackWaveform.length))
+                                        height: waveRow.height
+
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: parent.width
+                                            height: Math.max(3, Math.round(wBar.height * (0.14 + 0.84 * wBar.amp)))
+                                            radius: Math.min(width / 2, 2)
+                                            color: wBar.played ? overlay.stageAccent : Qt.rgba(1, 1, 1, 0.24)
+                                            opacity: wBar.played ? 0.94 : 0.72
+                                        }
+                                    }
+                                }
+                            }
+
+                            Slider {
+                                id: seekSlider
+                                anchors.fill: parent
+                                restThickness: seekContainer.hasWaveform ? 2 : 4
+                                hoverThickness: seekContainer.hasWaveform ? 3 : 6
+                                trackColor: seekContainer.hasWaveform ? "transparent" : Theme.darkPalette.fillTrack
+                                fillColor: seekContainer.hasWaveform ? "transparent" : overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                enabled: PlaybackController.hasTrack && PlaybackController.duration > 0
+                                value: PlaybackController.duration > 0 ? PlaybackController.position / PlaybackController.duration : 0
+                                accessibleName: qsTr("Playback position")
+                                onCommitted: v => PlaybackController.seek(v * PlaybackController.duration)
+                            }
+
+                            // Subtle golden osu! Kiai Time chorus highlights overlaid on the waveform timeline
+                            Repeater {
+                                model: PlaybackController.duration > 0 ? PlaybackController.kiaiIntervals : []
+
+                                delegate: Rectangle {
+                                    id: kiaiBand
+                                    required property var modelData
+                                    readonly property real sFrac: Math.max(0, Math.min(1, Number(modelData.start) / Math.max(0.01, PlaybackController.duration)))
+                                    readonly property real eFrac: Math.max(sFrac, Math.min(1, Number(modelData.end) / Math.max(0.01, PlaybackController.duration)))
+                                    anchors.bottom: parent.bottom
+                                    height: 3
+                                    radius: 1.5
+                                    x: sFrac * seekContainer.width
+                                    width: Math.max(3, (eFrac - sFrac) * seekContainer.width)
+                                    color: Theme.darkPalette.warning
+                                    opacity: 0.72
+                                }
+                            }
+
+                            // A-B loop range indicator overlaid gently on the seek bar
+                            Rectangle {
+                                visible: PlaybackController.duration > 0 && PlaybackController.loopA >= 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 6
+                                radius: 3
+                                x: PlaybackController.duration > 0
+                                    ? Math.max(0, Math.min(parent.width, (PlaybackController.loopA / PlaybackController.duration) * parent.width))
+                                    : 0
+                                width: {
+                                    if (PlaybackController.duration <= 0)
+                                        return 0;
+                                    if (PlaybackController.loopB > PlaybackController.loopA)
+                                        return Math.max(4, ((PlaybackController.loopB - PlaybackController.loopA) / PlaybackController.duration) * parent.width);
+                                    return 4;
+                                }
+                                color: Theme.darkPalette.labelPrimary
+                                opacity: 0.72
+                            }
+
+                            // Track timeline bookmark pins overlaid on the scrubber
+                            Repeater {
+                                model: PlaybackController.duration > 0 ? overlay.currentBookmarks : []
+
+                                delegate: Rectangle {
+                                    id: bmPin
+                                    required property var modelData
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 3
+                                    height: 14
+                                    radius: 1.5
+                                    x: Math.max(0, Math.min(seekContainer.width - width,
+                                        (Number(bmPin.modelData.position) / Math.max(0.01, PlaybackController.duration)) * seekContainer.width - 1.5))
+                                    color: Theme.darkPalette.warning
+                                    opacity: 0.92
+                                }
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: elapsedLabel.implicitHeight
+
+                            Label {
+                                id: elapsedLabel
+                                anchors.left: parent.left
+                                text: overlay.formatTime(seekSlider.shownValue * PlaybackController.duration)
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: Theme.darkPalette.labelSecondary
+                            }
+                            Label {
+                                id: rightTimeLabel
+                                anchors.right: parent.right
+                                text: AppSettings.showRemainingTime
+                                    ? ("−" + overlay.formatTime((1 - seekSlider.shownValue) * PlaybackController.duration))
+                                    : overlay.formatTime(PlaybackController.duration)
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: rightTimeArea.containsMouse
+                                    ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+
+                                MouseArea {
+                                    id: rightTimeArea
+                                    anchors.fill: parent
+                                    anchors.margins: -Theme.spacing.s4
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: AppSettings.showRemainingTime = !AppSettings.showRemainingTime
+                                }
+                            }
+                        }
+
+                        // Opus-exclusive Track Timeline Bookmarks strip (drop marker + one-click seek pills)
+                        Flow {
+                            visible: PlaybackController.hasTrack && PlaybackController.duration > 0
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            // Instant jump to next osu! Kiai climax or loudest chorus drop (Ctrl+J)
+                            Rectangle {
+                                id: dropJumpPill
+                                width: dropJumpLbl.implicitWidth + Theme.spacing.s12
+                                height: 22
+                                radius: height / 2
+                                color: dropJumpArea.containsMouse ? Qt.rgba(1, 1, 1, 0.24)
+                                    : (PlaybackController.hasKiai
+                                        ? Qt.rgba(Theme.darkPalette.warning.r, Theme.darkPalette.warning.g, Theme.darkPalette.warning.b, 0.22)
+                                        : Qt.rgba(1, 1, 1, 0.10))
+
+                                Label {
+                                    id: dropJumpLbl
+                                    anchors.centerIn: parent
+                                    text: PlaybackController.hasKiai ? qsTr("⚡ Kiai") : qsTr("⚡ Drop")
+                                    textStyle: Theme.typography.micro
+                                    color: PlaybackController.hasKiai ? Theme.darkPalette.warning : Theme.darkPalette.labelSecondary
+                                }
+                                MouseArea {
+                                    id: dropJumpArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: PlaybackController.jumpToChorusPreview()
+                                }
+                            }
+
+                            Rectangle {
+                                id: addBmPill
+                                width: addBmLbl.implicitWidth + Theme.spacing.s12
+                                height: 22
+                                radius: height / 2
+                                color: addBmArea.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.10)
+
+                                Label {
+                                    id: addBmLbl
+                                    anchors.centerIn: parent
+                                    text: qsTr("+ Mark")
+                                    textStyle: Theme.typography.micro
+                                    color: Theme.darkPalette.labelSecondary
+                                }
+                                MouseArea {
+                                    id: addBmArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: UserLibrary.addTrackBookmark(
+                                        PlaybackController.currentPath, PlaybackController.position, "")
+                                }
+                            }
+
+                            Repeater {
+                                model: overlay.currentBookmarks.length > 6
+                                    ? overlay.currentBookmarks.slice(0, 6)
+                                    : overlay.currentBookmarks
+
+                                delegate: Rectangle {
+                                    id: bmPill
+                                    required property var modelData
+                                    width: bmRow.implicitWidth + Theme.spacing.s12
+                                    height: 22
+                                    radius: height / 2
+                                    color: bmJumpArea.containsMouse ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(1, 1, 1, 0.12)
+                                    border.width: 1
+                                    border.color: Qt.rgba(Theme.darkPalette.warning.r,
+                                                          Theme.darkPalette.warning.g,
+                                                          Theme.darkPalette.warning.b, 0.45)
+
+                                    MouseArea {
+                                        id: bmJumpArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: PlaybackController.seek(Number(bmPill.modelData.position))
+                                    }
+
+                                    Row {
+                                        id: bmRow
+                                        anchors.centerIn: parent
+                                        spacing: Theme.spacing.s4
+
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: {
+                                                const t = overlay.formatTime(Number(bmPill.modelData.position));
+                                                const lbl = String(bmPill.modelData.label || "");
+                                                return lbl !== "" ? (t + " " + lbl) : t;
+                                            }
+                                            textStyle: Theme.typography.micro
+                                            tabularNumbers: true
+                                            color: Theme.darkPalette.labelPrimary
+                                        }
+
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "×"
+                                            textStyle: Theme.typography.micro
+                                            color: Theme.darkPalette.labelSecondary
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                anchors.margins: -Theme.spacing.s4
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: mouse => {
+                                                    mouse.accepted = true;
+                                                    UserLibrary.removeTrackBookmark(
+                                                        PlaybackController.currentPath,
+                                                        Number(bmPill.modelData.position));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Transport buttons
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: Theme.spacing.s16
+
+                        IconButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            iconName: "shuffle"
+                            iconColor: Theme.darkPalette.labelSecondary
+                            hoverColor: Theme.darkPalette.fillHover
+                            highlighted: PlaybackController.shuffle
+                            accessibleName: PlaybackController.shuffle ? qsTr("Shuffle is on") : qsTr("Shuffle is off")
+                            onClicked: PlaybackController.shuffle = !PlaybackController.shuffle
+                        }
+                        IconButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 42
+                            height: 42
+                            iconSize: 24
+                            iconName: "previous"
+                            iconColor: Theme.darkPalette.labelPrimary
+                            hoverColor: Theme.darkPalette.fillHover
+                            enabled: PlaybackController.hasTrack
+                            accessibleName: qsTr("Previous")
+                            onClicked: PlaybackController.previous()
+                        }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 56
+                            height: 56
+                            radius: width / 2
+                            color: Theme.darkPalette.surfaceSunken
+
+                            IconButton {
+                                anchors.centerIn: parent
+                                width: 56
+                                height: 56
+                                iconSize: 30
+                                iconName: PlaybackController.playing ? "pause" : "play"
+                                iconColor: Theme.darkPalette.labelPrimary
+                                hoverColor: Theme.darkPalette.fillHover
+                                enabled: PlaybackController.hasTrack
+                                accessibleName: PlaybackController.playing ? qsTr("Pause") : qsTr("Play")
+                                onClicked: PlaybackController.togglePlay()
+                            }
+                        }
+                        IconButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 42
+                            height: 42
+                            iconSize: 24
+                            iconName: "next"
+                            iconColor: Theme.darkPalette.labelPrimary
+                            hoverColor: Theme.darkPalette.fillHover
+                            enabled: PlaybackController.hasTrack
+                            accessibleName: qsTr("Next")
+                            onClicked: PlaybackController.next()
+                        }
+                        IconButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            iconName: "repeat"
+                            iconColor: Theme.darkPalette.labelSecondary
+                            hoverColor: Theme.darkPalette.fillHover
+                            highlighted: PlaybackController.repeatMode !== 0
+                            accessibleName: PlaybackController.repeatMode === 1 ? qsTr("Repeat all")
+                                : PlaybackController.repeatMode === 2 ? qsTr("Repeat one") : qsTr("Repeat is off")
+                            onClicked: PlaybackController.repeatMode = (PlaybackController.repeatMode + 1) % 3
+
+                            Label {
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s4
+                                anchors.top: parent.top
+                                anchors.topMargin: Theme.spacing.s4
+                                visible: PlaybackController.repeatMode === 2
+                                text: "1"
+                                textStyle: Theme.typography.micro
+                                color: Theme.darkPalette.accent
+                            }
+                        }
+                    }
+
+                    // Speed & volume row
+                    Item {
+                        width: parent.width
+                        height: 36
+
+                        Row {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.spacing.s4
+
+                            IconButton {
+                                anchors.verticalCenter: parent.verticalCenter
+                                iconName: "speed"
+                                iconColor: Theme.darkPalette.labelSecondary
+                                hoverColor: Theme.darkPalette.fillHover
+                                highlighted: overlay.speedOpen || PlaybackController.speed !== 1
+                                accessibleName: qsTr("Playback speed: %1").arg(overlay.speedLabel(PlaybackController.speed))
+                                onClicked: overlay.speedToggled()
+                            }
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: overlay.speedLabel(PlaybackController.speed)
+                                textStyle: Theme.typography.captionStrong
+                                tabularNumbers: true
+                                color: PlaybackController.speed !== 1 ? Theme.darkPalette.accent : Theme.darkPalette.labelSecondary
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -Theme.spacing.s4
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.speedToggled()
+                                }
+                            }
+                        }
+
+                        Row {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.spacing.s8
+
+                            IconButton {
+                                anchors.verticalCenter: parent.verticalCenter
+                                iconName: "volume"
+                                iconColor: PlaybackController.volume > 0 ? Theme.darkPalette.labelSecondary : Theme.darkPalette.labelTertiary
+                                hoverColor: Theme.darkPalette.fillHover
+                                accessibleName: PlaybackController.volume > 0 ? qsTr("Mute") : qsTr("Unmute")
+                                onClicked: {
+                                    if (PlaybackController.volume > 0) {
+                                        overlay.lastVolume = PlaybackController.volume;
+                                        PlaybackController.volume = 0;
+                                    } else {
+                                        PlaybackController.volume = overlay.lastVolume;
+                                    }
+                                }
+                            }
+                            Slider {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 120
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: Theme.darkPalette.labelPrimary
+                                knobColor: Theme.darkPalette.labelPrimary
+                                value: PlaybackController.volume
+                                accessibleName: qsTr("Volume")
+                                onMoved: v => PlaybackController.volume = v
+
+                                WheelHandler {
+                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                    onWheel: event => {
+                                        const delta = event.angleDelta.y > 0 ? 0.05 : -0.05;
+                                        PlaybackController.volume = Math.max(0.0, Math.min(1.0, PlaybackController.volume + delta));
+                                        event.accepted = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right (or full-width in narrow lyrics mode) lyrics viewport
+            LyricsView {
+                id: lyricsView
+                readonly property bool shown: overlay.showSplitLyrics || overlay.showOnlyLyrics
+                opacity: shown ? 1.0 : 0.0
+                visible: opacity > 0.01
+                enabled: shown
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Theme.spacing.s24
+                x: overlay.wide ? Math.round(parent.width * 0.44) : 0
+                width: overlay.wide ? (parent.width - Math.round(parent.width * 0.44)) : parent.width
+                transform: Translate {
+                    x: (overlay.wide && !Motion.reduceMotion)
+                        ? Math.round((1.0 - lyricsSplit.value) * Theme.spacing.s32)
+                        : 0
+                }
+                model: LyricsModel
+                activeIndex: LyricsModel.lineIndexAt(stage.smoothPosition)
+                position: stage.smoothPosition + LyricsModel.offsetMs / 1000.0
+                synced: LyricsModel.synced
+                active: overlay.visible && shown
+                styleMode: AppSettings.lyricsStyle
+                fontScale: AppSettings.lyricsFontScale
+                onSeekRequested: seconds => PlaybackController.seek(Math.max(0, seconds - LyricsModel.offsetMs / 1000.0))
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : (lyricsView.shown ? Motion.durationMedium : Motion.durationShort)
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: lyricsView.shown ? Motion.easeStandard : Motion.easeExit
+                    }
+                }
+            }
+        }
+
+        // Drag-and-drop lyrics (.lrc/.ttml/.yrc/.txt) or local MV video (.mp4/.mkv/...) binding
+        // anywhere on Now Playing (100% read-only; never writes to user music folders)
+        DropArea {
+            id: lrcDrop
+            anchors.fill: parent
+            enabled: overlay.open && PlaybackController.hasTrack
+
+            onEntered: drag => {
+                if (drag.hasUrls && drag.urls.length > 0) {
+                    const lower = drag.urls[0].toString().toLowerCase();
+                    drag.accepted = lower.endsWith(".lrc") || lower.endsWith(".ttml")
+                        || lower.endsWith(".yrc") || lower.endsWith(".txt")
+                        || lower.endsWith(".mp4") || lower.endsWith(".mkv")
+                        || lower.endsWith(".avi") || lower.endsWith(".webm")
+                        || lower.endsWith(".mov") || lower.endsWith(".m4v");
+                } else {
+                    drag.accepted = false;
+                }
+            }
+            onDropped: drop => {
+                if (drop.hasUrls && drop.urls.length > 0) {
+                    const url = drop.urls[0];
+                    if (!LyricsModel.bindLyricFile(url))
+                        PlaybackController.bindCustomVideo(url);
+                }
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: Theme.spacing.s24
+            visible: lrcDrop.containsDrag
+            radius: Theme.radius.r20
+            color: Qt.rgba(0, 0, 0, 0.55)
+            border.width: 2
+            border.color: Theme.darkPalette.accent
+
+            Label {
+                anchors.centerIn: parent
+                text: qsTr("Drop lyrics (.lrc / .ttml / .yrc) or MV video to bind to this song")
+                textStyle: Theme.typography.title1
+                color: Theme.darkPalette.labelPrimary
+            }
+        }
+
+        // Dismiss click layer for the sleep timer popover
+        MouseArea {
+            anchors.fill: parent
+            visible: overlay.sleepMenuOpen
+            z: 10
+            onClicked: overlay.sleepMenuOpen = false
+        }
+
+        // Sleep timer & visualizer popover (spring emergence from top-right anchor)
+        Spring {
+            id: sleepPop
+            spec: Motion.snappy
+            target: overlay.sleepMenuOpen ? 1 : 0
+        }
+
+        Rectangle {
+            id: sleepMenuCard
+            opacity: overlay.sleepMenuOpen ? 1.0 : 0.0
+            visible: opacity > 0.01
+            enabled: overlay.sleepMenuOpen
+            z: 11
+            anchors.top: topBar.bottom
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.spacing.s20
+            width: 224
+            height: sleepMenuCol.implicitHeight + 2 * Theme.spacing.s12
+            radius: Theme.radius.r16
+            color: Theme.darkPalette.surfaceRaised
+            border.width: 1
+            border.color: Theme.darkPalette.separator
+            transformOrigin: Item.TopRight
+            scale: Motion.reduceMotion ? 1.0 : (0.94 + sleepPop.value * 0.06)
+            transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - sleepPop.value) * -8 }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : (overlay.sleepMenuOpen ? Motion.durationShort : Motion.durationMicro)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: overlay.sleepMenuOpen ? Motion.easeStandard : Motion.easeExit
+                }
+            }
+
+            Column {
+                id: sleepMenuCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing.s12
+                spacing: Theme.spacing.s4
+
+                Label {
+                    leftPadding: Theme.spacing.s8
+                    bottomPadding: Theme.spacing.s4
+                    text: qsTr("Sleep Timer")
+                    textStyle: Theme.typography.captionStrong
+                    color: Theme.darkPalette.labelSecondary
+                }
+
+                Repeater {
+                    model: [
+                        { label: qsTr("Off"), minutes: 0 },
+                        { label: qsTr("After this song"), minutes: -1 },
+                        { label: qsTr("15 minutes"), minutes: 15 },
+                        { label: qsTr("30 minutes"), minutes: 30 },
+                        { label: qsTr("45 minutes"), minutes: 45 },
+                        { label: qsTr("60 minutes"), minutes: 60 }
+                    ]
+
+                    delegate: Rectangle {
+                        id: optRow
+                        required property var modelData
+                        readonly property bool selected: (modelData.minutes === 0 && PlaybackController.sleepTimerRemaining === 0 && !PlaybackController.sleepAfterTrack)
+                            || (modelData.minutes === -1 && PlaybackController.sleepAfterTrack)
+
+                        width: sleepMenuCol.width
+                        height: 32
+                        radius: Theme.radius.r8
+                        color: selected ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.22)
+                            : optArea.containsMouse ? Theme.darkPalette.fillHover : "transparent"
+
+                        Label {
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.spacing.s8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: optRow.modelData.label
+                            textStyle: optRow.selected ? Theme.typography.calloutStrong : Theme.typography.callout
+                            color: optRow.selected ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                        }
+                        MouseArea {
+                            id: optArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                PlaybackController.setSleepTimer(optRow.modelData.minutes);
+                                overlay.sleepMenuOpen = false;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.darkPalette.separator
+                }
+
+                Item {
+                    width: parent.width
+                    height: 34
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Audio Spectrum")
+                        textStyle: Theme.typography.callout
+                        color: Theme.darkPalette.labelPrimary
+                    }
+                    Toggle {
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.s4
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: PlaybackController.spectrumEnabled
+                        accessibleName: qsTr("Audio Spectrum")
+                        onToggled: checked => PlaybackController.spectrumEnabled = checked
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 34
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Background Video")
+                        textStyle: Theme.typography.callout
+                        color: Theme.darkPalette.labelPrimary
+                    }
+                    Toggle {
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.s4
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: PlaybackController.videoBackdropEnabled
+                        accessibleName: qsTr("Background Video")
+                        onToggled: checked => PlaybackController.videoBackdropEnabled = checked
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 34
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Storyboard")
+                        textStyle: Theme.typography.callout
+                        color: Theme.darkPalette.labelPrimary
+                    }
+                    Toggle {
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.s4
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: PlaybackController.storyboardEnabled
+                        accessibleName: qsTr("Storyboard")
+                        onToggled: checked => PlaybackController.storyboardEnabled = checked
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.darkPalette.separator
+                }
+
+                Label {
+                    leftPadding: Theme.spacing.s8
+                    topPadding: Theme.spacing.s4
+                    text: qsTr("Cover Style")
+                    textStyle: Theme.typography.captionStrong
+                    color: Theme.darkPalette.labelSecondary
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing.s4
+
+                    Repeater {
+                        model: [
+                            { id: "square", label: qsTr("Square") },
+                            { id: "orb", label: qsTr("Beat Orb") },
+                            { id: "vinyl", label: qsTr("Vinyl") }
+                        ]
+
+                        delegate: Rectangle {
+                            id: coverStyleChip
+                            required property var modelData
+                            readonly property bool selected: AppSettings.coverStyle === modelData.id
+
+                            width: Math.floor((sleepMenuCol.width - 2 * Theme.spacing.s4) / 3)
+                            height: 28
+                            radius: Theme.radius.r8
+                            color: selected ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.25)
+                                : coverStyleArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: coverStyleChip.modelData.label
+                                textStyle: coverStyleChip.selected ? Theme.typography.captionStrong : Theme.typography.caption
+                                color: coverStyleChip.selected ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                            }
+
+                            MouseArea {
+                                id: coverStyleArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: AppSettings.coverStyle = coverStyleChip.modelData.id
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 34
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Show Lyrics")
+                        textStyle: Theme.typography.callout
+                        color: Theme.darkPalette.labelPrimary
+                    }
+                    Toggle {
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.s4
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: AppSettings.nowPlayingLyricsOpen
+                        accessibleName: qsTr("Show Lyrics")
+                        onToggled: checked => AppSettings.nowPlayingLyricsOpen = checked
+                    }
+                }
+
+                Label {
+                    leftPadding: Theme.spacing.s8
+                    topPadding: Theme.spacing.s4
+                    text: qsTr("Lyrics Style")
+                    textStyle: Theme.typography.captionStrong
+                    color: Theme.darkPalette.labelSecondary
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing.s4
+
+                    Repeater {
+                        model: [
+                            { id: "immersive", label: qsTr("Immersive") },
+                            { id: "centered", label: qsTr("Centered") },
+                            { id: "compact", label: qsTr("Compact") }
+                        ]
+
+                        delegate: Rectangle {
+                            id: lyrStyleChip
+                            required property var modelData
+                            readonly property bool selected: AppSettings.lyricsStyle === modelData.id
+
+                            width: Math.floor((sleepMenuCol.width - 2 * Theme.spacing.s4) / 3)
+                            height: 28
+                            radius: Theme.radius.r8
+                            color: selected ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.25)
+                                : lyrStyleArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: lyrStyleChip.modelData.label
+                                textStyle: lyrStyleChip.selected ? Theme.typography.captionStrong : Theme.typography.caption
+                                color: lyrStyleChip.selected ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                            }
+
+                            MouseArea {
+                                id: lyrStyleArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: AppSettings.lyricsStyle = lyrStyleChip.modelData.id
+                            }
+                        }
+                    }
+                }
+
+                // In-app Lyrics Font Size Scale (0.75x .. 1.50x)
+                Item {
+                    width: parent.width
+                    height: 28
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Lyrics Size")
+                        textStyle: Theme.typography.captionStrong
+                        color: Theme.darkPalette.labelSecondary
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s4
+
+                        Rectangle {
+                            width: 30
+                            height: 24
+                            radius: Theme.radius.r8
+                            color: lyrDownArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                            opacity: AppSettings.lyricsFontScale > 0.76 ? 1.0 : 0.45
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: "A−"
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            MouseArea {
+                                id: lyrDownArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: AppSettings.lyricsFontScale = Math.max(0.75, AppSettings.lyricsFontScale - 0.10)
+                            }
+                        }
+
+                        Rectangle {
+                            width: 48
+                            height: 24
+                            radius: Theme.radius.r8
+                            color: lyrResetArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: Math.round(AppSettings.lyricsFontScale * 100) + "%"
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: Math.abs(AppSettings.lyricsFontScale - 1.0) > 0.02 ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                            MouseArea {
+                                id: lyrResetArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: AppSettings.lyricsFontScale = 1.0
+                            }
+                        }
+
+                        Rectangle {
+                            width: 30
+                            height: 24
+                            radius: Theme.radius.r8
+                            color: lyrUpArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                            opacity: AppSettings.lyricsFontScale < 1.49 ? 1.0 : 0.45
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: "A+"
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            MouseArea {
+                                id: lyrUpArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: AppSettings.lyricsFontScale = Math.min(1.50, AppSettings.lyricsFontScale + 0.10)
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.darkPalette.separator
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 30
+                    radius: Theme.radius.r8
+                    color: onlineLyrBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("Online Lyrics (Plugins)")
+                        textStyle: Theme.typography.captionStrong
+                        color: Theme.darkPalette.labelPrimary
+                    }
+
+                    MouseArea {
+                        id: onlineLyrBtnArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: overlay.searchOnlineLyrics()
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 30
+                    radius: Theme.radius.r8
+                    color: studioBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("Lyrics Studio (Tap-to-Sync)")
+                        textStyle: Theme.typography.captionStrong
+                        color: Theme.darkPalette.labelPrimary
+                    }
+
+                    MouseArea {
+                        id: studioBtnArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            overlay.sleepMenuOpen = false;
+                            overlay.lyricsStudioOpen = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dismiss click layer for Visual Effects Studio popover
+        MouseArea {
+            anchors.fill: parent
+            visible: overlay.visualMenuOpen
+            z: 10
+            onClicked: overlay.visualMenuOpen = false
+        }
+
+        // Live Visual Effects & Beat Orb Customization popover (persisted in AppSettings)
+        Spring {
+            id: visualPop
+            spec: Motion.snappy
+            target: overlay.visualMenuOpen ? 1 : 0
+        }
+
+        Rectangle {
+            id: visualMenuCard
+            opacity: overlay.visualMenuOpen ? 1.0 : 0.0
+            visible: opacity > 0.01
+            enabled: overlay.visualMenuOpen
+            z: 11
+            anchors.top: topBar.bottom
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.spacing.s20
+            width: 316
+            height: Math.min(visualMenuCol.implicitHeight + 2 * Theme.spacing.s12, Math.max(240, parent.height - 110))
+            radius: Theme.radius.r16
+            color: Theme.darkPalette.surfaceRaised
+            border.width: 1
+            border.color: Theme.darkPalette.separator
+            clip: true
+            transformOrigin: Item.TopRight
+            scale: Motion.reduceMotion ? 1.0 : (0.94 + visualPop.value * 0.06)
+            transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - visualPop.value) * -8 }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : (overlay.visualMenuOpen ? Motion.durationShort : Motion.durationMicro)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: overlay.visualMenuOpen ? Motion.easeStandard : Motion.easeExit
+                }
+            }
+
+            Flickable {
+                id: visualMenuFlick
+                anchors.fill: parent
+                anchors.margins: Theme.spacing.s12
+                contentWidth: width
+                contentHeight: visualMenuCol.implicitHeight
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+
+                Column {
+                    id: visualMenuCol
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Item {
+                        width: parent.width
+                        height: 18
+
+                        Label {
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.spacing.s4
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Visual Theme")
+                            textStyle: Theme.typography.captionStrong
+                            color: Theme.darkPalette.labelSecondary
+                        }
+                        Label {
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.spacing.s4
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("%1 installed").arg(overlay.coverStyleList.length)
+                            textStyle: Theme.typography.micro
+                            color: Theme.darkPalette.labelTertiary
+                        }
+                    }
+
+                    // Extensible Visual Theme List (supports built-in & future extension themes)
+                    Flickable {
+                        id: themeListFlick
+                        width: parent.width
+                        height: Math.min(themeListCol.implicitHeight, 152)
+                        contentWidth: width
+                        contentHeight: themeListCol.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
+                        clip: true
+
+                        Column {
+                            id: themeListCol
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Repeater {
+                                model: overlay.coverStyleList
+
+                                delegate: Rectangle {
+                                    id: themeRow
+                                    required property var modelData
+                                    readonly property bool selected: AppSettings.coverStyle === String(modelData.id)
+
+                                    width: themeListCol.width
+                                    height: themeRowText.implicitHeight + 12
+                                    radius: Theme.radius.r8
+                                    color: selected
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                                        : themeRowArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                                    border.width: selected ? 1 : 0
+                                    border.color: selected ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.55) : "transparent"
+
+                                    Rectangle {
+                                        id: themeDot
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Theme.spacing.s8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 7
+                                        height: 7
+                                        radius: 3.5
+                                        color: themeRow.selected ? overlay.stageAccent : Theme.darkPalette.labelTertiary
+                                        opacity: themeRow.selected ? 1.0 : 0.45
+                                    }
+
+                                    Column {
+                                        id: themeRowText
+                                        anchors.left: themeDot.right
+                                        anchors.leftMargin: Theme.spacing.s8
+                                        anchors.right: themeSourceBadge.left
+                                        anchors.rightMargin: Theme.spacing.s8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 1
+
+                                        Label {
+                                            width: parent.width
+                                            text: overlay.coverStyleTitle(themeRow.modelData)
+                                            textStyle: themeRow.selected ? Theme.typography.captionStrong : Theme.typography.caption
+                                            color: themeRow.selected ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                                            elide: Text.ElideRight
+                                        }
+                                        Label {
+                                            visible: text !== ""
+                                            width: parent.width
+                                            text: overlay.coverStyleSubtitle(themeRow.modelData)
+                                            textStyle: Theme.typography.micro
+                                            color: Theme.darkPalette.labelTertiary
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        id: themeSourceBadge
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: Theme.spacing.s8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: themeSourceLbl.implicitWidth + 10
+                                        height: 18
+                                        radius: 9
+                                        color: Boolean(themeRow.modelData.builtIn)
+                                            ? Qt.rgba(1, 1, 1, 0.08)
+                                            : Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.22)
+
+                                        Label {
+                                            id: themeSourceLbl
+                                            anchors.centerIn: parent
+                                            text: Boolean(themeRow.modelData.builtIn) ? qsTr("Built-in") : qsTr("Ext")
+                                            textStyle: Theme.typography.micro
+                                            color: Boolean(themeRow.modelData.builtIn)
+                                                ? Theme.darkPalette.labelSecondary : overlay.stageAccent
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: themeRowArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: AppSettings.coverStyle = String(themeRow.modelData.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Theme.darkPalette.separator
+                    }
+
+                    Label {
+                        leftPadding: Theme.spacing.s4
+                        text: qsTr("Rotation & Direction")
+                        textStyle: Theme.typography.captionStrong
+                        color: Theme.darkPalette.labelSecondary
+                    }
+
+                    // Independent Rotation Speed & Still / CW / CCW controls (Outer Ring, Inner Ring, Orb Cover, Vinyl).
+                    // Model MUST remain static (no AppSettings bindings inside the array literal) so dragging
+                    // any Slider never recreates the Repeater delegates mid-drag!
+                    Repeater {
+                        model: [
+                            { key: "outer", label: qsTr("Outer Ring"), defSpeed: 1.0 },
+                            { key: "inner", label: qsTr("Inner Ring"), defSpeed: 1.0 },
+                            { key: "cover", label: qsTr("Orb Cover"), defSpeed: 0.0 },
+                            { key: "vinyl", label: qsTr("Vinyl Platter"), defSpeed: 1.0 }
+                        ]
+
+                        delegate: Column {
+                            id: rotCtrl
+                            required property var modelData
+                            readonly property string k: String(modelData.key)
+                            readonly property real defSpeed: Number(modelData.defSpeed)
+                            readonly property real curSpeed: k === "outer" ? AppSettings.orbOuterRingSpeed
+                                : (k === "inner" ? AppSettings.orbInnerRingSpeed
+                                    : (k === "cover" ? AppSettings.orbCoverRotationSpeed : AppSettings.vinylRotationSpeed))
+                            readonly property int curDir: k === "outer" ? AppSettings.orbOuterRingDirection
+                                : (k === "inner" ? AppSettings.orbInnerRingDirection
+                                    : (k === "cover" ? AppSettings.orbCoverRotationDirection : AppSettings.vinylRotationDirection))
+                            readonly property bool isStill: curSpeed < 0.01
+
+                            function applySpeed(s: real): void {
+                                const clamped = Math.max(0.0, Math.min(2.50, s));
+                                if (k === "outer")
+                                    AppSettings.orbOuterRingSpeed = clamped;
+                                else if (k === "inner")
+                                    AppSettings.orbInnerRingSpeed = clamped;
+                                else if (k === "cover")
+                                    AppSettings.orbCoverRotationSpeed = clamped;
+                                else if (k === "vinyl")
+                                    AppSettings.vinylRotationSpeed = clamped;
+                            }
+
+                            function applyDir(d: int): void {
+                                if (k === "outer")
+                                    AppSettings.orbOuterRingDirection = d;
+                                else if (k === "inner")
+                                    AppSettings.orbInnerRingDirection = d;
+                                else if (k === "cover")
+                                    AppSettings.orbCoverRotationDirection = d;
+                                else if (k === "vinyl")
+                                    AppSettings.vinylRotationDirection = d;
+                                if (rotCtrl.isStill)
+                                    rotCtrl.applySpeed(rotCtrl.defSpeed > 0.05 ? rotCtrl.defSpeed : 1.0);
+                            }
+
+                            width: visualMenuCol.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 22
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: rotCtrl.modelData.label
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+
+                                Row {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.spacing.s4
+
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: Math.round(rotCtrl.curSpeed * 100) + "%"
+                                        textStyle: Theme.typography.caption
+                                        tabularNumbers: true
+                                        color: Math.abs(rotCtrl.curSpeed - rotCtrl.defSpeed) > 0.02
+                                            ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                    }
+
+                                    // Compact 3-state Still / CW / CCW pill control
+                                    Row {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 2
+
+                                        // Still (0%)
+                                        Rectangle {
+                                            width: stillLbl.implicitWidth + 10
+                                            height: 18
+                                            radius: 9
+                                            color: rotCtrl.isStill
+                                                ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.34)
+                                                : (stillArea.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Theme.darkPalette.surfaceSunken)
+                                            border.width: 1
+                                            border.color: rotCtrl.isStill ? overlay.stageAccent : Qt.rgba(1, 1, 1, 0.12)
+
+                                            Label {
+                                                id: stillLbl
+                                                anchors.centerIn: parent
+                                                text: qsTr("Still")
+                                                textStyle: Theme.typography.micro
+                                                color: rotCtrl.isStill ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+                                            }
+
+                                            MouseArea {
+                                                id: stillArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: rotCtrl.applySpeed(0.0)
+                                            }
+                                        }
+
+                                        // CW ↻
+                                        Rectangle {
+                                            readonly property bool activeState: !rotCtrl.isStill && rotCtrl.curDir >= 0
+                                            width: 22
+                                            height: 18
+                                            radius: 9
+                                            color: activeState
+                                                ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.34)
+                                                : (cwArea.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Theme.darkPalette.surfaceSunken)
+                                            border.width: 1
+                                            border.color: activeState ? overlay.stageAccent : Qt.rgba(1, 1, 1, 0.12)
+
+                                            Label {
+                                                anchors.centerIn: parent
+                                                text: "↻"
+                                                textStyle: Theme.typography.micro
+                                                color: parent.activeState ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+                                            }
+
+                                            MouseArea {
+                                                id: cwArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: rotCtrl.applyDir(1)
+                                            }
+                                        }
+
+                                        // CCW ↺
+                                        Rectangle {
+                                            readonly property bool activeState: !rotCtrl.isStill && rotCtrl.curDir < 0
+                                            width: 22
+                                            height: 18
+                                            radius: 9
+                                            color: activeState
+                                                ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.34)
+                                                : (ccwArea.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Theme.darkPalette.surfaceSunken)
+                                            border.width: 1
+                                            border.color: activeState ? overlay.stageAccent : Qt.rgba(1, 1, 1, 0.12)
+
+                                            Label {
+                                                anchors.centerIn: parent
+                                                text: "↺"
+                                                textStyle: Theme.typography.micro
+                                                color: parent.activeState ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+                                            }
+
+                                            MouseArea {
+                                                id: ccwArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: rotCtrl.applyDir(-1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: rotCtrl.curSpeed / 2.50
+                                stepSize: 0.04
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: rotCtrl.modelData.label
+                                onMoved: v => rotCtrl.applySpeed(v * 2.50)
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Theme.darkPalette.separator
+                    }
+
+                    Label {
+                        leftPadding: Theme.spacing.s4
+                        text: qsTr("Visual Effects")
+                        textStyle: Theme.typography.captionStrong
+                        color: Theme.darkPalette.labelSecondary
+                    }
+
+                    // Orb Stage Size slider (60% .. 140%)
+                    Column {
+                        width: parent.width
+                        spacing: 2
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Orb Stage Size")
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            Label {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Math.round(AppSettings.orbStageScale * 100) + "%"
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: Math.abs(AppSettings.orbStageScale - 1.0) > 0.02
+                                    ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        Slider {
+                            width: parent.width
+                            value: (AppSettings.orbStageScale - 0.60) / 0.80
+                            stepSize: 0.05
+                            trackColor: Theme.darkPalette.fillTrack
+                            fillColor: overlay.stageAccent
+                            knobColor: Theme.darkPalette.labelPrimary
+                            accessibleName: qsTr("Orb Stage Size")
+                            onMoved: v => AppSettings.orbStageScale = 0.60 + v * 0.80
+                        }
+                    }
+
+                    // Spectrum Bar Height slider (50% .. 160%)
+                    Column {
+                        width: parent.width
+                        spacing: 2
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Spectrum Height")
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            Label {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Math.round(AppSettings.orbSpectrumScale * 100) + "%"
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: Math.abs(AppSettings.orbSpectrumScale - 1.0) > 0.02
+                                    ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        Slider {
+                            width: parent.width
+                            value: (AppSettings.orbSpectrumScale - 0.50) / 1.10
+                            stepSize: 0.05
+                            trackColor: Theme.darkPalette.fillTrack
+                            fillColor: overlay.stageAccent
+                            knobColor: Theme.darkPalette.labelPrimary
+                            accessibleName: qsTr("Spectrum Height")
+                            onMoved: v => AppSettings.orbSpectrumScale = 0.50 + v * 1.10
+                        }
+                    }
+
+                    // Beat Punch / Intensity slider (0% .. 160%)
+                    Column {
+                        width: parent.width
+                        spacing: 2
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Beat Intensity")
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            Label {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Math.round(AppSettings.orbBeatIntensity * 100) + "%"
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: Math.abs(AppSettings.orbBeatIntensity - 1.0) > 0.02
+                                    ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        Slider {
+                            width: parent.width
+                            value: AppSettings.orbBeatIntensity / 1.60
+                            stepSize: 0.05
+                            trackColor: Theme.darkPalette.fillTrack
+                            fillColor: overlay.stageAccent
+                            knobColor: Theme.darkPalette.labelPrimary
+                            accessibleName: qsTr("Beat Intensity")
+                            onMoved: v => AppSettings.orbBeatIntensity = v * 1.60
+                        }
+                    }
+
+                    // Glow & Color Saturation slider (30% .. 180%)
+                    Column {
+                        width: parent.width
+                        spacing: 2
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Color Saturation")
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            Label {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Math.round(AppSettings.visualSaturation * 100) + "%"
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: Math.abs(AppSettings.visualSaturation - 1.0) > 0.02
+                                    ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        Slider {
+                            width: parent.width
+                            value: (AppSettings.visualSaturation - 0.30) / 1.50
+                            stepSize: 0.05
+                            trackColor: Theme.darkPalette.fillTrack
+                            fillColor: overlay.stageAccent
+                            knobColor: Theme.darkPalette.labelPrimary
+                            accessibleName: qsTr("Color Saturation")
+                            onMoved: v => AppSettings.visualSaturation = 0.30 + v * 1.50
+                        }
+                    }
+
+                    // Visual Beat Offset slider (-150 ms .. +150 ms, 5 ms snap)
+                    Column {
+                        width: parent.width
+                        spacing: 2
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Beat Offset")
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            Label {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: (AppSettings.beatVisualOffsetMs > 0 ? "+" : "") + AppSettings.beatVisualOffsetMs + " ms"
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: AppSettings.beatVisualOffsetMs !== 0
+                                    ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        Slider {
+                            width: parent.width
+                            value: (AppSettings.beatVisualOffsetMs + 150) / 300.0
+                            stepSize: 5.0 / 300.0
+                            trackColor: Theme.darkPalette.fillTrack
+                            fillColor: overlay.stageAccent
+                            knobColor: Theme.darkPalette.labelPrimary
+                            accessibleName: qsTr("Beat Offset")
+                            onMoved: v => AppSettings.beatVisualOffsetMs = Math.round((v * 300.0 - 150.0) / 5.0) * 5
+                        }
+                    }
+
+                    // Per-track manual Tap Tempo beat calibration (persisted per track)
+                    Column {
+                        width: parent.width
+                        spacing: Theme.spacing.s4
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Tap Tempo Calibration")
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            Label {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: {
+                                    if (overlay.tapDetectedBpm > 0)
+                                        return overlay.tapDetectedBpm.toFixed(1) + " BPM";
+                                    if (overlay.liveBaseBpm > 0.5) {
+                                        const rate = Math.max(0.25, Number(PlaybackController.speed) || 1.0);
+                                        const bpmStr = Math.abs(rate - 1.0) >= 0.005
+                                            ? (overlay.liveBaseBpm.toFixed(1) + " → " + overlay.liveBpm.toFixed(1) + " BPM")
+                                            : (overlay.liveBaseBpm.toFixed(1) + " BPM");
+                                        return PlaybackController.hasManualBeatOverride
+                                            ? (bpmStr + " · " + qsTr("Custom")) : bpmStr;
+                                    }
+                                    return PlaybackController.hasManualBeatOverride ? qsTr("Custom") : qsTr("Auto");
+                                }
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: (overlay.tapDetectedBpm > 0 || PlaybackController.hasManualBeatOverride)
+                                    ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Rectangle {
+                                width: Math.floor((visualMenuCol.width - 2 * Theme.spacing.s4) * 0.44)
+                                height: 26
+                                radius: Theme.radius.r8
+                                color: tapBtnArea.pressed
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.42)
+                                    : tapBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: overlay.tapCount > 0 ? qsTr("Tap (%1)").arg(overlay.tapCount) : qsTr("Tap Beat")
+                                    textStyle: Theme.typography.captionStrong
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                MouseArea {
+                                    id: tapBtnArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        const res = PlaybackController.tapTempo();
+                                        overlay.tapDetectedBpm = Number(res.bpm || 0);
+                                        overlay.tapCount = Number(res.tapCount || 0);
+                                        overlay.lastTapTrackPosMs = PlaybackController.extrapolatedPosition() * 1000.0;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                readonly property bool canApply: overlay.tapDetectedBpm >= 40 && overlay.tapCount >= 3 && PlaybackController.hasTrack
+                                width: Math.floor((visualMenuCol.width - 2 * Theme.spacing.s4) * 0.28)
+                                height: 26
+                                radius: Theme.radius.r8
+                                opacity: canApply ? 1.0 : 0.45
+                                color: canApply
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                                    : Theme.darkPalette.surfaceSunken
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: qsTr("Apply")
+                                    textStyle: Theme.typography.captionStrong
+                                    color: parent.canApply ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: parent.canApply
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        PlaybackController.applyManualBeatGrid(overlay.tapDetectedBpm, overlay.lastTapTrackPosMs);
+                                        PlaybackController.resetTapTempo();
+                                        overlay.tapDetectedBpm = 0;
+                                        overlay.tapCount = 0;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                readonly property bool canReset: overlay.tapCount > 0 || PlaybackController.hasManualBeatOverride
+                                width: Math.floor((visualMenuCol.width - 2 * Theme.spacing.s4) * 0.28)
+                                height: 26
+                                radius: Theme.radius.r8
+                                opacity: canReset ? 1.0 : 0.45
+                                color: resetTapArea.containsMouse && canReset ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: qsTr("Auto")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                MouseArea {
+                                    id: resetTapArea
+                                    anchors.fill: parent
+                                    enabled: parent.canReset
+                                    hoverEnabled: true
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        PlaybackController.resetTapTempo();
+                                        overlay.tapDetectedBpm = 0;
+                                        overlay.tapCount = 0;
+                                        if (PlaybackController.hasManualBeatOverride)
+                                            PlaybackController.clearManualBeatGrid();
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quick 1-click half-time (÷2) / double-time (×2) octave override
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Rectangle {
+                                readonly property real targetBpm: overlay.liveBaseBpm * 0.5
+                                readonly property bool canHalve: PlaybackController.hasTrack && targetBpm >= 40.0
+                                width: Math.floor((visualMenuCol.width - Theme.spacing.s4) * 0.5)
+                                height: 24
+                                radius: Theme.radius.r8
+                                opacity: canHalve ? 1.0 : 0.45
+                                color: halfBpmArea.pressed && canHalve
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.36)
+                                    : (halfBpmArea.containsMouse && canHalve ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: parent.canHalve
+                                        ? ("÷2  (" + Math.round(parent.targetBpm) + ")")
+                                        : qsTr("÷2 Half")
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                MouseArea {
+                                    id: halfBpmArea
+                                    anchors.fill: parent
+                                    enabled: parent.canHalve
+                                    hoverEnabled: true
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        PlaybackController.resetTapTempo();
+                                        overlay.tapDetectedBpm = 0;
+                                        overlay.tapCount = 0;
+                                        PlaybackController.applyManualBeatGrid(parent.targetBpm, overlay.liveBeatAnchorMs);
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                readonly property real targetBpm: overlay.liveBaseBpm * 2.0
+                                readonly property bool canDouble: PlaybackController.hasTrack && overlay.liveBaseBpm > 0.5 && targetBpm <= 300.0
+                                width: Math.floor((visualMenuCol.width - Theme.spacing.s4) * 0.5)
+                                height: 24
+                                radius: Theme.radius.r8
+                                opacity: canDouble ? 1.0 : 0.45
+                                color: doubleBpmArea.pressed && canDouble
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.36)
+                                    : (doubleBpmArea.containsMouse && canDouble ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: parent.canDouble
+                                        ? ("×2  (" + Math.round(parent.targetBpm) + ")")
+                                        : qsTr("×2 Double")
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                MouseArea {
+                                    id: doubleBpmArea
+                                    anchors.fill: parent
+                                    enabled: parent.canDouble
+                                    hoverEnabled: true
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        PlaybackController.resetTapTempo();
+                                        overlay.tapDetectedBpm = 0;
+                                        overlay.tapCount = 0;
+                                        PlaybackController.applyManualBeatGrid(parent.targetBpm, overlay.liveBeatAnchorMs);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Spectrum Bar Count (32 / 48 / 64 / 96)
+                    Column {
+                        width: parent.width
+                        spacing: Theme.spacing.s4
+
+                        Label {
+                            leftPadding: Theme.spacing.s4
+                            text: qsTr("Spectrum Bars")
+                            textStyle: Theme.typography.caption
+                            color: Theme.darkPalette.labelPrimary
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Repeater {
+                                model: [32, 48, 64, 96]
+
+                                delegate: Rectangle {
+                                    id: barCountChip
+                                    required property int modelData
+                                    readonly property bool selected: AppSettings.orbBarCount === modelData
+
+                                    width: Math.floor((visualMenuCol.width - 3 * Theme.spacing.s4) / 4)
+                                    height: 26
+                                    radius: Theme.radius.r8
+                                    color: selected
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.25)
+                                        : barCountArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: String(barCountChip.modelData)
+                                        textStyle: barCountChip.selected ? Theme.typography.captionStrong : Theme.typography.caption
+                                        tabularNumbers: true
+                                        color: barCountChip.selected ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                                    }
+                                    MouseArea {
+                                        id: barCountArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: AppSettings.orbBarCount = barCountChip.modelData
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Theme.darkPalette.separator
+                    }
+
+                    Label {
+                        leftPadding: Theme.spacing.s4
+                        text: qsTr("Orb Layers")
+                        textStyle: Theme.typography.captionStrong
+                        color: Theme.darkPalette.labelSecondary
+                    }
+
+                    // 2x2 interactive visual layer toggles
+                    Grid {
+                        width: parent.width
+                        columns: 2
+                        spacing: Theme.spacing.s4
+
+                        Repeater {
+                            model: [
+                                { id: "arcs", label: qsTr("Orbital Arcs"), on: AppSettings.orbShowArcs },
+                                { id: "peaks", label: qsTr("Peak Dots"), on: AppSettings.orbShowPeaks },
+                                { id: "particles", label: qsTr("Star Shards"), on: AppSettings.orbShowParticles },
+                                { id: "ripple", label: qsTr("Shockwave"), on: AppSettings.orbShowRipple }
+                            ]
+
+                            delegate: Rectangle {
+                                id: layerChip
+                                required property var modelData
+                                width: Math.floor((visualMenuCol.width - Theme.spacing.s4) / 2)
+                                height: 28
+                                radius: Theme.radius.r8
+                                color: modelData.on
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                                    : layerArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: layerChip.modelData.label
+                                    textStyle: layerChip.modelData.on ? Theme.typography.captionStrong : Theme.typography.caption
+                                    color: layerChip.modelData.on ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                                MouseArea {
+                                    id: layerArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (layerChip.modelData.id === "arcs")
+                                            AppSettings.orbShowArcs = !AppSettings.orbShowArcs;
+                                        else if (layerChip.modelData.id === "peaks")
+                                            AppSettings.orbShowPeaks = !AppSettings.orbShowPeaks;
+                                        else if (layerChip.modelData.id === "particles")
+                                            AppSettings.orbShowParticles = !AppSettings.orbShowParticles;
+                                        else if (layerChip.modelData.id === "ripple")
+                                            AppSettings.orbShowRipple = !AppSettings.orbShowRipple;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Full-width 3D Orbital Lyrics toggle for fullscreen Beat Orb stage
+                    Rectangle {
+                        width: parent.width
+                        height: 30
+                        radius: Theme.radius.r8
+                        color: AppSettings.orbOrbitalLyrics
+                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                            : orbitalLyricsChipArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                        border.width: AppSettings.orbOrbitalLyrics ? 1 : 0
+                        border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: Theme.spacing.s8
+
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: AppSettings.orbOrbitalLyrics ? overlay.stageAccent : Theme.darkPalette.labelTertiary
+                            }
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("3D Orbital Lyrics")
+                                textStyle: AppSettings.orbOrbitalLyrics ? Theme.typography.captionStrong : Theme.typography.caption
+                                color: AppSettings.orbOrbitalLyrics ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        MouseArea {
+                            id: orbitalLyricsChipArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: AppSettings.orbOrbitalLyrics = !AppSettings.orbOrbitalLyrics
+                        }
+                    }
+
+                    // Tunable 3D Orbital Lyrics Ring parameters (expanded while enabled)
+                    Column {
+                        width: parent.width
+                        visible: AppSettings.orbOrbitalLyrics
+                        spacing: Theme.spacing.s8
+
+                        // Glide Direction (<- Left / Still / -> Right) + Orbital Rails toggle
+                        Column {
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Ring Glide")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 18
+                                    width: railsChipLabel.implicitWidth + 14
+                                    radius: Theme.radius.r6
+                                    color: AppSettings.orbLyricsShowRails
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                                        : railsChipArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                                    Label {
+                                        id: railsChipLabel
+                                        anchors.centerIn: parent
+                                        text: qsTr("Orbital Rails")
+                                        textStyle: Theme.typography.caption
+                                        color: AppSettings.orbLyricsShowRails ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                    }
+                                    MouseArea {
+                                        id: railsChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: AppSettings.orbLyricsShowRails = !AppSettings.orbLyricsShowRails
+                                    }
+                                }
+                            }
+
+                            Row {
+                                width: parent.width
+                                spacing: Theme.spacing.s4
+
+                                Repeater {
+                                    model: [
+                                        { dir: -1, label: qsTr("← Left") },
+                                        { dir: 0, label: qsTr("Still") },
+                                        { dir: 1, label: qsTr("Right →") }
+                                    ]
+
+                                    delegate: Rectangle {
+                                        id: lyrDirChip
+                                        required property var modelData
+                                        readonly property bool selected: AppSettings.orbLyricsDirection === modelData.dir
+                                        width: Math.floor((visualMenuCol.width - 2 * Theme.spacing.s4) / 3)
+                                        height: 24
+                                        radius: Theme.radius.r6
+                                        color: selected
+                                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.25)
+                                            : lyrDirArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: lyrDirChip.modelData.label
+                                            textStyle: lyrDirChip.selected ? Theme.typography.captionStrong : Theme.typography.caption
+                                            color: lyrDirChip.selected ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                                        }
+                                        MouseArea {
+                                            id: lyrDirArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: AppSettings.orbLyricsDirection = lyrDirChip.modelData.dir
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Glide Speed (0% .. 250%)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Glide Speed")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.orbLyricsDriftSpeed * 100) + "%"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsDriftSpeed - 1.0) > 0.02
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: AppSettings.orbLyricsDriftSpeed / 2.50
+                                stepSize: 0.02
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Glide Speed")
+                                onMoved: v => AppSettings.orbLyricsDriftSpeed = v * 2.50
+                            }
+                        }
+
+                        // Orbit Radius (1.35x .. 2.80x)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Orbit Radius")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: AppSettings.orbLyricsRadius.toFixed(2) + "×"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsRadius - 2.02) > 0.03
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: (AppSettings.orbLyricsRadius - 1.35) / 1.45
+                                stepSize: 0.02
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Orbit Radius")
+                                onMoved: v => AppSettings.orbLyricsRadius = 1.35 + v * 1.45
+                            }
+                        }
+
+                        // Ring Text Size (65% .. 160%)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Ring Text Size")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.orbLyricsFontScale * 100) + "%"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsFontScale - 1.0) > 0.02
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: (AppSettings.orbLyricsFontScale - 0.65) / 0.95
+                                stepSize: 0.02
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Ring Text Size")
+                                onMoved: v => AppSettings.orbLyricsFontScale = 0.65 + v * 0.95
+                            }
+                        }
+
+                        // Tilt Pitch (-35 deg .. +35 deg)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Tilt Pitch")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: (AppSettings.orbLyricsPitch >= 0 ? "+" : "") + Math.round(AppSettings.orbLyricsPitch) + "°"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsPitch - 8.5) > 1.0
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: (AppSettings.orbLyricsPitch + 35.0) / 70.0
+                                stepSize: 0.015
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Tilt Pitch")
+                                onMoved: v => AppSettings.orbLyricsPitch = -35.0 + v * 70.0
+                            }
+                        }
+
+                        // Tilt Roll (-35 deg .. +35 deg)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Tilt Roll")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: (AppSettings.orbLyricsRoll >= 0 ? "+" : "") + Math.round(AppSettings.orbLyricsRoll) + "°"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsRoll + 3.0) > 1.0
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: (AppSettings.orbLyricsRoll + 35.0) / 70.0
+                                stepSize: 0.015
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Tilt Roll")
+                                onMoved: v => AppSettings.orbLyricsRoll = -35.0 + v * 70.0
+                            }
+                        }
+
+                        // Zero-G Float Sway (0% .. 200%)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Float Sway")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.orbLyricsFloat * 100) + "%"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsFloat - 1.0) > 0.02
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: AppSettings.orbLyricsFloat / 2.00
+                                stepSize: 0.025
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Float Sway")
+                                onMoved: v => AppSettings.orbLyricsFloat = v * 2.00
+                            }
+                        }
+
+                        // Front Opacity (25% .. 100%)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Front Opacity")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.orbLyricsOpacity * 100) + "%"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsOpacity - 0.78) > 0.02
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: (AppSettings.orbLyricsOpacity - 0.25) / 0.75
+                                stepSize: 0.02
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Front Opacity")
+                                onMoved: v => AppSettings.orbLyricsOpacity = 0.25 + v * 0.75
+                            }
+                        }
+
+                        // Back Preview Opacity (0% .. 100%)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Back Preview")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.orbLyricsBackOpacity * 100) + "%"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsBackOpacity - 0.34) > 0.02
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: AppSettings.orbLyricsBackOpacity
+                                stepSize: 0.02
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Back Preview")
+                                onMoved: v => AppSettings.orbLyricsBackOpacity = v
+                            }
+                        }
+
+                        // Halo Glow & Beat Pulse (0% .. 200%)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Ring Glow")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.orbLyricsGlow * 100) + "%"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbLyricsGlow - 1.0) > 0.02
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: AppSettings.orbLyricsGlow / 2.00
+                                stepSize: 0.025
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Ring Glow")
+                                onMoved: v => AppSettings.orbLyricsGlow = v * 2.00
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 28
+                        radius: Theme.radius.r8
+                        color: visResetArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                        Label {
+                            anchors.centerIn: parent
+                            text: qsTr("Reset Visual Defaults")
+                            textStyle: Theme.typography.captionStrong
+                            color: Theme.darkPalette.labelPrimary
+                        }
+                        MouseArea {
+                            id: visResetArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: AppSettings.resetVisualEffects()
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dismiss click layer for Online Lyrics picker
+        MouseArea {
+            anchors.fill: parent
+            visible: overlay.onlineLyricsOpen
+            z: 14
+            onClicked: overlay.onlineLyricsOpen = false
+        }
+
+        // Plugin Online Lyrics candidate picker (FEATURE_MATRIX §8)
+        Spring {
+            id: onlineLyricsPop
+            spec: Motion.snappy
+            target: overlay.onlineLyricsOpen ? 1 : 0
+        }
+
+        Rectangle {
+            opacity: overlay.onlineLyricsOpen ? 1.0 : 0.0
+            visible: opacity > 0.01
+            enabled: overlay.onlineLyricsOpen
+            z: 15
+            anchors.centerIn: parent
+            width: Math.min(460, parent.width - Theme.spacing.s32)
+            height: Math.min(420, onlineLyrCol.implicitHeight + 2 * Theme.spacing.s20)
+            radius: Theme.radius.r16
+            color: Theme.darkPalette.surfaceRaised
+            border.width: 1
+            border.color: Theme.darkPalette.separator
+            transformOrigin: Item.Center
+            scale: Motion.reduceMotion ? 1.0 : (0.95 + onlineLyricsPop.value * 0.05)
+            transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - onlineLyricsPop.value) * 12 }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : (overlay.onlineLyricsOpen ? Motion.durationShort : Motion.durationMicro)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: overlay.onlineLyricsOpen ? Motion.easeStandard : Motion.easeExit
+                }
+            }
+
+            Column {
+                id: onlineLyrCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing.s20
+                spacing: Theme.spacing.s12
+
+                Item {
+                    width: parent.width
+                    height: 28
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Online Lyrics Candidates")
+                        textStyle: Theme.typography.headline
+                        color: Theme.darkPalette.labelPrimary
+                    }
+
+                    IconButton {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 26
+                        height: 26
+                        iconSize: 14
+                        iconName: "close"
+                        iconColor: Theme.darkPalette.labelSecondary
+                        accessibleName: qsTr("Close")
+                        onClicked: overlay.onlineLyricsOpen = false
+                    }
+                }
+
+                Label {
+                    visible: overlay.onlineLyricsMessage !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    text: overlay.onlineLyricsMessage
+                    textStyle: Theme.typography.callout
+                    color: Theme.darkPalette.labelSecondary
+                }
+
+                Flickable {
+                    visible: overlay.onlineLyricsResults.length > 0
+                    width: parent.width
+                    height: Math.min(280, onlineCandList.implicitHeight)
+                    contentWidth: width
+                    contentHeight: onlineCandList.implicitHeight
+                    clip: true
+
+                    Column {
+                        id: onlineCandList
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Repeater {
+                            model: overlay.onlineLyricsResults
+
+                            delegate: Rectangle {
+                                id: candCard
+                                required property var modelData
+                                width: parent.width
+                                height: candTextCol.implicitHeight + Theme.spacing.s16
+                                radius: Theme.radius.r12
+                                color: candArea.containsMouse
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.22)
+                                    : Theme.darkPalette.surfaceSunken
+
+                                Column {
+                                    id: candTextCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    spacing: Theme.spacing.s2
+
+                                    Label {
+                                        width: parent.width
+                                        text: String(candCard.modelData.title ?? PlaybackController.title)
+                                        textStyle: Theme.typography.body
+                                        color: Theme.darkPalette.labelPrimary
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        width: parent.width
+                                        text: String(candCard.modelData.artist ?? "")
+                                            + " · " + String(candCard.modelData.pluginName ?? "")
+                                            + (candCard.modelData.synced ? " · SYNC" : "")
+                                        textStyle: Theme.typography.caption
+                                        color: Theme.darkPalette.labelSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: candArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (LyricsModel.saveAndBindLyricsText(String(candCard.modelData.lyrics ?? ""))) {
+                                            overlay.onlineLyricsOpen = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Immersive full-stage Beat Orb (osu! main-menu-inspired giant pulsing orb over fluid/video backdrop)
+        Spring {
+            id: orbStagePop
+            spec: Motion.smooth
+            target: overlay.orbStageMode ? 1 : 0
+        }
+
+        Item {
+            id: orbStage
+            anchors.fill: parent
+            z: 2
+            opacity: overlay.orbStageMode ? 1.0 : 0.0
+            visible: opacity > 0.01
+            enabled: overlay.orbStageMode
+            transformOrigin: Item.Center
+            scale: Motion.reduceMotion ? 1.0 : (0.90 + orbStagePop.value * 0.10)
+
+            readonly property bool orbitalLyricsActive: overlay.orbStageMode
+                && AppSettings.orbOrbitalLyrics && !Motion.reduceMotion
+                && overlay.hasLyrics && LyricsModel.synced && AppSettings.nowPlayingLyricsOpen
+            readonly property bool currentIsVocal: cinemaSubtitle.activeLineIdx >= 0
+                && cinemaSubtitle.primaryText !== "" && !Boolean(cinemaSubtitle.activeLine.isInterlude)
+            readonly property int upcomingLineIdx: {
+                if (!overlay.immersiveStage || !overlay.hasLyrics || !LyricsModel.synced || LyricsModel.count <= 0)
+                    return -1;
+                const startRow = cinemaSubtitle.activeLineIdx >= 0 ? (cinemaSubtitle.activeLineIdx + 1) : 0;
+                for (let r = startRow; r < LyricsModel.count && r < startRow + 6; ++r) {
+                    const rowData = LyricsModel.lineAt(r);
+                    if (!Boolean(rowData.isInterlude) && String(rowData.text ?? "").trim() !== "")
+                        return r;
+                }
+                return -1;
+            }
+            readonly property var upcomingLine: upcomingLineIdx >= 0 ? LyricsModel.lineAt(upcomingLineIdx) : ({})
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
+
+            // Back hemisphere (behind giantBeatOrb): holds next lyric line with optical DoF bokeh,
+            // and drives the shared continuous rightward 3D planetary carousel.
+            OrbitalLyricsRing {
+                id: orbitalLyricsBack
+                anchors.fill: parent
+                z: 1
+                frontPass: false
+                active: overlay.visible && orbStage.orbitalLyricsActive
+                currentLineIndex: orbStage.currentIsVocal ? cinemaSubtitle.activeLineIdx : -1
+                currentText: orbStage.currentIsVocal ? cinemaSubtitle.primaryText : ""
+                currentTrans: orbStage.currentIsVocal ? cinemaSubtitle.transText : ""
+                currentFontFamily: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
+                currentTransFontFamily: String(cinemaSubtitle.activeLine.translationFont ?? Theme.fontFamily)
+                currentLineStartSec: orbStage.currentIsVocal ? Number(cinemaSubtitle.activeLine.startSeconds ?? 0) : 0
+                currentLineEndSec: orbStage.currentIsVocal ? Number(cinemaSubtitle.activeLine.endSeconds ?? 0) : 0
+                wordSynced: LyricsModel.wordSynced
+                nextLineIndex: orbStage.upcomingLineIdx
+                nextText: orbStage.upcomingLineIdx >= 0 ? String(orbStage.upcomingLine.text ?? "") : ""
+                nextTrans: orbStage.upcomingLineIdx >= 0 ? String(orbStage.upcomingLine.translation ?? "") : ""
+                nextFontFamily: String(orbStage.upcomingLine.textFont ?? Theme.fontFamily)
+                nextTransFontFamily: String(orbStage.upcomingLine.translationFont ?? Theme.fontFamily)
+                nextLineStartSec: orbStage.upcomingLineIdx >= 0 ? Number(orbStage.upcomingLine.startSeconds ?? 0) : 0
+                lyricPositionSec: stage.smoothPosition + LyricsModel.offsetMs / 1000.0
+                orbVisualDiameter: giantBeatOrb.orbDiameter
+                accentColor: overlay.stageAccent
+                beatPulse: giantBeatOrb.beatGlow
+                playbackRate: PlaybackController.speed
+                playing: PlaybackController.playing
+                glideDirection: AppSettings.orbLyricsDirection
+                driftSpeed: AppSettings.orbLyricsDriftSpeed
+                orbitRadiusFactor: AppSettings.orbLyricsRadius
+                textScale: AppSettings.orbLyricsFontScale
+                pitchDeg: AppSettings.orbLyricsPitch
+                rollDeg: AppSettings.orbLyricsRoll
+                floatAmplitude: AppSettings.orbLyricsFloat
+                frontOpacity: AppSettings.orbLyricsOpacity
+                backOpacity: AppSettings.orbLyricsBackOpacity
+                glowStrength: AppSettings.orbLyricsGlow
+                showRails: AppSettings.orbLyricsShowRails
+            }
+
+            BeatOrb {
+                id: giantBeatOrb
+                z: 2
+                readonly property real baseStageSize: Math.max(260, Math.min(parent.width - 2 * Theme.spacing.s48, parent.height - 150, 620))
+                readonly property real maxStageBound: Math.max(260, Math.min(parent.width - 2 * Theme.spacing.s20, parent.height - 76))
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: (!orbStage.orbitalLyricsActive && cinemaSubtitle.shown) ? -28 : 0
+                width: Math.round(Math.max(190, Math.min(maxStageBound, baseStageSize * AppSettings.orbStageScale)))
+                height: width
+                active: overlay.visible && overlay.orbStageMode
+                source: PlaybackController.artwork
+                trackPositionMs: stage.smoothPosition * 1000.0
+                timingPoints: PlaybackController.beatTimingPoints
+                playbackRate: PlaybackController.speed
+                bands: PlaybackController.spectrum
+                peakLevel: Math.max(PlaybackController.meterLeftPeak, PlaybackController.meterRightPeak)
+                rmsLevel: (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5
+                accentColor: overlay.stageAccent
+                playing: PlaybackController.playing
+                kiaiBoost: PlaybackController.kiaiActive
+                stageMode: true
+                showPauseHint: true
+                spectrumScale: AppSettings.orbSpectrumScale
+                beatIntensity: AppSettings.orbBeatIntensity
+                rotationSpeed: 1.0
+                outerRotationSpeed: AppSettings.orbOuterRingSpeed
+                outerRotationDirection: AppSettings.orbOuterRingDirection
+                innerRotationSpeed: AppSettings.orbInnerRingSpeed
+                innerRotationDirection: AppSettings.orbInnerRingDirection
+                coverRotationSpeed: AppSettings.orbCoverRotationSpeed
+                coverRotationDirection: AppSettings.orbCoverRotationDirection
+                colorSaturation: AppSettings.visualSaturation
+                barCount: AppSettings.orbBarCount
+                beatOffsetMs: AppSettings.beatVisualOffsetMs
+                arcsEnabled: AppSettings.orbShowArcs
+                peaksEnabled: AppSettings.orbShowPeaks
+                particlesEnabled: AppSettings.orbShowParticles
+                rippleEnabled: AppSettings.orbShowRipple
+                onClicked: {
+                    if (PlaybackController.hasTrack)
+                        PlaybackController.togglePlay();
+                }
+                onDoubleClicked: overlay.fullScreenToggled()
+
+                Behavior on width {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
+                }
+
+                Behavior on anchors.verticalCenterOffset {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
+                }
+            }
+
+            // Front hemisphere (in front of giantBeatOrb): mirrors orbitalLyricsBack in pixel-locked 3D.
+            OrbitalLyricsRing {
+                id: orbitalLyricsFront
+                anchors.fill: parent
+                z: 3
+                frontPass: true
+                hostRing: orbitalLyricsBack
+                active: overlay.visible && orbStage.orbitalLyricsActive
+                orbVisualDiameter: giantBeatOrb.orbDiameter
+                accentColor: overlay.stageAccent
+                beatPulse: giantBeatOrb.beatGlow
+            }
+        }
+
+        // Clean movie-style 1-line synced lyric subtitle in Cinema Mode or when 3D Orbital Lyrics is off
+        Item {
+            id: cinemaSubtitle
+            readonly property int activeLineIdx: (overlay.immersiveStage && overlay.hasLyrics
+                && LyricsModel.synced && AppSettings.nowPlayingLyricsOpen)
+                ? LyricsModel.lineIndexAt(stage.smoothPosition) : -1
+            readonly property var activeLine: activeLineIdx >= 0 ? LyricsModel.lineAt(activeLineIdx) : ({})
+            readonly property string primaryText: String(activeLine.text ?? "")
+            readonly property string transText: String(activeLine.translation ?? "")
+
+            readonly property bool hasActiveLine: overlay.immersiveStage && primaryText !== ""
+                && !Boolean(activeLine.isInterlude) && !orbitalLyricsBack.currentLineExpired
+            readonly property bool shown: hasActiveLine && !orbStage.orbitalLyricsActive
+
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+            z: 4
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Theme.spacing.s48
+            anchors.rightMargin: Theme.spacing.s48
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: overlay.chromeVisible ? 114 : Theme.spacing.s32
+            height: cinemaSubCol.implicitHeight
+            transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - cinemaSubtitle.opacity) * 6 }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
+
+            Behavior on anchors.bottomMargin {
+                NumberAnimation { duration: Motion.reduceMotion ? 0 : Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+
+            Column {
+                id: cinemaSubCol
+                width: parent.width
+                spacing: Theme.spacing.s4
+
+                Item {
+                    width: parent.width
+                    height: subPrimaryText.implicitHeight
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.horizontalCenterOffset: 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenterOffset: 2
+                        width: Math.min(parent.width, implicitWidth)
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: cinemaSubtitle.primaryText
+                        font.family: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
+                        font.pixelSize: 22
+                        font.weight: Font.DemiBold
+                        color: Qt.rgba(0, 0, 0, 0.82)
+                    }
+                    Text {
+                        id: subPrimaryText
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(parent.width, implicitWidth)
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: cinemaSubtitle.primaryText
+                        font.family: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
+                        font.pixelSize: 22
+                        font.weight: Font.DemiBold
+                        color: "#FFFFFF"
+                    }
+                }
+
+                Item {
+                    visible: cinemaSubtitle.transText !== ""
+                    width: parent.width
+                    height: subTransText.implicitHeight
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.horizontalCenterOffset: 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenterOffset: 1
+                        width: Math.min(parent.width, implicitWidth)
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: cinemaSubtitle.transText
+                        font.family: String(cinemaSubtitle.activeLine.translationFont ?? Theme.fontFamily)
+                        font.pixelSize: 15
+                        font.weight: Font.Medium
+                        color: Qt.rgba(0, 0, 0, 0.80)
+                    }
+                    Text {
+                        id: subTransText
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(parent.width, implicitWidth)
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: cinemaSubtitle.transText
+                        font.family: String(cinemaSubtitle.activeLine.translationFont ?? Theme.fontFamily)
+                        font.pixelSize: 15
+                        font.weight: Font.Medium
+                        color: Qt.rgba(1, 1, 1, 0.86)
+                    }
+                }
+            }
+        }
+
+        // Luxury floating Liquid-Glass Audio Capsule Dock for ALL immersive stage modes
+        // (Beat Orb Stage + Storyboard + Video Cinema — replaces the old video-player bottom banner
+        // with a compact Hi-Fi micro-waveform island and quick Love / Add-to-Playlist controls).
+        Item {
+            id: orbCapsuleDock
+            z: 5
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Theme.spacing.s20
+            width: Math.min(640, Math.max(340, parent.width - 2 * Theme.spacing.s24))
+            height: 78
+            opacity: (overlay.immersiveStage && overlay.chromeVisible) ? 1.0 : 0.0
+            visible: overlay.immersiveStage && opacity > 0.01
+            enabled: overlay.immersiveStage && overlay.chromeVisible
+            scale: Motion.reduceMotion ? 1.0 : (0.96 + opacity * 0.04)
+            transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - orbCapsuleDock.opacity) * 18 }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
+
+            // Soft ambient glow halo hugging the liquid-glass capsule seamlessly
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -1
+                radius: 27
+                color: "transparent"
+                border.width: 1
+                border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.22)
+            }
+
+            // Smoked translucent liquid-glass pill body
+            Rectangle {
+                id: orbDockGlass
+                anchors.fill: parent
+                radius: 26
+                clip: true
+                color: Qt.rgba(12 / 255, 14 / 255, 22 / 255, 0.62)
+                border.width: 1
+                border.color: Qt.rgba(1, 1, 1, 0.15)
+
+                // Subtle accent sheen across the liquid glass (rounded to match pill silhouette!)
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.10) }
+                        GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.04) }
+                        GradientStop { position: 1.0; color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.08) }
+                    }
+                }
+
+                // Whisper-thin top specular light-catch hairline
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 24
+                    anchors.rightMargin: 24
+                    anchors.topMargin: 1
+                    height: 1
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "transparent" }
+                        GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.28) }
+                        GradientStop { position: 1.0; color: "transparent" }
+                    }
+                }
+            }
+
+            // Keep HUD awake while hovering anywhere on the capsule
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+                onPositionChanged: {
+                    overlay.chromeVisible = true;
+                    chromeIdleTimer.restart();
+                }
+            }
+
+            Column {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.spacing.s20
+                anchors.rightMargin: Theme.spacing.s20
+                anchors.topMargin: Theme.spacing.s8
+                anchors.bottomMargin: Theme.spacing.s8
+                spacing: Theme.spacing.s4
+
+                // Upper row: compact track identity | tactile glass jewel transport | tabular time + fullscreen
+                Item {
+                    width: parent.width
+                    height: 36
+
+                    // Left: crisp 2-line track title & artist
+                    Column {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(80, (parent.width - orbTransportRow.width) * 0.5 - Theme.spacing.s12)
+                        spacing: 1
+
+                        Label {
+                            width: parent.width
+                            text: PlaybackController.title
+                            family: PlaybackController.titleFont
+                            textStyle: Theme.typography.captionStrong
+                            color: Theme.darkPalette.labelPrimary
+                            elide: Text.ElideRight
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+                            visible: PlaybackController.artist !== "" || overlay.liveBpm > 0.5
+
+                            Label {
+                                visible: PlaybackController.artist !== ""
+                                width: Math.min(implicitWidth, Math.max(0, parent.width - (orbDockBpmPill.visible ? (orbDockBpmPill.width + Theme.spacing.s4) : 0)))
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: PlaybackController.artist
+                                family: PlaybackController.artistFont
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelTertiary
+                                elide: Text.ElideRight
+                            }
+
+                            Rectangle {
+                                id: orbDockBpmPill
+                                visible: overlay.liveBpm > 0.5
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: orbDockBpmLbl.implicitWidth + Theme.spacing.s8
+                                height: 16
+                                radius: height / 2
+                                color: orbDockBpmArea.containsMouse
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.30)
+                                    : (PlaybackController.hasManualBeatOverride
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.22)
+                                        : Qt.rgba(1, 1, 1, 0.10))
+                                border.width: 1
+                                border.color: PlaybackController.hasManualBeatOverride || orbDockBpmArea.containsMouse
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.52)
+                                    : Qt.rgba(1, 1, 1, 0.14)
+
+                                Label {
+                                    id: orbDockBpmLbl
+                                    anchors.centerIn: parent
+                                    text: Math.round(overlay.liveBpm) + " BPM"
+                                    textStyle: Theme.typography.micro
+                                    tabularNumbers: true
+                                    color: PlaybackController.hasManualBeatOverride || orbDockBpmArea.containsMouse
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+
+                                MouseArea {
+                                    id: orbDockBpmArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.visualMenuOpen = !overlay.visualMenuOpen
+                                }
+                            }
+                        }
+                    }
+
+                    // Center: symmetrical transport controls with glowing Play/Pause jewel
+                    Row {
+                        id: orbTransportRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacing.s8
+
+                        IconButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 30
+                            height: 30
+                            iconName: "previous"
+                            iconSize: 16
+                            iconColor: Theme.darkPalette.labelPrimary
+                            hoverColor: Qt.rgba(1, 1, 1, 0.12)
+                            accessibleName: qsTr("Previous")
+                            onClicked: PlaybackController.previous()
+                        }
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 34
+                            height: 34
+                            radius: 17
+                            color: orbPlayArea.pressed
+                                ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
+                                : orbPlayArea.containsMouse
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.34)
+                                    : Qt.rgba(1, 1, 1, 0.14)
+                            border.width: 1
+                            border.color: orbPlayArea.containsMouse
+                                ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.65)
+                                : Qt.rgba(1, 1, 1, 0.22)
+
+                            Icon {
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: PlaybackController.playing ? 0 : 1
+                                name: PlaybackController.playing ? "pause" : "play"
+                                size: 17
+                                color: "#FFFFFF"
+                            }
+
+                            MouseArea {
+                                id: orbPlayArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: PlaybackController.togglePlay()
+                            }
+                        }
+
+                        IconButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 30
+                            height: 30
+                            iconName: "next"
+                            iconSize: 16
+                            iconColor: Theme.darkPalette.labelPrimary
+                            hoverColor: Qt.rgba(1, 1, 1, 0.12)
+                            accessibleName: qsTr("Next")
+                            onClicked: PlaybackController.next()
+                        }
+                    }
+
+                    // Right: clean tabular time + Love + Add to Playlist + Fullscreen
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s4
+
+                        Row {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: overlay.formatTime(orbWaveScrub.hovering ? orbWaveScrub.hoverSec : stage.smoothPosition)
+                                textStyle: Theme.typography.captionStrong
+                                tabularNumbers: true
+                                color: orbWaveScrub.hovering ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                            }
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "/ " + overlay.formatTime(PlaybackController.duration)
+                                textStyle: Theme.typography.caption
+                                tabularNumbers: true
+                                color: Theme.darkPalette.labelTertiary
+                            }
+                        }
+
+                        LoveButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 28
+                            height: 28
+                            iconSize: 15
+                            enabled: PlaybackController.hasTrack
+                            iconColor: Theme.darkPalette.labelSecondary
+                            hoverColor: Qt.rgba(1, 1, 1, 0.12)
+                            loved: PlaybackController.hasTrack && UserLibrary.revision >= 0 && UserLibrary.isLoved(PlaybackController.currentPath)
+                            onToggled: UserLibrary.toggleLove(PlaybackController.currentPath)
+                        }
+
+                        IconButton {
+                            readonly property bool inAnyPlaylist: PlaybackController.hasTrack
+                                && UserLibrary.revision >= 0
+                                && UserLibrary.trackPlaylistCount(PlaybackController.currentPath) > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 28
+                            height: 28
+                            enabled: PlaybackController.hasTrack
+                            iconName: "playlist"
+                            iconSize: 15
+                            iconColor: inAnyPlaylist ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            hoverColor: Qt.rgba(1, 1, 1, 0.12)
+                            accessibleName: qsTr("Add to Playlist")
+                            onClicked: overlay.addToPlaylistRequested()
+                        }
+
+                        IconButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 28
+                            height: 28
+                            iconName: overlay.fullScreen ? "exitFullscreen" : "fullscreen"
+                            iconSize: 15
+                            iconColor: Theme.darkPalette.labelSecondary
+                            hoverColor: Qt.rgba(1, 1, 1, 0.12)
+                            accessibleName: overlay.fullScreen ? qsTr("Exit Full Screen") : qsTr("Full Screen")
+                            onClicked: overlay.fullScreenToggled()
+                        }
+                    }
+                }
+
+                // Lower ribbon: Hi-Fi interactive micro-waveform scrubber (48 fine needles + glowing needle playhead)
+                Item {
+                    id: orbWaveScrub
+                    width: parent.width
+                    height: 22
+
+                    readonly property real progress: PlaybackController.duration > 0
+                        ? Math.max(0.0, Math.min(1.0, stage.smoothPosition / PlaybackController.duration))
+                        : 0.0
+                    readonly property bool hasWave: PlaybackController.duration > 0 && PlaybackController.trackWaveform.length > 0
+                    readonly property bool hovering: orbScrubArea.containsMouse || orbScrubArea.pressed
+                    readonly property real hoverFrac: width > 0 ? Math.max(0.0, Math.min(1.0, orbScrubArea.mouseX / width)) : 0.0
+                    readonly property real hoverSec: hoverFrac * Math.max(0.0, PlaybackController.duration)
+                    readonly property int needleCount: 56
+
+                    // 56 crisp audio micro-waveform needles downsampled cleanly from 96-bar trackWaveform
+                    Row {
+                        id: orbWaveRow
+                        visible: orbWaveScrub.hasWave
+                        anchors.fill: parent
+                        spacing: 3
+
+                        Repeater {
+                            model: orbWaveScrub.needleCount
+
+                            delegate: Item {
+                                id: orbNeedle
+                                required property int index
+                                readonly property real frac: (index + 0.5) / orbWaveScrub.needleCount
+                                readonly property bool played: frac <= orbWaveScrub.progress
+                                readonly property bool inPreview: orbWaveScrub.hovering && frac <= orbWaveScrub.hoverFrac
+                                readonly property real amp: {
+                                    const wf = PlaybackController.trackWaveform;
+                                    if (!wf || wf.length === 0)
+                                        return 0.25;
+                                    const idx = Math.min(wf.length - 1, Math.floor(frac * wf.length));
+                                    return Math.max(0.10, Math.min(1.0, Number(wf[idx])));
+                                }
+
+                                width: Math.max(2, (orbWaveRow.width - (orbWaveScrub.needleCount - 1) * orbWaveRow.spacing) / orbWaveScrub.needleCount)
+                                height: orbWaveRow.height
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: parent.width
+                                    height: Math.max(3, Math.round(orbNeedle.height * (0.18 + 0.78 * orbNeedle.amp)))
+                                    radius: width / 2
+                                    color: orbNeedle.played
+                                        ? (Math.abs(orbNeedle.frac - orbWaveScrub.progress) < 0.025 ? "#FFFFFF" : overlay.stageAccent)
+                                        : orbNeedle.inPreview
+                                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.52)
+                                            : Qt.rgba(1, 1, 1, 0.20)
+                                    opacity: orbNeedle.played ? 0.95 : 0.85
+                                }
+                            }
+                        }
+                    }
+
+                    // Fallback ultra-sleek luminous hairline before waveform extraction finishes
+                    Rectangle {
+                        visible: !orbWaveScrub.hasWave
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: orbWaveScrub.hovering ? 4 : 2
+                        radius: height / 2
+                        color: Qt.rgba(1, 1, 1, 0.18)
+
+                        Rectangle {
+                            width: parent.width * orbWaveScrub.progress
+                            height: parent.height
+                            radius: parent.radius
+                            color: overlay.stageAccent
+                        }
+                    }
+
+                    // Glowing playhead cursor needle
+                    Rectangle {
+                        visible: PlaybackController.duration > 0
+                        x: Math.round(orbWaveScrub.width * orbWaveScrub.progress) - 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 2
+                        height: orbWaveScrub.hovering ? 18 : 14
+                        radius: 1
+                        color: "#FFFFFF"
+                        opacity: 0.92
+                    }
+
+                    // Floating liquid-glass hover timestamp pill right above cursor
+                    Rectangle {
+                        visible: orbWaveScrub.hovering && PlaybackController.duration > 0
+                        x: Math.max(0, Math.min(orbWaveScrub.width - width, orbScrubArea.mouseX - width * 0.5))
+                        y: -30
+                        width: hoverTimeText.implicitWidth + 14
+                        height: 22
+                        radius: 11
+                        color: Qt.rgba(14 / 255, 16 / 255, 24 / 255, 0.88)
+                        border.width: 1
+                        border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.50)
+
+                        Label {
+                            id: hoverTimeText
+                            anchors.centerIn: parent
+                            text: overlay.formatTime(orbWaveScrub.hoverSec)
+                            textStyle: Theme.typography.captionStrong
+                            tabularNumbers: true
+                            color: "#FFFFFF"
+                        }
+                    }
+
+                    MouseArea {
+                        id: orbScrubArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        function seekAt(mx: real): void {
+                            if (PlaybackController.duration <= 0)
+                                return;
+                            const frac = Math.max(0.0, Math.min(1.0, mx / width));
+                            PlaybackController.seek(frac * PlaybackController.duration);
+                            overlay.chromeVisible = true;
+                            chromeIdleTimer.restart();
+                        }
+                        onPressed: mouse => seekAt(mouse.x)
+                        onPositionChanged: mouse => {
+                            if (pressed)
+                                seekAt(mouse.x);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Opus-exclusive interactive Tap-to-Sync Lyrics Studio
+        LyricsStudioPanel {
+            anchors.fill: parent
+            z: 18
+            open: overlay.lyricsStudioOpen
+            stageAccent: overlay.stageAccent
+            onClosed: overlay.lyricsStudioOpen = false
+        }
+    }
+}

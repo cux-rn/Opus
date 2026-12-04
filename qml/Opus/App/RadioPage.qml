@@ -1,0 +1,1287 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+import QtQuick
+import Opus.Design
+
+/// Internet Radio & Podcast RSS page: tune into any HTTP/HTTPS audio stream or RSS 2.0
+/// podcast feed through Opus's full 64-bit Hi-Fi DSP chain and manage saved entries in user.db.
+Item {
+    id: page
+
+    property real bottomInset: 0
+    /// 0 = Internet Radio, 1 = Podcasts (RSS), 2 = Network Libraries (Subsonic / Jellyfin / WebDAV)
+    property int activeTab: 0
+    /// 0 = subsonic, 1 = jellyfin, 2 = webdav
+    property int netKindIndex: 0
+    readonly property string netKindCode: netKindIndex === 1 ? "jellyfin" : netKindIndex === 2 ? "webdav" : "subsonic"
+    property string activeNetSourceId: ""
+
+    function browseInputNetworkServer(queryText: string) {
+        const url = netUrlInput.text.trim();
+        if (url === "")
+            return;
+        NetworkLibraryClient.browseServer(
+            netNameInput.text.trim(),
+            page.netKindCode,
+            url,
+            netUserInput.text.trim(),
+            netSecretInput.text,
+            queryText,
+            AppSettings.networkProxyUrl);
+    }
+
+    function saveInputNetworkServer() {
+        const url = netUrlInput.text.trim();
+        if (url === "")
+            return;
+        const id = UserLibrary.addNetworkSource(
+            netNameInput.text.trim(),
+            page.netKindCode,
+            url,
+            netUserInput.text.trim(),
+            netSecretInput.text);
+        if (id !== "") {
+            page.activeNetSourceId = id;
+        }
+    }
+
+    function openSavedNetworkServer(src: var) {
+        page.activeNetSourceId = src.id;
+        page.netKindIndex = src.kind === "jellyfin" ? 1 : src.kind === "webdav" ? 2 : 0;
+        netNameInput.text = src.name || "";
+        netUrlInput.text = src.url || "";
+        netUserInput.text = src.username || "";
+        netSecretInput.text = src.secret || "";
+        netSearchInput.text = "";
+        NetworkLibraryClient.browseServer(
+            src.name, src.kind, src.url, src.username, src.secret, "", AppSettings.networkProxyUrl);
+    }
+
+    function formatNetDuration(sec: real): string {
+        if (!sec || sec <= 0)
+            return "";
+        const s = Math.floor(sec);
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return m + ":" + (r < 10 ? "0" : "") + r;
+    }
+
+    function playInputStream() {
+        const url = urlInput.text.trim();
+        if (url === "")
+            return;
+        PlaybackController.playRadioStream(url, nameInput.text.trim(), genreInput.text.trim(), AppSettings.networkProxyUrl);
+    }
+
+    function saveInputStation() {
+        const url = urlInput.text.trim();
+        if (url === "")
+            return;
+        const id = UserLibrary.addRadioStation(nameInput.text.trim(), url, genreInput.text.trim());
+        if (id !== "") {
+            nameInput.text = "";
+            urlInput.text = "";
+            genreInput.text = "";
+        }
+    }
+
+    function loadInputPodcastFeed() {
+        const url = podcastUrlInput.text.trim();
+        if (url === "")
+            return;
+        PodcastClient.fetchFeed(url, AppSettings.networkProxyUrl);
+    }
+
+    function subscribeCurrentPodcast() {
+        const url = podcastUrlInput.text.trim() !== "" ? podcastUrlInput.text.trim() : PodcastClient.feedUrl;
+        if (url === "")
+            return;
+        const title = PodcastClient.feedUrl === url && PodcastClient.feedTitle !== ""
+            ? PodcastClient.feedTitle : podcastNameInput.text.trim();
+        const author = PodcastClient.feedUrl === url ? PodcastClient.feedAuthor : "";
+        const id = UserLibrary.addPodcastFeed(title, url, author);
+        if (id !== "") {
+            podcastNameInput.text = "";
+        }
+    }
+
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: content.implicitHeight + page.bottomInset + Theme.spacing.s48
+        clip: true
+        interactive: false
+        boundsBehavior: Flickable.StopAtBounds
+
+        WheelScroller {
+            flickable: flick
+        }
+
+        Column {
+            id: content
+            x: Theme.spacing.s32
+            y: Theme.spacing.s24
+            width: Math.min(flick.width - 2 * Theme.spacing.s32, 740)
+            spacing: Theme.spacing.s24
+
+            // Header + Radio / Podcasts mode switch
+            Column {
+                width: parent.width
+                spacing: Theme.spacing.s12
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing.s16
+
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: page.activeTab === 0 ? qsTr("Internet Radio")
+                            : page.activeTab === 1 ? qsTr("Podcasts")
+                            : qsTr("Network Libraries")
+                        textStyle: Theme.typography.largeTitle
+                    }
+
+                    SegmentedControl {
+                        anchors.verticalCenter: parent.verticalCenter
+                        options: [qsTr("Radio"), qsTr("Podcasts"), qsTr("Network")]
+                        segmentWidth: 100
+                        currentIndex: page.activeTab
+                        onActivated: index => page.activeTab = index
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    text: page.activeTab === 0
+                        ? qsTr("Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus's 64-bit DSP pipeline with live ICY track titles.")
+                        : page.activeTab === 1
+                        ? qsTr("Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus's 64-bit DSP and variable speed engine. Zero background polling.")
+                        : qsTr("Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus's 64-bit DSP.")
+                    textStyle: Theme.typography.callout
+                    color: Theme.color.labelSecondary
+                }
+            }
+
+            // ===================== TAB 0: INTERNET RADIO =====================
+            Column {
+                visible: page.activeTab === 0
+                width: parent.width
+                spacing: Theme.spacing.s24
+
+                // Tune in / Add station card
+                Rectangle {
+                    width: parent.width
+                    height: addCol.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: addCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Theme.spacing.s16
+                        anchors.rightMargin: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Label {
+                            text: qsTr("Tune In or Add Station")
+                            textStyle: Theme.typography.headline
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Rectangle {
+                                width: Math.round((parent.width - Theme.spacing.s8) * 0.62)
+                                height: 36
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceRaised
+                                border.width: 1
+                                border.color: nameInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: nameInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Theme.color.labelPrimary
+                                    selectionColor: Theme.color.fillSelected
+                                    selectedTextColor: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.callout.size
+                                    clip: true
+
+                                    Label {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: nameInput.text.length === 0
+                                        text: qsTr("Station name (e.g. Lo-Fi Beats)")
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: parent.width - Math.round((parent.width - Theme.spacing.s8) * 0.62) - Theme.spacing.s8
+                                height: 36
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceRaised
+                                border.width: 1
+                                border.color: genreInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: genreInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Theme.color.labelPrimary
+                                    selectionColor: Theme.color.fillSelected
+                                    selectedTextColor: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.callout.size
+                                    clip: true
+
+                                    Label {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: genreInput.text.length === 0
+                                        text: qsTr("Genre (optional)")
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 36
+                            radius: Theme.radius.r8
+                            color: Theme.color.surfaceRaised
+                            border.width: 1
+                            border.color: urlInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                            TextInput {
+                                id: urlInput
+                                anchors.fill: parent
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.rightMargin: Theme.spacing.s12
+                                verticalAlignment: TextInput.AlignVCenter
+                                color: Theme.color.labelPrimary
+                                selectionColor: Theme.color.fillSelected
+                                selectedTextColor: Theme.color.labelPrimary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.typography.callout.size
+                                clip: true
+                                onAccepted: page.playInputStream()
+
+                                Label {
+                                    anchors.fill: parent
+                                    verticalAlignment: Text.AlignVCenter
+                                    visible: urlInput.text.length === 0
+                                    text: qsTr("Stream URL (https://example.com/live.mp3)")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelTertiary
+                                }
+                            }
+                        }
+
+                        Row {
+                            spacing: Theme.spacing.s8
+
+                            Button {
+                                variant: "primary"
+                                iconName: "play"
+                                enabled: urlInput.text.trim().length > 7
+                                text: qsTr("Play Stream")
+                                onClicked: page.playInputStream()
+                            }
+
+                            Button {
+                                variant: "secondary"
+                                iconName: "plus"
+                                enabled: urlInput.text.trim().length > 7
+                                text: qsTr("Save Station")
+                                onClicked: page.saveInputStation()
+                            }
+                        }
+                    }
+                }
+
+                // Saved stations list
+                Column {
+                    width: parent.width
+                    spacing: Theme.spacing.s12
+
+                    Label {
+                        text: qsTr("Saved Stations")
+                        textStyle: Theme.typography.headline
+                    }
+
+                    Rectangle {
+                        visible: UserLibrary.radioStations.length === 0
+                        width: parent.width
+                        height: emptyCol.implicitHeight + 2 * Theme.spacing.s24
+                        radius: Theme.radius.r12
+                        color: Theme.color.surfaceSunken
+
+                        Column {
+                            id: emptyCol
+                            anchors.centerIn: parent
+                            width: parent.width - 2 * Theme.spacing.s24
+                            spacing: Theme.spacing.s8
+
+                            Icon {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                name: "globe"
+                                size: 28
+                                color: Theme.color.labelTertiary
+                            }
+                            Label {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: qsTr("No saved radio stations yet.")
+                                textStyle: Theme.typography.body
+                                color: Theme.color.labelSecondary
+                            }
+                            Label {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                                elide: Text.ElideNone
+                                text: qsTr("Paste any direct HTTP or HTTPS Icecast/Shoutcast stream URL above to listen or save it here.")
+                                textStyle: Theme.typography.callout
+                                color: Theme.color.labelTertiary
+                            }
+                        }
+                    }
+
+                    Repeater {
+                        model: UserLibrary.radioStations
+
+                        delegate: Rectangle {
+                            id: stationCard
+                            required property var modelData
+                            readonly property bool active: PlaybackController.currentPath === modelData.url
+
+                            width: parent.width
+                            height: 68
+                            radius: Theme.radius.r12
+                            color: active ? Theme.color.fillSelected : Theme.color.surfaceSunken
+
+                            Row {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s16
+                                anchors.right: stationActions.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s12
+
+                                Rectangle {
+                                    width: 38
+                                    height: 38
+                                    radius: Theme.radius.r8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: stationCard.active ? Theme.color.accent : Theme.color.surfaceRaised
+
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        name: stationCard.active ? "signal" : "globe"
+                                        size: 18
+                                        color: stationCard.active ? "#ffffff" : Theme.color.accent
+                                    }
+                                }
+
+                                Column {
+                                    width: parent.width - 50
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.spacing.s2
+
+                                    Label {
+                                        width: parent.width
+                                        text: stationCard.modelData.name
+                                        textStyle: Theme.typography.body
+                                        color: stationCard.active ? Theme.color.accent : Theme.color.labelPrimary
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        width: parent.width
+                                        text: (stationCard.modelData.genre ? (stationCard.modelData.genre + " · ") : "")
+                                            + stationCard.modelData.url
+                                        textStyle: Theme.typography.caption
+                                        color: Theme.color.labelSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+
+                            Row {
+                                id: stationActions
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s8
+
+                                Button {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    variant: stationCard.active ? "primary" : "secondary"
+                                    iconName: "play"
+                                    text: stationCard.active ? qsTr("Playing") : qsTr("Play")
+                                    onClicked: PlaybackController.playRadioStream(
+                                        stationCard.modelData.url,
+                                        stationCard.modelData.name,
+                                        stationCard.modelData.genre,
+                                        AppSettings.networkProxyUrl)
+                                }
+
+                                IconButton {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 32
+                                    height: 32
+                                    iconSize: 14
+                                    iconName: "close"
+                                    iconColor: Theme.color.labelSecondary
+                                    accessibleName: qsTr("Remove station")
+                                    onClicked: UserLibrary.removeRadioStation(stationCard.modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ===================== TAB 1: PODCASTS (RSS) =====================
+            Column {
+                visible: page.activeTab === 1
+                width: parent.width
+                spacing: Theme.spacing.s24
+
+                // Load / Subscribe podcast RSS card
+                Rectangle {
+                    width: parent.width
+                    height: podAddCol.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: podAddCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Theme.spacing.s16
+                        anchors.rightMargin: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Label {
+                            text: qsTr("Open or Subscribe Podcast RSS Feed")
+                            textStyle: Theme.typography.headline
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 36
+                            radius: Theme.radius.r8
+                            color: Theme.color.surfaceRaised
+                            border.width: 1
+                            border.color: podcastNameInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                            TextInput {
+                                id: podcastNameInput
+                                anchors.fill: parent
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.rightMargin: Theme.spacing.s12
+                                verticalAlignment: TextInput.AlignVCenter
+                                color: Theme.color.labelPrimary
+                                selectionColor: Theme.color.fillSelected
+                                selectedTextColor: Theme.color.labelPrimary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.typography.callout.size
+                                clip: true
+
+                                Label {
+                                    anchors.fill: parent
+                                    verticalAlignment: Text.AlignVCenter
+                                    visible: podcastNameInput.text.length === 0
+                                    text: qsTr("Podcast title (optional — auto-filled from RSS)")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelTertiary
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 36
+                            radius: Theme.radius.r8
+                            color: Theme.color.surfaceRaised
+                            border.width: 1
+                            border.color: podcastUrlInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                            TextInput {
+                                id: podcastUrlInput
+                                anchors.fill: parent
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.rightMargin: Theme.spacing.s12
+                                verticalAlignment: TextInput.AlignVCenter
+                                color: Theme.color.labelPrimary
+                                selectionColor: Theme.color.fillSelected
+                                selectedTextColor: Theme.color.labelPrimary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.typography.callout.size
+                                clip: true
+                                onAccepted: page.loadInputPodcastFeed()
+
+                                Label {
+                                    anchors.fill: parent
+                                    verticalAlignment: Text.AlignVCenter
+                                    visible: podcastUrlInput.text.length === 0
+                                    text: qsTr("RSS feed URL (https://example.com/podcast.xml)")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelTertiary
+                                }
+                            }
+                        }
+
+                        Row {
+                            spacing: Theme.spacing.s8
+
+                            Button {
+                                variant: "primary"
+                                iconName: "globe"
+                                enabled: podcastUrlInput.text.trim().length > 7 && !PodcastClient.loading
+                                text: PodcastClient.loading ? qsTr("Loading…") : qsTr("Load Episodes")
+                                onClicked: page.loadInputPodcastFeed()
+                            }
+
+                            Button {
+                                variant: "secondary"
+                                iconName: "plus"
+                                enabled: podcastUrlInput.text.trim().length > 7 || PodcastClient.feedUrl !== ""
+                                text: qsTr("Subscribe")
+                                onClicked: page.subscribeCurrentPodcast()
+                            }
+                        }
+
+                        Label {
+                            visible: PodcastClient.error !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: PodcastClient.error
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.accent
+                        }
+                    }
+                }
+
+                // Subscribed feeds list
+                Column {
+                    width: parent.width
+                    spacing: Theme.spacing.s12
+
+                    Label {
+                        text: qsTr("Subscribed Podcasts")
+                        textStyle: Theme.typography.headline
+                    }
+
+                    Rectangle {
+                        visible: UserLibrary.podcastFeeds.length === 0
+                        width: parent.width
+                        height: emptyPodCol.implicitHeight + 2 * Theme.spacing.s24
+                        radius: Theme.radius.r12
+                        color: Theme.color.surfaceSunken
+
+                        Column {
+                            id: emptyPodCol
+                            anchors.centerIn: parent
+                            width: parent.width - 2 * Theme.spacing.s24
+                            spacing: Theme.spacing.s8
+
+                            Icon {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                name: "globe"
+                                size: 28
+                                color: Theme.color.labelTertiary
+                            }
+                            Label {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: qsTr("No subscribed podcasts yet.")
+                                textStyle: Theme.typography.body
+                                color: Theme.color.labelSecondary
+                            }
+                            Label {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                                elide: Text.ElideNone
+                                text: qsTr("Paste any RSS 2.0 or iTunes podcast feed URL above to browse and stream episodes.")
+                                textStyle: Theme.typography.callout
+                                color: Theme.color.labelTertiary
+                            }
+                        }
+                    }
+
+                    Repeater {
+                        model: UserLibrary.podcastFeeds
+
+                        delegate: Rectangle {
+                            id: feedCard
+                            required property var modelData
+                            readonly property bool selected: PodcastClient.feedUrl === modelData.url
+
+                            width: parent.width
+                            height: 68
+                            radius: Theme.radius.r12
+                            color: selected ? Theme.color.fillSelected : Theme.color.surfaceSunken
+
+                            Row {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s16
+                                anchors.right: feedActions.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s12
+
+                                Rectangle {
+                                    width: 38
+                                    height: 38
+                                    radius: Theme.radius.r8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: feedCard.selected ? Theme.color.accent : Theme.color.surfaceRaised
+
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        name: "signal"
+                                        size: 18
+                                        color: feedCard.selected ? "#ffffff" : Theme.color.accent
+                                    }
+                                }
+
+                                Column {
+                                    width: parent.width - 50
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.spacing.s2
+
+                                    Label {
+                                        width: parent.width
+                                        text: feedCard.modelData.title
+                                        textStyle: Theme.typography.body
+                                        color: feedCard.selected ? Theme.color.accent : Theme.color.labelPrimary
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        width: parent.width
+                                        text: (feedCard.modelData.author ? (feedCard.modelData.author + " · ") : "")
+                                            + feedCard.modelData.url
+                                        textStyle: Theme.typography.caption
+                                        color: Theme.color.labelSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+
+                            Row {
+                                id: feedActions
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s8
+
+                                Button {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    variant: feedCard.selected ? "primary" : "secondary"
+                                    text: qsTr("Episodes")
+                                    enabled: !PodcastClient.loading
+                                    onClicked: {
+                                        podcastUrlInput.text = feedCard.modelData.url;
+                                        PodcastClient.fetchFeed(feedCard.modelData.url, AppSettings.networkProxyUrl);
+                                    }
+                                }
+
+                                IconButton {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 32
+                                    height: 32
+                                    iconSize: 14
+                                    iconName: "close"
+                                    iconColor: Theme.color.labelSecondary
+                                    accessibleName: qsTr("Unsubscribe podcast")
+                                    onClicked: UserLibrary.removePodcastFeed(feedCard.modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Loaded episodes list
+                Column {
+                    visible: PodcastClient.episodes.length > 0
+                    width: parent.width
+                    spacing: Theme.spacing.s12
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Column {
+                            width: parent.width - clearBtn.implicitWidth - Theme.spacing.s8
+                            spacing: Theme.spacing.s2
+
+                            Label {
+                                width: parent.width
+                                text: PodcastClient.feedTitle !== "" ? PodcastClient.feedTitle : qsTr("Episodes")
+                                textStyle: Theme.typography.headline
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                visible: PodcastClient.feedAuthor !== ""
+                                width: parent.width
+                                text: PodcastClient.feedAuthor
+                                textStyle: Theme.typography.caption
+                                color: Theme.color.labelSecondary
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Button {
+                            id: clearBtn
+                            anchors.verticalCenter: parent.verticalCenter
+                            variant: "secondary"
+                            text: qsTr("Clear")
+                            onClicked: PodcastClient.clear()
+                        }
+                    }
+
+                    Repeater {
+                        model: PodcastClient.episodes
+
+                        delegate: Rectangle {
+                            id: epCard
+                            required property var modelData
+                            readonly property bool active: PlaybackController.currentPath === modelData.audioUrl
+
+                            width: parent.width
+                            height: epCol.implicitHeight + 2 * Theme.spacing.s12
+                            radius: Theme.radius.r12
+                            color: active ? Theme.color.fillSelected : Theme.color.surfaceSunken
+
+                            Column {
+                                id: epCol
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s16
+                                anchors.right: epPlayBtn.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: epCard.modelData.title
+                                    textStyle: Theme.typography.body
+                                    color: epCard.active ? Theme.color.accent : Theme.color.labelPrimary
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    visible: (epCard.modelData.pubDate || "") !== "" || (epCard.modelData.durationText || "") !== ""
+                                    width: parent.width
+                                    text: {
+                                        const parts = [];
+                                        if (epCard.modelData.pubDate)
+                                            parts.push(epCard.modelData.pubDate);
+                                        if (epCard.modelData.durationText)
+                                            parts.push(epCard.modelData.durationText);
+                                        return parts.join(" · ");
+                                    }
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    visible: (epCard.modelData.summary || "") !== ""
+                                    width: parent.width
+                                    text: epCard.modelData.summary
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelTertiary
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Button {
+                                id: epPlayBtn
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                variant: epCard.active ? "primary" : "secondary"
+                                iconName: "play"
+                                text: epCard.active ? qsTr("Playing") : qsTr("Play")
+                                onClicked: PlaybackController.playRadioStream(
+                                    epCard.modelData.audioUrl,
+                                    epCard.modelData.title,
+                                    PodcastClient.feedTitle,
+                                    AppSettings.networkProxyUrl)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ===================== TAB 2: NETWORK LIBRARIES =====================
+            Column {
+                visible: page.activeTab === 2
+                width: parent.width
+                spacing: Theme.spacing.s24
+
+                // Connect / Save server card
+                Rectangle {
+                    width: parent.width
+                    height: netAddCol.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: netAddCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Label {
+                            text: qsTr("Connect to a remote music server")
+                            textStyle: Theme.typography.headline
+                        }
+
+                        SegmentedControl {
+                            options: [qsTr("Subsonic / Navidrome"), qsTr("Jellyfin / Emby"), qsTr("WebDAV / AList")]
+                            segmentWidth: 168
+                            currentIndex: page.netKindIndex
+                            onActivated: index => page.netKindIndex = index
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Rectangle {
+                                width: Math.floor((parent.width - Theme.spacing.s8) * 0.35)
+                                height: 34
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceContent
+                                border.width: 1
+                                border.color: netNameInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: netNameInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Theme.color.labelPrimary
+                                    selectionColor: Theme.color.fillSelected
+                                    selectedTextColor: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.callout.size
+                                    clip: true
+
+                                    Label {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: netNameInput.text === ""
+                                        text: qsTr("Server name (optional)")
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: parent.width - Math.floor((parent.width - Theme.spacing.s8) * 0.35) - Theme.spacing.s8
+                                height: 34
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceContent
+                                border.width: 1
+                                border.color: netUrlInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: netUrlInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Theme.color.labelPrimary
+                                    selectionColor: Theme.color.fillSelected
+                                    selectedTextColor: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.callout.size
+                                    clip: true
+                                    onAccepted: page.browseInputNetworkServer("")
+
+                                    Label {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: netUrlInput.text === ""
+                                        text: page.netKindIndex === 0 ? "https://navidrome.example.com"
+                                            : page.netKindIndex === 1 ? "http://192.168.1.10:8096"
+                                            : "http://192.168.1.10:5244/dav/Music"
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Rectangle {
+                                visible: page.netKindIndex !== 1
+                                width: Math.floor((parent.width - Theme.spacing.s8) * 0.45)
+                                height: 34
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceContent
+                                border.width: 1
+                                border.color: netUserInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: netUserInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Theme.color.labelPrimary
+                                    selectionColor: Theme.color.fillSelected
+                                    selectedTextColor: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.callout.size
+                                    clip: true
+
+                                    Label {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: netUserInput.text === ""
+                                        text: qsTr("Username")
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: page.netKindIndex === 1
+                                    ? parent.width
+                                    : parent.width - Math.floor((parent.width - Theme.spacing.s8) * 0.45) - Theme.spacing.s8
+                                height: 34
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceContent
+                                border.width: 1
+                                border.color: netSecretInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: netSecretInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    echoMode: TextInput.Password
+                                    color: Theme.color.labelPrimary
+                                    selectionColor: Theme.color.fillSelected
+                                    selectedTextColor: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.callout.size
+                                    clip: true
+                                    onAccepted: page.browseInputNetworkServer("")
+
+                                    Label {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: netSecretInput.text === ""
+                                        text: page.netKindIndex === 1 ? qsTr("API Key / Access Token") : qsTr("Password (optional)")
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+                        }
+
+                        Row {
+                            spacing: Theme.spacing.s8
+
+                            Button {
+                                variant: "primary"
+                                text: NetworkLibraryClient.busy ? qsTr("Connecting…") : qsTr("Browse")
+                                enabled: !NetworkLibraryClient.busy && netUrlInput.text.trim() !== ""
+                                onClicked: page.browseInputNetworkServer("")
+                            }
+                            Button {
+                                variant: "secondary"
+                                text: qsTr("Save Server")
+                                enabled: netUrlInput.text.trim() !== ""
+                                onClicked: page.saveInputNetworkServer()
+                            }
+                        }
+
+                        Label {
+                            visible: NetworkLibraryClient.error !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: NetworkLibraryClient.error
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.danger
+                        }
+                    }
+                }
+
+                // Saved servers list
+                Column {
+                    visible: UserLibrary.networkSources.length > 0
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Label {
+                        text: qsTr("Saved servers")
+                        textStyle: Theme.typography.title2
+                    }
+
+                    Repeater {
+                        model: UserLibrary.networkSources
+
+                        delegate: Rectangle {
+                            id: netCard
+                            required property var modelData
+                            readonly property bool selected: page.activeNetSourceId === netCard.modelData.id
+
+                            width: parent.width
+                            height: 58
+                            radius: Theme.radius.r12
+                            color: netCard.selected ? Theme.color.fillSelected : Theme.color.surfaceSunken
+
+                            Column {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s16
+                                anchors.right: netCardActions.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: netCard.modelData.name
+                                    textStyle: Theme.typography.body
+                                    color: netCard.selected ? Theme.color.accent : Theme.color.labelPrimary
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    width: parent.width
+                                    text: String(netCard.modelData.kind || "subsonic").toUpperCase() + " · " + netCard.modelData.url
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Row {
+                                id: netCardActions
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s8
+
+                                Button {
+                                    variant: "secondary"
+                                    text: qsTr("Open")
+                                    onClicked: page.openSavedNetworkServer(netCard.modelData)
+                                }
+                                IconButton {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 32
+                                    height: 32
+                                    iconSize: 14
+                                    iconName: "close"
+                                    iconColor: Theme.color.labelSecondary
+                                    accessibleName: qsTr("Remove server")
+                                    onClicked: UserLibrary.removeNetworkSource(netCard.modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Remote browser results
+                Column {
+                    visible: NetworkLibraryClient.activeServerName !== ""
+                    width: parent.width
+                    spacing: Theme.spacing.s12
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacing.s12
+
+                        Button {
+                            visible: NetworkLibraryClient.canGoUp
+                            anchors.verticalCenter: parent.verticalCenter
+                            variant: "secondary"
+                            iconName: "chevronLeft"
+                            text: qsTr("Up")
+                            onClicked: NetworkLibraryClient.goUp(AppSettings.networkProxyUrl)
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: NetworkLibraryClient.activeServerName
+                            textStyle: Theme.typography.title2
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("%1 items").arg(NetworkLibraryClient.items.length)
+                            textStyle: Theme.typography.callout
+                            color: Theme.color.labelSecondary
+                        }
+                    }
+
+                    // Search box for Subsonic / Jellyfin servers
+                    Row {
+                        visible: NetworkLibraryClient.activeKind !== "webdav"
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Rectangle {
+                            width: parent.width - netSearchBtn.implicitWidth - Theme.spacing.s8
+                            height: 34
+                            radius: Theme.radius.r8
+                            color: Theme.color.surfaceSunken
+                            border.width: 1
+                            border.color: netSearchInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                            TextInput {
+                                id: netSearchInput
+                                anchors.fill: parent
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.rightMargin: Theme.spacing.s12
+                                verticalAlignment: TextInput.AlignVCenter
+                                color: Theme.color.labelPrimary
+                                selectionColor: Theme.color.fillSelected
+                                selectedTextColor: Theme.color.labelPrimary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.typography.callout.size
+                                clip: true
+                                onAccepted: page.browseInputNetworkServer(netSearchInput.text.trim())
+
+                                Label {
+                                    anchors.fill: parent
+                                    verticalAlignment: Text.AlignVCenter
+                                    visible: netSearchInput.text === ""
+                                    text: qsTr("Search remote songs on this server…")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelTertiary
+                                }
+                            }
+                        }
+
+                        Button {
+                            id: netSearchBtn
+                            variant: "secondary"
+                            text: qsTr("Search")
+                            enabled: !NetworkLibraryClient.busy
+                            onClicked: page.browseInputNetworkServer(netSearchInput.text.trim())
+                        }
+                    }
+
+                    Repeater {
+                        model: NetworkLibraryClient.items
+
+                        delegate: Rectangle {
+                            id: netItem
+                            required property var modelData
+                            readonly property bool playing: !netItem.modelData.isDir
+                                && PlaybackController.currentPath === netItem.modelData.streamUrl
+
+                            width: parent.width
+                            height: 54
+                            radius: Theme.radius.r12
+                            color: netItem.playing ? Theme.color.fillSelected : Theme.color.surfaceSunken
+
+                            Icon {
+                                id: netItemIcon
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: netItem.modelData.isDir ? "folder" : "songs"
+                                size: 18
+                                color: netItem.playing ? Theme.color.accent : Theme.color.labelSecondary
+                            }
+
+                            Column {
+                                anchors.left: netItemIcon.right
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.right: netItemBtn.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: netItem.modelData.title
+                                    textStyle: Theme.typography.body
+                                    color: netItem.playing ? Theme.color.accent : Theme.color.labelPrimary
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    visible: !netItem.modelData.isDir && ((netItem.modelData.artist || "") !== "" || (netItem.modelData.album || "") !== "" || (netItem.modelData.duration || 0) > 0)
+                                    width: parent.width
+                                    text: {
+                                        const parts = [];
+                                        if (netItem.modelData.artist)
+                                            parts.push(netItem.modelData.artist);
+                                        if (netItem.modelData.album)
+                                            parts.push(netItem.modelData.album);
+                                        const dur = page.formatNetDuration(netItem.modelData.duration || 0);
+                                        if (dur !== "")
+                                            parts.push(dur);
+                                        return parts.join(" · ");
+                                    }
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Button {
+                                id: netItemBtn
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                variant: netItem.playing ? "primary" : "secondary"
+                                iconName: netItem.modelData.isDir ? "chevronRight" : "play"
+                                text: netItem.modelData.isDir ? qsTr("Open")
+                                    : netItem.playing ? qsTr("Playing") : qsTr("Play")
+                                onClicked: {
+                                    if (netItem.modelData.isDir) {
+                                        NetworkLibraryClient.openWebDavFolder(netItem.modelData.path, AppSettings.networkProxyUrl);
+                                    } else {
+                                        PlaybackController.playRadioStream(
+                                            netItem.modelData.streamUrl,
+                                            netItem.modelData.title,
+                                            netItem.modelData.artist || NetworkLibraryClient.activeServerName,
+                                            AppSettings.networkProxyUrl);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

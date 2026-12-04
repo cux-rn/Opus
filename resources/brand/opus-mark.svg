@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 180 90"
+     fill="none">
+
+  <circle cx="90" cy="45" r="30"
+          stroke="#777777"
+          stroke-width="1"/>
+
+  <circle cx="90" cy="45" r="23"
+          stroke="#aaaaaa"
+          stroke-width="1"/>
+
+  <path d="M57 45 H73 L81 30 L91 62 L101 35 L109 45 H123"
+        stroke="#eeeeee"
+        stroke-width="2"
+        stroke-linejoin="round"/>
+
+</svg>

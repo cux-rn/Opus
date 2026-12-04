@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Effects
+
+/// Slowly drifting, heavily blurred cover backdrop for Now Playing (DESIGN_SYSTEM §9.4).
+/// Always ends with a dark contrast scrim so white foreground lyrics and controls stay >= 4.5:1.
+Item {
+    id: bg
+
+    property url source
+    /// Pause ambient motion while off screen so the GPU stays idle.
+    property bool active: true
+    /// Optional vivid OKLab accent extracted from the current cover art.
+    property color accentColor: Theme.darkPalette.accentFill
+    /// Real-time low-frequency audio energy [0..1] for subtle bass-reactive ambient breathing.
+    property real audioEnergy: 0.0
+    readonly property real effectiveEnergy: (!active || Motion.reduceMotion)
+        ? 0.0 : Math.max(0.0, Math.min(1.0, audioEnergy))
+    readonly property bool hasArt: art.status === Image.Ready
+    property real driftSeconds: 0
+
+    // Single GUI-thread FrameAnimation drives all 3 slow drift layers without Qt Quick
+    // render-thread RotationAnimator (which halves refresh rate under Qt 6.11 D3D11
+    // QSGThreadedRenderLoop when paired with GUI animations / FrameAnimation).
+    FrameAnimation {
+        running: bg.active && bg.hasArt && !Motion.reduceMotion
+        onTriggered: bg.driftSeconds += Math.min(frameTime, 0.05)
+    }
+
+    clip: true
+
+    // Never pure black (DESIGN_SYSTEM §12).
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.darkPalette.bgWindow
+    }
+
+    // Fallback atmospheric gradient when the track has no cover image (zero hard circular edges).
+    Rectangle {
+        anchors.fill: parent
+        opacity: bg.hasArt ? 0 : 1
+        visible: opacity > 0.01
+
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(bg.accentColor.r, bg.accentColor.g, bg.accentColor.b, 0.20) }
+            GradientStop { position: 0.55; color: Qt.rgba(bg.accentColor.r, bg.accentColor.g, bg.accentColor.b, 0.06) }
+            GradientStop { position: 1.0; color: "transparent" }
+        }
+
+        Behavior on opacity {
+            NumberAnimation { duration: Motion.durationColor; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+        }
+    }
+
+    // Decode the cover at 64×64 once (DESIGN_SYSTEM §9.4); all 3 drifting layers share its texture.
+    Image {
+        id: art
+        width: 64
+        height: 64
+        visible: false
+        asynchronous: true
+        cache: true
+        smooth: true
+        fillMode: Image.PreserveAspectCrop
+        source: bg.source
+        sourceSize: Qt.size(64, 64)
+    }
+
+    // Aspect-matched low-resolution (256 px wide) swirl composite blurred live by a single MultiEffect.
+    // Keeping the source FBO ~256×144 makes the blur cost <0.2 ms/frame (full 165-240 Hz vsync)
+    // while updating reliably on every cover change with zero stale live:false snapshot bugs.
+    Item {
+        id: swirl
+        width: 256
+        height: Math.max(64, Math.round(256 * bg.height / Math.max(1, bg.width)))
+        visible: false
+        scale: 1.0 + 0.045 * bg.effectiveEnergy
+
+        Behavior on scale {
+            enabled: !Motion.reduceMotion
+            NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+        }
+
+        ShaderEffectSource {
+            sourceItem: art
+            anchors.centerIn: parent
+            anchors.horizontalCenterOffset: -swirl.width * 0.16
+            anchors.verticalCenterOffset: -swirl.height * 0.12
+            width: Math.max(swirl.width, swirl.height) * 1.55
+            height: width
+            smooth: true
+            rotation: (bg.driftSeconds * (360.0 / 54.0)) % 360.0
+        }
+
+        ShaderEffectSource {
+            sourceItem: art
+            anchors.centerIn: parent
+            anchors.horizontalCenterOffset: swirl.width * 0.18
+            anchors.verticalCenterOffset: swirl.height * 0.14
+            width: Math.max(swirl.width, swirl.height) * 1.70
+            height: width
+            opacity: 0.72
+            smooth: true
+            rotation: 360.0 - ((bg.driftSeconds * (360.0 / 72.0)) % 360.0)
+        }
+
+        ShaderEffectSource {
+            sourceItem: art
+            anchors.centerIn: parent
+            width: Math.max(swirl.width, swirl.height) * 1.45
+            height: width
+            opacity: 0.50
+            smooth: true
+            rotation: (90.0 + bg.driftSeconds * (360.0 / 88.0)) % 360.0
+        }
+    }
+
+    // One live GPU blur pass over the low-res swirl composite (stays well within the <= 3 blur budget).
+    MultiEffect {
+        anchors.fill: parent
+        source: swirl
+        opacity: bg.hasArt ? 1.0 : 0.0
+        visible: opacity > 0.01
+        autoPaddingEnabled: false
+        blurEnabled: true
+        blur: 1.0
+        blurMax: 48
+        saturation: 0.25
+        brightness: -0.18
+
+        Behavior on opacity {
+            NumberAnimation { duration: Motion.durationColor; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+        }
+    }
+
+    // Subtle bass-reactive ambient bloom (soft full-bleed wash without hard circular edges)
+    Rectangle {
+        anchors.fill: parent
+        color: bg.accentColor
+        opacity: 0.10 * bg.effectiveEnergy
+        visible: bg.effectiveEnergy > 0.01
+
+        Behavior on opacity {
+            enabled: !Motion.reduceMotion
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
+    }
+
+    // Adaptive iOS-style contrast scrim: stays rich & open on dark covers (~0.40) and gently deepens
+    // on bright/pastel covers (up to ~0.58) so white lyrics always retain effortless legibility.
+    readonly property real accentLuma: 0.2126 * accentColor.r + 0.7152 * accentColor.g + 0.0722 * accentColor.b
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.darkPalette.bgWindow
+        opacity: bg.hasArt ? (0.40 + Math.max(0.0, bg.accentLuma - 0.35) * 0.28) : 0.30
+
+        Behavior on opacity {
+            NumberAnimation { duration: Motion.durationColor; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+        }
+    }
+}
