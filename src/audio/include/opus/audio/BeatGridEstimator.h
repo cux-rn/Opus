@@ -12,7 +12,7 @@ namespace opus::audio {
 
 /// Cache format/algorithm version for `beat_grid_cache` in `library.db`.
 /// Bump whenever BeatGridEstimator changes materially so stale persisted grids invalidate automatically.
-inline constexpr int kBeatGridAlgoVersion = 46;
+inline constexpr int kBeatGridAlgoVersion = 47;
 
 /// One piecewise-constant beat timing segment (compatible with osu! [TimingPoints] red lines).
 struct BeatSegment {

@@ -1647,13 +1647,14 @@ std::vector<BeatSegment> solveDiscreteMultiTempo(std::span<const float> env, std
 }
 
 BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<const float> kickRaw,
-                                  double hopMs) {
+                                  std::span<const float> lowEnergy, double hopMs) {
     BeatGrid grid;
     if (hopMs <= 0.0 || fullRaw.size() < 200) {
         return grid;
     }
 
     const std::size_t n = fullRaw.size();
+    const bool hasLowEnergy = (lowEnergy.size() == n);
     std::vector<float> env;
     if (!whitenEnvelope(fullRaw, hopMs, env)) {
         return grid;
@@ -2294,6 +2295,85 @@ BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<cons
                 }
             }
 
+            // Post-beat low-end kick energy verification (`bestPhase` vs `bestPhase + P/2`):
+            // In EDM / Hard Trance / J-Core tracks (e.g. LiFE Garden, Deconstruction Star,
+            // Voyage1969, Love seeker), off-beat open hi-hats / sidechain pumps trigger hundreds of
+            // high-frequency log-flux bins and can outscore the true 4-on-the-floor kick drum on
+            // spectral flux alone. The true on-beat kick consistently delivers vastly stronger
+            // linear sub-bass energy (<160 Hz) in the [15, 45] ms post-attack window across the
+            // song; flip onto the true kick downbeat when it wins decisively (>= 1.28x globally and
+            // >= 70% of 15 s windows) while still landing on a genuine onset peak.
+            if (hasLowEnergy && totalMs >= 30000.0 && finalBeatLengthMs >= 200.0) {
+                const double antiPhase = wrapOffset(bestPhase + finalBeatLengthMs * 0.5, finalBeatLengthMs);
+                const double env0 = evaluateComb(env, bestPhase, finalBeatLengthMs, hopMs);
+                const double env1 = evaluateComb(env, antiPhase, finalBeatLengthMs, hopMs);
+                // Require a genuine onset peak at `antiPhase` (>= 0.72x) so off-beat bass swells
+                // without a drum attack never trigger a false 180-deg flip, while true 4-on-the-floor
+                // kicks overshadowed by bright off-beat hi-hats (e1/e0 ~= 0.78..1.05) flip cleanly.
+                if (env1 >= env0 * 0.72) {
+                    auto evalLowPostRange = [&](double pMs, double loMs, double hiMs) -> double {
+                        double sum = 0.0;
+                        int cnt = 0;
+                        const double start = pMs + std::ceil(std::max(0.0, loMs - pMs) / finalBeatLengthMs) *
+                                                       finalBeatLengthMs;
+                        for (double t = start; t + 50.0 < hiMs; t += finalBeatLengthMs) {
+                            const double post = (sampleLinear(lowEnergy, (t + 15.0) / hopMs) +
+                                                 sampleLinear(lowEnergy, (t + 30.0) / hopMs) +
+                                                 sampleLinear(lowEnergy, (t + 45.0) / hopMs)) /
+                                                3.0;
+                            sum += post;
+                            ++cnt;
+                        }
+                        return cnt > 0 ? (sum / static_cast<double>(cnt)) : 0.0;
+                    };
+                    const double low0 = evalLowPostRange(bestPhase, 0.0, totalMs);
+                    const double low1 = evalLowPostRange(antiPhase, 0.0, totalMs);
+                    if (low0 > 1e-7 && low1 >= low0 * 1.28) {
+                        int win0 = 0;
+                        int win1 = 0;
+                        for (double s = 0.0; s + 15000.0 <= totalMs; s += 15000.0) {
+                            if (evalLowPostRange(antiPhase, s, s + 15000.0) >
+                                evalLowPostRange(bestPhase, s, s + 15000.0)) {
+                                ++win1;
+                            } else {
+                                ++win0;
+                            }
+                        }
+                        const int totalWins = win0 + win1;
+                        if (totalWins > 0 &&
+                            static_cast<double>(win1) >= static_cast<double>(totalWins) * 0.70) {
+                            double refinedAnti = antiPhase;
+                            double bestAntiVal = -1.0;
+                            for (double delta = -12.0; delta <= 12.0; delta += 0.5) {
+                                const double cPh = wrapOffset(antiPhase + delta, finalBeatLengthMs);
+                                const double v = evaluateComb(env, cPh, finalBeatLengthMs, hopMs);
+                                if (v > bestAntiVal) {
+                                    bestAntiVal = v;
+                                    refinedAnti = cPh;
+                                }
+                            }
+                            bestPhase = refinedAnti;
+                        }
+                    }
+                }
+            }
+
+            // Micro-polish the locked downbeat within +-10 ms on pure full-band `env` (without
+            // slow-blooming kick sub-bass or +0.42*halfBeat swing) so the beat snaps crisply onto
+            // the leading percussive transient.
+            {
+                const double anchor = bestPhase;
+                double bestEnvVal = evaluateComb(env, anchor, finalBeatLengthMs, hopMs);
+                for (double delta = -10.0; delta <= 10.0; delta += 0.5) {
+                    const double cPh = wrapOffset(anchor + delta, finalBeatLengthMs);
+                    const double v = evaluateComb(env, cPh, finalBeatLengthMs, hopMs);
+                    if (v > bestEnvVal) {
+                        bestEnvVal = v;
+                        bestPhase = cPh;
+                    }
+                }
+            }
+
             finalOffsetMs = bestPhase;
             grid.segments.push_back({finalOffsetMs, finalBeatLengthMs, 4});
 
@@ -2459,7 +2539,7 @@ BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<cons
 } // namespace
 
 BeatGrid estimateBeatGridFromEnvelope(std::span<const float> onsetEnvelope, double hopMs) {
-    return estimateBeatGridInternal(onsetEnvelope, {}, hopMs);
+    return estimateBeatGridInternal(onsetEnvelope, {}, {}, hopMs);
 }
 
 Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double startSeconds, double endSeconds,
@@ -2544,8 +2624,10 @@ Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double star
 
     std::vector<float> fullOnset;
     std::vector<float> kickOnset;
+    std::vector<float> lowEnergy;
     fullOnset.reserve(static_cast<std::size_t>(kMaxAnalyzeSec * 100.0) + 16);
     kickOnset.reserve(static_cast<std::size_t>(kMaxAnalyzeSec * 100.0) + 16);
+    lowEnergy.reserve(static_cast<std::size_t>(kMaxAnalyzeSec * 100.0) + 16);
 
     const float* ringPtr = ring.data();
     const float* hannPtr = hann.data();
@@ -2559,10 +2641,16 @@ Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double star
         }
         fft.transform(rePtr, imPtr, /*inverse=*/false);
 
+        double lowSqSum = 0.0;
         for (std::size_t b = 0; b <= kHalfFft; ++b) {
-            const float mag = std::sqrt(rePtr[b] * rePtr[b] + imPtr[b] * imPtr[b]);
-            curLogMag[b] = std::log1p(100.0f * mag);
+            const float magSq = rePtr[b] * rePtr[b] + imPtr[b] * imPtr[b];
+            if (b >= b0 && b < b1) {
+                lowSqSum += static_cast<double>(magSq);
+            }
+            curLogMag[b] = std::log1p(100.0f * std::sqrt(magSq));
         }
+        lowEnergy.push_back(
+            static_cast<float>(std::sqrt(lowSqSum / static_cast<double>(std::max<std::size_t>(1, b1 - b0)))));
 
         if (!havePrevFrame) {
             havePrevFrame = true;
@@ -2644,7 +2732,7 @@ Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double star
         framesProcessed += static_cast<std::int64_t>(takeFrames);
     }
 
-    BeatGrid grid = estimateBeatGridInternal(fullOnset, kickOnset, actualHopMs);
+    BeatGrid grid = estimateBeatGridInternal(fullOnset, kickOnset, lowEnergy, actualHopMs);
     // Compensate slightly (~2.5 ms) for finite acoustic drum rise time inside the centered Hann
     // FFT window (since `samplesUntilNextHop` starts at `kHalfFft`, the Hann window itself is
     // already zero-phase centered on `h * actualHopMs`; subtracting 0.8 hops over-shifted -8 ms).

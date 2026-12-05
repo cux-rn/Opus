@@ -140,8 +140,10 @@ Item {
     readonly property bool currentLineExpired: effectiveVocalEndSec > 0.0
         && lyricPositionSec > effectiveVocalEndSec
     readonly property bool hasLiveCurrent: currentText.trim() !== "" && !currentLineExpired
+    // During long instrumental intros or mid-song solos (no active vocal line), keep the Beat Orb
+    // completely pure and only bloom the ring ~5.5 s before the next vocal line arrives.
     readonly property bool hasUpcomingSoon: nextText.trim() !== ""
-        && (!currentLineExpired || nextLineStartSec <= 0.0 || (nextLineStartSec - lyricPositionSec) <= 6.5)
+        && (hasLiveCurrent || nextLineStartSec <= 0.0 || (nextLineStartSec - lyricPositionSec) <= 5.5)
     readonly property bool wantsVisible: active && (hasLiveCurrent || hasUpcomingSoon)
     property real presence: 0.0
 
