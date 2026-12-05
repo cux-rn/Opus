@@ -2296,21 +2296,18 @@ BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<cons
             }
 
             // Post-beat low-end kick energy verification (`bestPhase` vs `bestPhase + P/2`):
-            // In EDM / Hard Trance / J-Core tracks (e.g. LiFE Garden, Deconstruction Star,
-            // Voyage1969, Love seeker), off-beat open hi-hats / sidechain pumps trigger hundreds of
-            // high-frequency log-flux bins and can outscore the true 4-on-the-floor kick drum on
-            // spectral flux alone. The true on-beat kick consistently delivers vastly stronger
-            // linear sub-bass energy (<160 Hz) in the [15, 45] ms post-attack window across the
-            // song; flip onto the true kick downbeat when it wins decisively (>= 1.28x globally and
-            // >= 70% of 15 s windows) while still landing on a genuine onset peak.
+            // 1. In EDM / Hard Trance / J-Core tracks (e.g. LiFE Garden, Deconstruction Star,
+            //    Voyage1969), off-beat open hi-hats trigger hundreds of high-frequency log-flux bins
+            //    and can outscore the true 4-on-the-floor kick (`env1 >= 0.72 * env0`).
+            // 2. In fast Rock / Speedcore / half-time folded tracks (e.g. Hatsune Miku no Shoushitsu
+            //    240->120 BPM), a massive snare backbeat dominates full-band flux (`env1 ~= 0.54 * env0`)
+            //    while the true kick downbeat at `antiPhase` delivers an overwhelming sub-bass attack
+            //    explosion (`lowRise1 >= 2.60 * lowRise0`, e.g. 4.04x vs <= 1.93x for trance off-beat bass).
             if (hasLowEnergy && totalMs >= 30000.0 && finalBeatLengthMs >= 200.0) {
                 const double antiPhase = wrapOffset(bestPhase + finalBeatLengthMs * 0.5, finalBeatLengthMs);
                 const double env0 = evaluateComb(env, bestPhase, finalBeatLengthMs, hopMs);
                 const double env1 = evaluateComb(env, antiPhase, finalBeatLengthMs, hopMs);
-                // Require a genuine onset peak at `antiPhase` (>= 0.72x) so off-beat bass swells
-                // without a drum attack never trigger a false 180-deg flip, while true 4-on-the-floor
-                // kicks overshadowed by bright off-beat hi-hats (e1/e0 ~= 0.78..1.05) flip cleanly.
-                if (env1 >= env0 * 0.72) {
+                if (env1 >= env0 * 0.48) {
                     auto evalLowPostRange = [&](double pMs, double loMs, double hiMs) -> double {
                         double sum = 0.0;
                         int cnt = 0;
@@ -2326,9 +2323,24 @@ BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<cons
                         }
                         return cnt > 0 ? (sum / static_cast<double>(cnt)) : 0.0;
                     };
+                    auto evalLowRise = [&](double pMs) -> double {
+                        double sum = 0.0;
+                        int cnt = 0;
+                        for (double t = pMs + finalBeatLengthMs; t + 50.0 < totalMs; t += finalBeatLengthMs) {
+                            const double pre = 0.5 * (sampleLinear(lowEnergy, (t - 30.0) / hopMs) +
+                                                      sampleLinear(lowEnergy, (t - 15.0) / hopMs));
+                            const double post = (sampleLinear(lowEnergy, (t + 15.0) / hopMs) +
+                                                 sampleLinear(lowEnergy, (t + 30.0) / hopMs) +
+                                                 sampleLinear(lowEnergy, (t + 45.0) / hopMs)) /
+                                                3.0;
+                            sum += std::max(0.0, post - pre);
+                            ++cnt;
+                        }
+                        return cnt > 0 ? (sum / static_cast<double>(cnt)) : 0.0;
+                    };
                     const double low0 = evalLowPostRange(bestPhase, 0.0, totalMs);
                     const double low1 = evalLowPostRange(antiPhase, 0.0, totalMs);
-                    if (low0 > 1e-7 && low1 >= low0 * 1.28) {
+                    if (low0 > 1e-7 && low1 >= low0 * 1.25) {
                         int win0 = 0;
                         int win1 = 0;
                         for (double s = 0.0; s + 15000.0 <= totalMs; s += 15000.0) {
@@ -2340,8 +2352,17 @@ BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<cons
                             }
                         }
                         const int totalWins = win0 + win1;
-                        if (totalWins > 0 &&
-                            static_cast<double>(win1) >= static_cast<double>(totalWins) * 0.70) {
+                        const double winRatio =
+                            totalWins > 0 ? static_cast<double>(win1) / static_cast<double>(totalWins) : 0.0;
+                        const bool edmKickShadowFlip =
+                            (env1 >= env0 * 0.72) && (low1 >= low0 * 1.28) && (winRatio >= 0.70);
+                        bool snareBackbeatFlip = false;
+                        if (!edmKickShadowFlip && winRatio >= 0.75) {
+                            const double rise0 = evalLowRise(bestPhase);
+                            const double rise1 = evalLowRise(antiPhase);
+                            snareBackbeatFlip = (rise0 > 1e-7 && rise1 >= rise0 * 2.60);
+                        }
+                        if (edmKickShadowFlip || snareBackbeatFlip) {
                             double refinedAnti = antiPhase;
                             double bestAntiVal = -1.0;
                             for (double delta = -12.0; delta <= 12.0; delta += 0.5) {
