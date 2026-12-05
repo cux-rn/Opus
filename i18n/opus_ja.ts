@@ -2758,6 +2758,50 @@ Title - Artist
         <source>Searching enabled online music plugins…</source>
         <translation>有効なオンライン音源プラグインを検索中…</translation>
     </message>
+    <message>
+        <source>Download</source>
+        <translation>ダウンロード</translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation>フォルダを開く</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Search Results (%1)</source>
+        <translation>検索結果（%1）</translation>
+    </message>
+    <message>
+        <source>My Cloud Playlists</source>
+        <translation>マイクラウドプレイリスト</translation>
+    </message>
+    <message>
+        <source>%1 playlists</source>
+        <translation>%1 件のプレイリスト</translation>
+    </message>
+    <message>
+        <source>All Playlists</source>
+        <translation>一覧へ戻る</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>%1 tracks</source>
+        <translation>%1 曲</translation>
+    </message>
+    <message>
+        <source>Loading playlist tracks…</source>
+        <translation>プレイリストの曲を読み込み中…</translation>
+    </message>
+    <message>
+        <source>%1 · %2 tracks</source>
+        <translation>%1 · %2 曲</translation>
+    </message>
 </context>
 <context>
     <name>SettingsPage</name>
@@ -5703,6 +5747,50 @@ Title - Artist
     <message>
         <source>Action failed.</source>
         <translation>操作に失敗しました。</translation>
+    </message>
+    <message>
+        <source>This track has no downloadable stream URL.</source>
+        <translation>この曲にはダウンロード可能なストリームURLがありません。</translation>
+    </message>
+    <message>
+        <source>Online Track</source>
+        <translation>オンライン曲</translation>
+    </message>
+    <message>
+        <source>Resolving download stream…</source>
+        <translation>ダウンロードURLを取得中…</translation>
+    </message>
+    <message>
+        <source>Unable to resolve a downloadable stream.</source>
+        <translation>ダウンロード用ストリームを解決できませんでした。</translation>
+    </message>
+    <message>
+        <source>Downloading… %1%</source>
+        <translation>ダウンロード中… %1%</translation>
+    </message>
+    <message>
+        <source>Downloading… 0%</source>
+        <translation>ダウンロード中… 0%</translation>
+    </message>
+    <message>
+        <source>Saved to %1</source>
+        <translation>保存完了：%1</translation>
+    </message>
+    <message>
+        <source>Download failed.</source>
+        <translation>ダウンロードに失敗しました。</translation>
+    </message>
+    <message>
+        <source>No enabled streaming plugin supports cloud account playlists.</source>
+        <translation>クラウドアカウントのプレイリストに対応する有効なプラグインがありません。</translation>
+    </message>
+    <message>
+        <source>No cloud playlists found. Configure your account Cookie in Settings → Plugins first.</source>
+        <translation>クラウドプレイリストが見つかりません。「設定 → プラグイン」でアカウント Cookie を設定してください。</translation>
+    </message>
+    <message>
+        <source>This plugin cannot load cloud playlist tracks.</source>
+        <translation>このプラグインはプレイリスト曲一覧の取得に対応していません。</translation>
     </message>
 </context>
 <context>

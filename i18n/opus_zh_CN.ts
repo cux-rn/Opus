@@ -2758,6 +2758,50 @@ Title - Artist
         <source>Searching enabled online music plugins…</source>
         <translation>正在并行检索已启用的在线音源插件…</translation>
     </message>
+    <message>
+        <source>Download</source>
+        <translation>下载</translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation>打开文件夹</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Search Results (%1)</source>
+        <translation>搜索结果（%1）</translation>
+    </message>
+    <message>
+        <source>My Cloud Playlists</source>
+        <translation>我的云端歌单</translation>
+    </message>
+    <message>
+        <source>%1 playlists</source>
+        <translation>%1 个歌单</translation>
+    </message>
+    <message>
+        <source>All Playlists</source>
+        <translation>全部歌单</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>%1 tracks</source>
+        <translation>%1 首</translation>
+    </message>
+    <message>
+        <source>Loading playlist tracks…</source>
+        <translation>正在读取歌单曲目…</translation>
+    </message>
+    <message>
+        <source>%1 · %2 tracks</source>
+        <translation>%1 · %2 首曲目</translation>
+    </message>
 </context>
 <context>
     <name>SettingsPage</name>
@@ -5703,6 +5747,50 @@ Title - Artist
     <message>
         <source>Action failed.</source>
         <translation>操作失败。</translation>
+    </message>
+    <message>
+        <source>This track has no downloadable stream URL.</source>
+        <translation>该曲目没有可下载的音频流地址。</translation>
+    </message>
+    <message>
+        <source>Online Track</source>
+        <translation>在线曲目</translation>
+    </message>
+    <message>
+        <source>Resolving download stream…</source>
+        <translation>正在解析下载链接…</translation>
+    </message>
+    <message>
+        <source>Unable to resolve a downloadable stream.</source>
+        <translation>无法获取该曲目的可下载音频流。</translation>
+    </message>
+    <message>
+        <source>Downloading… %1%</source>
+        <translation>下载中… %1%</translation>
+    </message>
+    <message>
+        <source>Downloading… 0%</source>
+        <translation>下载中… 0%</translation>
+    </message>
+    <message>
+        <source>Saved to %1</source>
+        <translation>已保存：%1</translation>
+    </message>
+    <message>
+        <source>Download failed.</source>
+        <translation>下载失败。</translation>
+    </message>
+    <message>
+        <source>No enabled streaming plugin supports cloud account playlists.</source>
+        <translation>当前已启用的插件不支持读取账号云端歌单。</translation>
+    </message>
+    <message>
+        <source>No cloud playlists found. Configure your account Cookie in Settings → Plugins first.</source>
+        <translation>未获取到云端歌单，请先在「设置 → 插件」中配置对应平台的账号 Cookie。</translation>
+    </message>
+    <message>
+        <source>This plugin cannot load cloud playlist tracks.</source>
+        <translation>该插件暂不支持展开歌单曲目列表。</translation>
     </message>
 </context>
 <context>

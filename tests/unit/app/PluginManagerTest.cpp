@@ -274,5 +274,98 @@ TEST(PluginManagerTest, ParsesSettingsSchemaPersistsStorageAndRunsConfigAction) 
     PluginManager::setPluginsDirForTests({});
 }
 
+TEST(PluginManagerTest, LoadsAccountPlaylistsTracksAndMd5Helper) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PluginManager::setPluginsDirForTests(tmp.path());
+
+    const QString plDir = tmp.filePath(QStringLiteral("cloud-pl"));
+    ASSERT_TRUE(QDir().mkpath(plDir));
+    {
+        QFile mf(QDir(plDir).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"json({
+            "id": "cloud-pl",
+            "name": "Cloud Music",
+            "version": "1.0.0",
+            "entry": "main.js",
+            "permissions": ["storage"]
+        })json");
+    }
+    {
+        QFile js(QDir(plDir).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(js.open(QIODevice::WriteOnly));
+        js.write(R"js(
+            function listAccountPlaylists() {
+                return {
+                    ok: true,
+                    accountName: "tester",
+                    playlists: [
+                        { id: "p1", name: "Favorites", trackCount: 2, creator: "tester" }
+                    ]
+                };
+            }
+            function loadAccountPlaylistTracks(pl) {
+                var sig = opus.md5Hex("abc");
+                return {
+                    ok: true,
+                    name: pl.name,
+                    tracks: [
+                        { id: "t1", title: "Song One", artist: "Artist A", badge: sig }
+                    ]
+                };
+            }
+        )js");
+    }
+
+    PluginManager mgr;
+    mgr.setPluginEnabled(QStringLiteral("cloud-pl"), true);
+    EXPECT_TRUE(mgr.hasAccountPlaylistPlugins());
+
+    mgr.loadAccountPlaylists();
+    {
+        QEventLoop loop;
+        QObject::connect(&mgr, &PluginManager::accountPlaylistsChanged, &loop, [&]() {
+            if (!mgr.accountPlaylistsLoading()) {
+                loop.quit();
+            }
+        });
+        QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+        if (mgr.accountPlaylistsLoading()) {
+            loop.exec();
+        }
+    }
+    ASSERT_EQ(mgr.accountPlaylists().size(), 1);
+    const QVariantMap pl = mgr.accountPlaylists().first().toMap();
+    EXPECT_EQ(pl.value(QStringLiteral("name")).toString(), QStringLiteral("Favorites"));
+    EXPECT_EQ(pl.value(QStringLiteral("pluginId")).toString(), QStringLiteral("cloud-pl"));
+
+    mgr.openAccountPlaylist(pl);
+    {
+        QEventLoop loop;
+        QObject::connect(&mgr, &PluginManager::accountPlaylistTracksChanged, &loop, [&]() {
+            if (!mgr.accountPlaylistTracksLoading()) {
+                loop.quit();
+            }
+        });
+        QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+        if (mgr.accountPlaylistTracksLoading()) {
+            loop.exec();
+        }
+    }
+    ASSERT_EQ(mgr.accountPlaylistTracks().size(), 1);
+    const QVariantMap trk = mgr.accountPlaylistTracks().first().toMap();
+    EXPECT_EQ(trk.value(QStringLiteral("title")).toString(), QStringLiteral("Song One"));
+    EXPECT_EQ(trk.value(QStringLiteral("badge")).toString(),
+              QStringLiteral("900150983cd24fb0d6963f7d28e17f72"));
+
+    mgr.closeAccountPlaylist();
+    EXPECT_TRUE(mgr.accountPlaylistTracks().isEmpty());
+    EXPECT_TRUE(mgr.activeCloudPlaylistName().isEmpty());
+
+    PluginManager::setPluginsDirForTests({});
+}
+
 } // namespace
 } // namespace opus::ui

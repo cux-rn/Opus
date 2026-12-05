@@ -9,6 +9,7 @@
 #include "opus/audio/ContainerPluginRegistry.h"
 #include "opus/library/ThirdPartyImport.h"
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QEventLoop>
@@ -341,6 +342,10 @@ public:
         return out.commit();
     }
 
+    Q_INVOKABLE [[nodiscard]] QString md5Hex(const QString& text) const {
+        return QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Md5).toHex());
+    }
+
     Q_INVOKABLE void log(const QString& message) const {
         qInfo("[plugin:%s] %s", qPrintable(m_pluginId), qPrintable(message));
     }
@@ -605,10 +610,15 @@ void PluginManager::loadPluginRuntime(PluginInfo& info) {
     const bool hasTracksFn = engine->globalObject().property(QStringLiteral("searchTracks")).isCallable();
     const bool hasResolveStreamFn =
         engine->globalObject().property(QStringLiteral("resolveTrackStream")).isCallable();
+    const bool hasAccountPlaylistsFn =
+        engine->globalObject().property(QStringLiteral("listAccountPlaylists")).isCallable();
+    const bool hasAccountPlaylistTracksFn =
+        engine->globalObject().property(QStringLiteral("loadAccountPlaylistTracks")).isCallable();
     info.loaded = true;
     m_runtimes.push_back({info.id, info.name.isEmpty() ? info.id : info.name, scriptPath, source, permSet,
                           std::move(engine), storagePath, hasLyricsFn, hasMetadataFn, hasArtistFn,
-                          hasTracksFn, hasResolveStreamFn});
+                          hasTracksFn, hasResolveStreamFn, hasAccountPlaylistsFn,
+                          hasAccountPlaylistTracksFn});
 }
 
 void PluginManager::reloadPlugins() {
@@ -1799,6 +1809,267 @@ void PluginManager::clearOnlineDownloadStatus() {
     m_onlineDownloadPath.clear();
     m_onlineDownloadOk = false;
     emit onlineDownloadChanged();
+}
+
+bool PluginManager::hasAccountPlaylistPlugins() const {
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.hasAccountPlaylistsFn) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void PluginManager::loadAccountPlaylists() {
+    struct TaskSpec {
+        QString id;
+        QString name;
+        QString scriptPath;
+        QString scriptSource;
+        QSet<QString> permissions;
+        QString storagePath;
+    };
+    std::vector<TaskSpec> tasks;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.hasAccountPlaylistsFn && !rt.scriptSource.isEmpty()) {
+            tasks.push_back({rt.id, rt.name, rt.scriptPath, rt.scriptSource, rt.permissions, rt.storagePath});
+        }
+    }
+    ++m_accountPlaylistsGen;
+    const std::uint64_t gen = m_accountPlaylistsGen;
+    m_accountPlaylists.clear();
+    m_accountPlaylistsError.clear();
+
+    if (tasks.empty()) {
+        m_accountPlaylistsLoading = false;
+        m_accountPlaylistsError =
+            tr("No enabled streaming plugin supports cloud account playlists.");
+        emit accountPlaylistsChanged();
+        return;
+    }
+
+    m_accountPlaylistsLoading = true;
+    emit accountPlaylistsChanged();
+
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    auto remaining = std::make_shared<std::atomic_int>(static_cast<int>(tasks.size()));
+    auto firstError = std::make_shared<QString>();
+    const QPointer<PluginManager> self(this);
+
+    for (const TaskSpec& task : tasks) {
+        QThreadPool::globalInstance()->start([self, gen, task, effProxy, remaining, firstError] {
+            QVariantList playlists;
+            QString err;
+            {
+                QJSEngine engine;
+                auto* bridge = new PluginHostBridge(task.id, task.permissions, task.storagePath, nullptr,
+                                                    nullptr, nullptr, &engine, effProxy, 9000);
+                engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+                const QJSValue evalRes = engine.evaluate(task.scriptSource, task.scriptPath);
+                if (evalRes.isError()) {
+                    err = evalRes.toString();
+                } else {
+                    QJSValue fn = engine.globalObject().property(QStringLiteral("listAccountPlaylists"));
+                    if (fn.isCallable()) {
+                        const QJSValue res = fn.call({});
+                        if (res.isError()) {
+                            err = res.toString();
+                        } else if (res.isArray()) {
+                            const QVariantList arr = res.toVariant().toList();
+                            for (const QVariant& v : arr) {
+                                QVariantMap m = v.toMap();
+                                if (!m.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
+                                    m.insert(QStringLiteral("pluginId"), task.id);
+                                    if (m.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                        m.insert(QStringLiteral("source"), task.name);
+                                    }
+                                    playlists.append(m);
+                                }
+                            }
+                        } else if (res.isObject()) {
+                            const QVariantMap obj = res.toVariant().toMap();
+                            const QString acct = obj.value(QStringLiteral("accountName")).toString().trimmed();
+                            err = obj.value(QStringLiteral("error")).toString().trimmed();
+                            const QVariantList arr = obj.value(QStringLiteral("playlists")).toList();
+                            for (const QVariant& v : arr) {
+                                QVariantMap m = v.toMap();
+                                if (!m.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
+                                    m.insert(QStringLiteral("pluginId"), task.id);
+                                    if (m.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                        m.insert(QStringLiteral("source"), task.name);
+                                    }
+                                    if (!acct.isEmpty() &&
+                                        m.value(QStringLiteral("accountName")).toString().trimmed().isEmpty()) {
+                                        m.insert(QStringLiteral("accountName"), acct);
+                                    }
+                                    playlists.append(m);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, playlists = std::move(playlists), err, remaining, firstError]() {
+                    if (!self || gen != self->m_accountPlaylistsGen) {
+                        return;
+                    }
+                    if (!playlists.isEmpty()) {
+                        for (const QVariant& pl : playlists) {
+                            self->m_accountPlaylists.append(pl);
+                        }
+                        emit self->accountPlaylistsChanged();
+                    } else if (!err.isEmpty() && firstError->isEmpty()) {
+                        *firstError = err;
+                    }
+                    if (remaining->fetch_sub(1) == 1) {
+                        self->m_accountPlaylistsLoading = false;
+                        if (self->m_accountPlaylists.isEmpty()) {
+                            self->m_accountPlaylistsError =
+                                !firstError->isEmpty()
+                                    ? *firstError
+                                    : tr("No cloud playlists found. Configure your account Cookie in "
+                                         "Settings → Plugins first.");
+                        }
+                        emit self->accountPlaylistsChanged();
+                    }
+                },
+                Qt::QueuedConnection);
+        });
+    }
+}
+
+void PluginManager::openAccountPlaylist(const QVariantMap& playlist) {
+    if (playlist.isEmpty()) {
+        return;
+    }
+    const QString pluginId = playlist.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString plId = playlist.value(QStringLiteral("id")).toString().trimmed();
+    const QString plName = playlist.value(QStringLiteral("name")).toString().trimmed();
+    const QString plSource = playlist.value(QStringLiteral("source")).toString().trimmed();
+    const QString plCover = playlist.value(QStringLiteral("coverUrl")).toString().trimmed();
+
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == pluginId && rt.hasAccountPlaylistTracksFn && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr) {
+        m_accountPlaylistTracksLoading = false;
+        m_accountPlaylistTracks.clear();
+        m_activeCloudPlaylistId = plId;
+        m_activeCloudPlaylistName = plName;
+        m_activeCloudPlaylistSource = plSource;
+        m_activeCloudPlaylistCover = plCover;
+        m_accountPlaylistsError = tr("This plugin cannot load cloud playlist tracks.");
+        emit accountPlaylistsChanged();
+        emit accountPlaylistTracksChanged();
+        return;
+    }
+
+    ++m_accountPlaylistTracksGen;
+    const std::uint64_t gen = m_accountPlaylistTracksGen;
+    m_accountPlaylistTracksLoading = true;
+    m_accountPlaylistTracks.clear();
+    m_activeCloudPlaylistId = plId;
+    m_activeCloudPlaylistName = plName;
+    m_activeCloudPlaylistSource = plSource.isEmpty() ? targetRt->name : plSource;
+    m_activeCloudPlaylistCover = plCover;
+    m_accountPlaylistsError.clear();
+    emit accountPlaylistsChanged();
+    emit accountPlaylistTracksChanged();
+
+    const QString id = targetRt->id;
+    const QString name = targetRt->name;
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QPointer<PluginManager> self(this);
+
+    QThreadPool::globalInstance()->start(
+        [self, gen, id, name, scriptPath, scriptSource, perms, storagePath, effProxy, playlist] {
+            QVariantList tracks;
+            QString err;
+            {
+                QJSEngine engine;
+                auto* bridge = new PluginHostBridge(id, perms, storagePath, nullptr, nullptr, nullptr,
+                                                    &engine, effProxy, 12000);
+                engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+                const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+                if (evalRes.isError()) {
+                    err = evalRes.toString();
+                } else {
+                    QJSValue fn = engine.globalObject().property(QStringLiteral("loadAccountPlaylistTracks"));
+                    if (fn.isCallable()) {
+                        const QJSValue res = fn.call({engine.toScriptValue(playlist)});
+                        if (res.isError()) {
+                            err = res.toString();
+                        } else {
+                            QVariantList rawList;
+                            if (res.isArray()) {
+                                rawList = res.toVariant().toList();
+                            } else if (res.isObject()) {
+                                const QVariantMap obj = res.toVariant().toMap();
+                                err = obj.value(QStringLiteral("error")).toString().trimmed();
+                                rawList = obj.value(QStringLiteral("tracks")).toList();
+                            }
+                            for (const QVariant& item : rawList) {
+                                QVariantMap tm = item.toMap();
+                                if (tm.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                                    continue;
+                                }
+                                tm.insert(QStringLiteral("pluginId"), id);
+                                if (tm.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                    tm.insert(QStringLiteral("source"), name);
+                                }
+                                tracks.append(tm);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, tracks = std::move(tracks), err]() {
+                    if (!self || gen != self->m_accountPlaylistTracksGen) {
+                        return;
+                    }
+                    self->m_accountPlaylistTracksLoading = false;
+                    self->m_accountPlaylistTracks = tracks;
+                    if (tracks.isEmpty() && !err.isEmpty()) {
+                        self->m_accountPlaylistsError = err;
+                        emit self->accountPlaylistsChanged();
+                    }
+                    emit self->accountPlaylistTracksChanged();
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void PluginManager::closeAccountPlaylist() {
+    ++m_accountPlaylistTracksGen;
+    if (!m_accountPlaylistTracksLoading && m_accountPlaylistTracks.isEmpty() &&
+        m_activeCloudPlaylistId.isEmpty() && m_activeCloudPlaylistName.isEmpty()) {
+        return;
+    }
+    m_accountPlaylistTracksLoading = false;
+    m_accountPlaylistTracks.clear();
+    m_activeCloudPlaylistId.clear();
+    m_activeCloudPlaylistName.clear();
+    m_activeCloudPlaylistSource.clear();
+    m_activeCloudPlaylistCover.clear();
+    emit accountPlaylistTracksChanged();
 }
 
 QVariantMap PluginManager::pluginStorageValues(const QString& pluginId) const {

@@ -68,6 +68,17 @@ class PluginManager : public QObject {
     Q_PROPERTY(QString onlineDownloadStatus READ onlineDownloadStatus NOTIFY onlineDownloadChanged)
     Q_PROPERTY(QString onlineDownloadPath READ onlineDownloadPath NOTIFY onlineDownloadChanged)
     Q_PROPERTY(bool onlineDownloadOk READ onlineDownloadOk NOTIFY onlineDownloadChanged)
+    /// True when at least one enabled plugin exports `listAccountPlaylists()`.
+    Q_PROPERTY(bool hasAccountPlaylistPlugins READ hasAccountPlaylistPlugins NOTIFY pluginsChanged)
+    Q_PROPERTY(bool accountPlaylistsLoading READ accountPlaylistsLoading NOTIFY accountPlaylistsChanged)
+    Q_PROPERTY(QVariantList accountPlaylists READ accountPlaylists NOTIFY accountPlaylistsChanged)
+    Q_PROPERTY(QString accountPlaylistsError READ accountPlaylistsError NOTIFY accountPlaylistsChanged)
+    Q_PROPERTY(bool accountPlaylistTracksLoading READ accountPlaylistTracksLoading NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(QVariantList accountPlaylistTracks READ accountPlaylistTracks NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(QString activeCloudPlaylistId READ activeCloudPlaylistId NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(QString activeCloudPlaylistName READ activeCloudPlaylistName NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(QString activeCloudPlaylistSource READ activeCloudPlaylistSource NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(QString activeCloudPlaylistCover READ activeCloudPlaylistCover NOTIFY accountPlaylistTracksChanged)
 
 public:
     struct PluginInfo {
@@ -121,6 +132,16 @@ public:
     [[nodiscard]] QString onlineDownloadStatus() const { return m_onlineDownloadStatus; }
     [[nodiscard]] QString onlineDownloadPath() const { return m_onlineDownloadPath; }
     [[nodiscard]] bool onlineDownloadOk() const { return m_onlineDownloadOk; }
+    [[nodiscard]] bool hasAccountPlaylistPlugins() const;
+    [[nodiscard]] bool accountPlaylistsLoading() const { return m_accountPlaylistsLoading; }
+    [[nodiscard]] QVariantList accountPlaylists() const { return m_accountPlaylists; }
+    [[nodiscard]] QString accountPlaylistsError() const { return m_accountPlaylistsError; }
+    [[nodiscard]] bool accountPlaylistTracksLoading() const { return m_accountPlaylistTracksLoading; }
+    [[nodiscard]] QVariantList accountPlaylistTracks() const { return m_accountPlaylistTracks; }
+    [[nodiscard]] QString activeCloudPlaylistId() const { return m_activeCloudPlaylistId; }
+    [[nodiscard]] QString activeCloudPlaylistName() const { return m_activeCloudPlaylistName; }
+    [[nodiscard]] QString activeCloudPlaylistSource() const { return m_activeCloudPlaylistSource; }
+    [[nodiscard]] QString activeCloudPlaylistCover() const { return m_activeCloudPlaylistCover; }
 
     /// Scans `pluginsDirectory` for `manifest.json` entries and loads enabled plugins.
     Q_INVOKABLE void reloadPlugins();
@@ -191,6 +212,12 @@ public:
     Q_INVOKABLE void openDownloadsDirectory() const;
     /// Clears the last online download status banner.
     Q_INVOKABLE void clearOnlineDownloadStatus();
+    /// Fetches cloud account playlists across all enabled plugins exporting `listAccountPlaylists()`.
+    Q_INVOKABLE void loadAccountPlaylists();
+    /// Loads tracks for a selected cloud playlist via the owning plugin's `loadAccountPlaylistTracks(pl)`.
+    Q_INVOKABLE void openAccountPlaylist(const QVariantMap& playlist);
+    /// Closes the currently open cloud playlist track view.
+    Q_INVOKABLE void closeAccountPlaylist();
 
     /// Reads all key/value string entries from the plugin's private `storage.json`.
     Q_INVOKABLE [[nodiscard]] QVariantMap pluginStorageValues(const QString& pluginId) const;
@@ -207,6 +234,8 @@ signals:
     void onlineTracksChanged();
     void pluginActionChanged();
     void onlineDownloadChanged();
+    void accountPlaylistsChanged();
+    void accountPlaylistTracksChanged();
 
 private:
     struct LoadedRuntime {
@@ -222,6 +251,8 @@ private:
         bool hasArtistFn = false;
         bool hasTracksFn = false;
         bool hasResolveStreamFn = false;
+        bool hasAccountPlaylistsFn = false;
+        bool hasAccountPlaylistTracksFn = false;
     };
 
     int runPluginHookAsync(
@@ -262,6 +293,18 @@ private:
     QString m_onlineDownloadStatus;
     QString m_onlineDownloadPath;
     bool m_onlineDownloadOk = false;
+
+    std::uint64_t m_accountPlaylistsGen = 0;
+    std::uint64_t m_accountPlaylistTracksGen = 0;
+    bool m_accountPlaylistsLoading = false;
+    QVariantList m_accountPlaylists;
+    QString m_accountPlaylistsError;
+    bool m_accountPlaylistTracksLoading = false;
+    QVariantList m_accountPlaylistTracks;
+    QString m_activeCloudPlaylistId;
+    QString m_activeCloudPlaylistName;
+    QString m_activeCloudPlaylistSource;
+    QString m_activeCloudPlaylistCover;
 };
 
 } // namespace opus::ui

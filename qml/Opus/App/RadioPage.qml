@@ -14,6 +14,7 @@ Item {
     property int activeTab: 0
     property real tabOpacity: 1.0
     property real tabSlideY: 0.0
+    property bool cloudPlaylistsAutoTried: false
 
     ParallelAnimation {
         id: tabSwitchAnim
@@ -40,6 +41,13 @@ Item {
     onActiveTabChanged: {
         if (page.visible && !Motion.reduceMotion)
             tabSwitchAnim.restart();
+        if (page.activeTab === 3 && !page.cloudPlaylistsAutoTried
+            && PluginManager.hasAccountPlaylistPlugins
+            && PluginManager.accountPlaylists.length === 0
+            && !PluginManager.accountPlaylistsLoading) {
+            page.cloudPlaylistsAutoTried = true;
+            PluginManager.loadAccountPlaylists();
+        }
     }
     /// 0 = subsonic, 1 = jellyfin, 2 = webdav
     property int netKindIndex: 0
@@ -1510,6 +1518,27 @@ Item {
                     width: parent.width
                     spacing: Theme.spacing.s8
 
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Search Results (%1)").arg(PluginManager.onlineTrackResults.length)
+                            textStyle: Theme.typography.headline
+                        }
+
+                        Item { width: Math.max(8, parent.width - 260); height: 1 }
+
+                        Button {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 28
+                            variant: "secondary"
+                            text: qsTr("Clear")
+                            onClicked: PluginManager.clearOnlineTracks()
+                        }
+                    }
+
                     Repeater {
                         model: PluginManager.onlineTrackResults
 
@@ -1619,6 +1648,320 @@ Item {
                                     text: onlineRow.playing ? qsTr("Playing") : qsTr("Play")
                                     onClicked: PluginManager.playOnlineTrackResult(
                                         onlineRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ===================== MY CLOUD PLAYLISTS (ACCOUNT) =====================
+                Column {
+                    visible: PluginManager.hasAccountPlaylistPlugins
+                    width: parent.width
+                    spacing: Theme.spacing.s12
+
+                    Item {
+                        width: parent.width
+                        height: 32
+
+                        Row {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.spacing.s8
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: PluginManager.activeCloudPlaylistName !== ""
+                                    ? PluginManager.activeCloudPlaylistName
+                                    : qsTr("My Cloud Playlists")
+                                textStyle: Theme.typography.headline
+                            }
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: PluginManager.activeCloudPlaylistName === "" && PluginManager.accountPlaylists.length > 0
+                                text: qsTr("%1 playlists").arg(PluginManager.accountPlaylists.length)
+                                textStyle: Theme.typography.caption
+                                color: Theme.color.labelTertiary
+                            }
+                        }
+
+                        Row {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.spacing.s8
+
+                            Button {
+                                visible: PluginManager.activeCloudPlaylistName !== ""
+                                height: 30
+                                variant: "secondary"
+                                iconName: "chevronLeft"
+                                text: qsTr("All Playlists")
+                                onClicked: PluginManager.closeAccountPlaylist()
+                            }
+
+                            Button {
+                                height: 30
+                                variant: "secondary"
+                                enabled: !PluginManager.accountPlaylistsLoading
+                                text: PluginManager.accountPlaylistsLoading ? qsTr("Loading…") : qsTr("Refresh")
+                                onClicked: {
+                                    page.cloudPlaylistsAutoTried = true;
+                                    PluginManager.loadAccountPlaylists();
+                                }
+                            }
+                        }
+                    }
+
+                    Label {
+                        visible: PluginManager.accountPlaylistsError !== "" && !PluginManager.accountPlaylistsLoading && !PluginManager.accountPlaylistTracksLoading
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        elide: Text.ElideNone
+                        text: PluginManager.accountPlaylistsError
+                        textStyle: Theme.typography.caption
+                        color: "#F5C469"
+                    }
+
+                    // Playlist card shelf (shown when no individual cloud playlist is open)
+                    Flow {
+                        visible: PluginManager.activeCloudPlaylistName === "" && PluginManager.accountPlaylists.length > 0
+                        width: parent.width
+                        spacing: Theme.spacing.s12
+
+                        Repeater {
+                            model: PluginManager.accountPlaylists
+
+                            delegate: Rectangle {
+                                id: cloudPlCard
+                                required property var modelData
+                                readonly property int cols: parent.width >= 820 ? 3 : 2
+                                width: Math.floor((parent.width - (cols - 1) * Theme.spacing.s12) / cols)
+                                height: 74
+                                radius: Theme.radius.r12
+                                color: cloudPlArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+                                border.width: 1
+                                border.color: cloudPlArea.containsMouse ? Theme.color.separator : "transparent"
+
+                                Behavior on color {
+                                    ColorAnimation { duration: Motion.reduceMotion ? 0 : 120 }
+                                }
+
+                                MouseArea {
+                                    id: cloudPlArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: PluginManager.openAccountPlaylist(cloudPlCard.modelData)
+                                }
+
+                                Artwork {
+                                    id: cloudPlCover
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 50
+                                    height: 50
+                                    radius: Theme.radius.r8
+                                    source: String(cloudPlCard.modelData.coverUrl ?? "")
+                                }
+
+                                Column {
+                                    anchors.left: cloudPlCover.right
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 3
+
+                                    Label {
+                                        width: parent.width
+                                        text: String(cloudPlCard.modelData.name ?? "")
+                                        textStyle: Theme.typography.bodyStrong
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Label {
+                                        width: parent.width
+                                        text: {
+                                            const parts = [];
+                                            const cnt = Number(cloudPlCard.modelData.trackCount ?? 0);
+                                            if (cnt > 0)
+                                                parts.push(qsTr("%1 tracks").arg(cnt));
+                                            const src = String(cloudPlCard.modelData.source ?? "");
+                                            if (src !== "")
+                                                parts.push(src);
+                                            const cr = String(cloudPlCard.modelData.creator ?? "");
+                                            if (cr !== "")
+                                                parts.push(cr);
+                                            return parts.join(" · ");
+                                        }
+                                        textStyle: Theme.typography.caption
+                                        color: Theme.color.labelSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Active cloud playlist track list
+                    Column {
+                        visible: PluginManager.activeCloudPlaylistName !== ""
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Rectangle {
+                            width: parent.width
+                            height: 64
+                            radius: Theme.radius.r12
+                            color: Theme.color.surfaceSunken
+
+                            Artwork {
+                                id: activePlCov
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 44
+                                height: 44
+                                radius: Theme.radius.r8
+                                source: PluginManager.activeCloudPlaylistCover
+                            }
+
+                            Column {
+                                anchors.left: activePlCov.right
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                Label {
+                                    width: parent.width
+                                    text: PluginManager.activeCloudPlaylistName
+                                    textStyle: Theme.typography.bodyStrong
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    width: parent.width
+                                    text: PluginManager.accountPlaylistTracksLoading
+                                        ? qsTr("Loading playlist tracks…")
+                                        : qsTr("%1 · %2 tracks").arg(PluginManager.activeCloudPlaylistSource).arg(PluginManager.accountPlaylistTracks.length)
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            model: PluginManager.accountPlaylistTracks
+
+                            delegate: Rectangle {
+                                id: plTrackRow
+                                required property var modelData
+                                required property int index
+                                readonly property string rowUrl: String(plTrackRow.modelData.streamUrl ?? "")
+                                readonly property bool playing: rowUrl !== "" && PlaybackController.currentPath === rowUrl
+                                width: parent.width
+                                height: 58
+                                radius: Theme.radius.r12
+                                color: plTrackRow.playing
+                                    ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
+                                    : plTrackArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+                                border.width: plTrackRow.playing ? 1 : 0
+                                border.color: Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.45)
+
+                                MouseArea {
+                                    id: plTrackArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onDoubleClicked: PluginManager.playOnlineTrackResult(
+                                        plTrackRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                }
+
+                                Artwork {
+                                    id: plTrackCov
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 40
+                                    height: 40
+                                    radius: Theme.radius.r8
+                                    source: String(plTrackRow.modelData.coverUrl ?? "")
+                                }
+
+                                Column {
+                                    anchors.left: plTrackCov.right
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.right: plTrackActions.left
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 2
+
+                                    Label {
+                                        width: parent.width
+                                        text: String(plTrackRow.modelData.title ?? "")
+                                        textStyle: Theme.typography.body
+                                        color: plTrackRow.playing ? Theme.color.accent : Theme.color.labelPrimary
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Label {
+                                        width: parent.width
+                                        text: {
+                                            const parts = [];
+                                            const ar = String(plTrackRow.modelData.artist ?? "");
+                                            if (ar !== "")
+                                                parts.push(ar);
+                                            const al = String(plTrackRow.modelData.album ?? "");
+                                            if (al !== "")
+                                                parts.push(al);
+                                            const badge = String(plTrackRow.modelData.badge ?? "");
+                                            if (badge !== "")
+                                                parts.push(badge);
+                                            const dur = page.formatNetDuration(Number(plTrackRow.modelData.duration ?? 0));
+                                            if (dur !== "")
+                                                parts.push(dur);
+                                            return parts.join(" · ");
+                                        }
+                                        textStyle: Theme.typography.caption
+                                        color: Theme.color.labelSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Row {
+                                    id: plTrackActions
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.spacing.s6
+
+                                    IconButton {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 32
+                                        height: 32
+                                        iconSize: 15
+                                        iconName: "download"
+                                        iconColor: Theme.color.labelSecondary
+                                        enabled: !PluginManager.onlineDownloading
+                                        accessibleName: qsTr("Download")
+                                        onClicked: PluginManager.downloadOnlineTrack(
+                                            plTrackRow.modelData, AppSettings.networkProxyUrl)
+                                    }
+
+                                    Button {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 32
+                                        variant: plTrackRow.playing ? "primary" : "secondary"
+                                        iconName: "play"
+                                        text: plTrackRow.playing ? qsTr("Playing") : qsTr("Play")
+                                        onClicked: PluginManager.playOnlineTrackResult(
+                                            plTrackRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                    }
                                 }
                             }
                         }
