@@ -1642,6 +1642,10 @@
         <translation>+ %1 联动</translation>
     </message>
     <message>
+        <source>Lyrics</source>
+        <translation>歌词</translation>
+    </message>
+    <message>
         <source>Copied</source>
         <translation>已复制</translation>
     </message>
@@ -1774,6 +1778,10 @@
         <translation>封面样式</translation>
     </message>
     <message>
+        <source>Search Online Lyrics</source>
+        <translation>搜索在线歌词</translation>
+    </message>
+    <message>
         <source>Lyrics Style</source>
         <translation>歌词样式</translation>
     </message>
@@ -1792,10 +1800,6 @@
     <message>
         <source>Lyrics Size</source>
         <translation>歌词字号</translation>
-    </message>
-    <message>
-        <source>Online Lyrics (Plugins)</source>
-        <translation>在线歌词（插件）</translation>
     </message>
     <message>
         <source>Lyrics Studio (Tap-to-Sync)</source>
@@ -2475,15 +2479,15 @@ Title - Artist
         <translation>网络曲库</translation>
     </message>
     <message>
-        <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus's 64-bit DSP pipeline with live ICY track titles.</source>
+        <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus&apos;s 64-bit DSP pipeline with live ICY track titles.</source>
         <translation>直通 Opus 64 位 DSP 链路收听 HTTP/HTTPS 网络音频电台（MP3 / AAC / Ogg / Opus / FLAC），并实时显示 ICY 正在播放曲名。</translation>
     </message>
     <message>
-        <source>Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus's 64-bit DSP and variable speed engine. Zero background polling.</source>
+        <source>Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus&apos;s 64-bit DSP and variable speed engine. Zero background polling.</source>
         <translation>订阅 RSS 2.0 / iTunes 播客源，直通 Opus 64 位 DSP 与精调变速引擎流式收听单集。无后台自动轮询。</translation>
     </message>
     <message>
-        <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus's 64-bit DSP.</source>
+        <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus&apos;s 64-bit DSP.</source>
         <translation>按需连接 Subsonic / Navidrome、Jellyfin / Emby 或 WebDAV / AList 远程曲库，直通 Opus 64 位 DSP 流式播放无损与有损曲目。</translation>
     </message>
     <message>
@@ -3444,7 +3448,7 @@ Title - Artist
         <translation>全局强调色</translation>
     </message>
     <message>
-        <source>Pick a global accent tint, or follow each song's cover art dynamically.</source>
+        <source>Pick a global accent tint, or follow each song&apos;s cover art dynamically.</source>
         <translation>选择预设强调色，或随当前播放曲目的封面动态取色。</translation>
     </message>
     <message>
@@ -3620,7 +3624,7 @@ Title - Artist
         <translation>PIN 码 %1 · 在同一 Wi-Fi 的手机浏览器中打开 http://%2:%3/remote。</translation>
     </message>
     <message>
-        <source>Control Opus from your phone's browser over local Wi-Fi (protected by a 6-digit PIN).</source>
+        <source>Control Opus from your phone&apos;s browser over local Wi-Fi (protected by a 6-digit PIN).</source>
         <translation>通过局域网 Wi-Fi 在手机浏览器中遥控 Opus 播放（受 6 位 PIN 码保护）。</translation>
     </message>
     <message>
@@ -3708,7 +3712,7 @@ Title - Artist
         <translation>重载</translation>
     </message>
     <message>
-        <source>No plugins installed yet. Click "Create Sample" to generate a starter plugin.</source>
+        <source>No plugins installed yet. Click &quot;Create Sample&quot; to generate a starter plugin.</source>
         <translation>尚未安装插件。点击「生成示例」即可创建一个入门插件模板。</translation>
     </message>
     <message>
@@ -3824,7 +3828,7 @@ Title - Artist
         <translation>在线封面、艺人信息与歌词</translation>
     </message>
     <message>
-        <source>Choose which public open-data sources Opus may query on demand. Downloaded covers, lyrics and artist bios stay strictly in Opus's local cache and never modify your audio files. Third-party services can be added separately via Plugins.</source>
+        <source>Choose which public open-data sources Opus may query on demand. Downloaded covers, lyrics and artist bios stay strictly in Opus&apos;s local cache and never modify your audio files. Third-party services can be added separately via Plugins.</source>
         <translation>自由选择 Opus 按需联网查询的公开开放数据源。下载的封面、歌词与艺人简介均仅保存在 Opus 本地缓存，绝不修改你的原始音频文件；其他第三方平台可通过「插件」独立扩展。</translation>
     </message>
     <message>
@@ -5383,8 +5387,8 @@ Title - Artist
         <translation>LRCLIB 请求失败（HTTP %1）</translation>
     </message>
     <message>
-        <source>No online lyrics matched this track.</source>
-        <translation>未找到匹配的在线歌词。</translation>
+        <source>No lyrics found in enabled sources. Try editing the title or artist (e.g. original language / vocalist), or add a third-party lyrics plugin in Settings → Plugins.</source>
+        <translation>已启用的信息源中未找到匹配歌词。可尝试修改歌名/艺人（如日文原名或演唱者），或在「设置 → 插件」添加第三方歌词源插件。</translation>
     </message>
     <message>
         <source>All online metadata sources are disabled in Settings.</source>
@@ -5427,7 +5431,7 @@ Title - Artist
         <translation>封面已缓存并应用（原始音频文件未被修改）。</translation>
     </message>
     <message>
-        <source>No public artist profile found for "%1".</source>
+        <source>No public artist profile found for &quot;%1&quot;.</source>
         <translation>未找到「%1」的公开艺人资料。</translation>
     </message>
     <message>

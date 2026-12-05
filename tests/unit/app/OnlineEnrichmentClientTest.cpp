@@ -151,11 +151,15 @@ TEST(OnlineEnrichmentClientTest, SearchesLrclibAndRanksSyncedDurationMatchesFirs
     OnlineEnrichmentClient client;
     client.setBaseUrlsForTests(server.baseUrl(), server.baseUrl(), server.baseUrl(), server.baseUrl(),
                                server.baseUrl());
-    client.searchLyrics(QStringLiteral("Test Song (TV Size)"), QStringLiteral("Test Artist"), {}, 210.0);
+    // Pass a mismatched local album name to prove /api/search does NOT send album_name as a hard filter.
+    client.searchLyrics(QStringLiteral("Test Song (TV Size)"), QStringLiteral("Test Artist"),
+                        QStringLiteral("Some Unrelated Local Album"), 210.0);
     waitForSignal(client, &OnlineEnrichmentClient::lyricsSearchFinished);
 
     EXPECT_FALSE(client.lyricsSearching());
     EXPECT_TRUE(client.lyricsError().isEmpty());
+    ASSERT_FALSE(server.seenPaths.isEmpty());
+    EXPECT_FALSE(server.seenPaths.first().contains("album_name="));
     ASSERT_EQ(client.lyricsResults().size(), 2);
     const QVariantMap best = client.lyricsResults().first().toMap();
     EXPECT_TRUE(best.value(QStringLiteral("synced")).toBool());

@@ -132,6 +132,7 @@ Item {
     property bool narrowLyrics: false
     property bool sleepMenuOpen: false
     property bool visualMenuOpen: false
+    property bool lyricsMenuOpen: false
     property bool onlineLyricsOpen: false
     property bool lyricsStudioOpen: false
     property bool titleCopied: false
@@ -245,6 +246,8 @@ Item {
 
     function searchOnlineLyrics(): void {
         overlay.sleepMenuOpen = false;
+        overlay.visualMenuOpen = false;
+        overlay.lyricsMenuOpen = false;
         overlay.onlineLyricsOpen = true;
         onlineLyricsTitleInput.text = PlaybackController.title;
         onlineLyricsArtistInput.text = PlaybackController.artist;
@@ -306,7 +309,8 @@ Item {
         id: chromeIdleTimer
         interval: overlay.immersiveStage ? 2500 : 3200
         running: overlay.open && (overlay.fullScreen || overlay.immersiveStage) && overlay.chromeVisible
-            && !overlay.sleepMenuOpen && !overlay.visualMenuOpen && !overlay.queueOpen && !overlay.signalPathOpen
+            && !overlay.sleepMenuOpen && !overlay.visualMenuOpen && !overlay.lyricsMenuOpen
+            && !overlay.queueOpen && !overlay.signalPathOpen
             && !overlay.speedOpen && !overlay.eqOpen && !overlay.onlineLyricsOpen && !overlay.lyricsStudioOpen
         onTriggered: overlay.chromeVisible = false
     }
@@ -824,6 +828,7 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             overlay.visualMenuOpen = false;
+                            overlay.lyricsMenuOpen = false;
                             overlay.sleepMenuOpen = !overlay.sleepMenuOpen;
                         }
                     }
@@ -1051,7 +1056,40 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             overlay.sleepMenuOpen = false;
+                            overlay.lyricsMenuOpen = false;
                             overlay.visualMenuOpen = !overlay.visualMenuOpen;
+                        }
+                    }
+                }
+                // Dedicated Lyrics Tools pill (Online Lyrics Search, Lyrics Studio, Style & Size)
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: PlaybackController.hasTrack
+                    width: lyricsMenuPillLabel.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: (overlay.lyricsMenuOpen || overlay.onlineLyricsOpen)
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                        : lyricsMenuBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                    border.width: (overlay.lyricsMenuOpen || overlay.onlineLyricsOpen) ? 1 : 0
+                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.55)
+
+                    Label {
+                        id: lyricsMenuPillLabel
+                        anchors.centerIn: parent
+                        text: qsTr("Lyrics")
+                        textStyle: Theme.typography.captionStrong
+                        color: (overlay.lyricsMenuOpen || overlay.onlineLyricsOpen) ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                    }
+                    MouseArea {
+                        id: lyricsMenuBtnArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            overlay.sleepMenuOpen = false;
+                            overlay.visualMenuOpen = false;
+                            overlay.lyricsMenuOpen = !overlay.lyricsMenuOpen;
                         }
                     }
                 }
@@ -2417,14 +2455,122 @@ Item {
                         }
                     }
                 }
+            }
+        }
+
+        // Dismiss click layer for dedicated Lyrics Tools popover
+        MouseArea {
+            anchors.fill: parent
+            visible: overlay.lyricsMenuOpen
+            z: 10
+            onClicked: overlay.lyricsMenuOpen = false
+        }
+
+        // Dedicated Lyrics Tools popover (Online Lyrics Search, Lyrics Studio, Show/Style/Size)
+        Spring {
+            id: lyricsMenuPop
+            spec: Motion.snappy
+            target: overlay.lyricsMenuOpen ? 1 : 0
+        }
+
+        Rectangle {
+            opacity: overlay.lyricsMenuOpen ? 1.0 : 0.0
+            visible: opacity > 0.01
+            enabled: overlay.lyricsMenuOpen
+            z: 11
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.spacing.s32
+            y: 68
+            width: 244
+            height: lyricsMenuCol.implicitHeight + 2 * Theme.spacing.s12
+            radius: Theme.radius.r12
+            color: Theme.darkPalette.surfaceRaised
+            border.width: 1
+            border.color: Theme.darkPalette.separator
+            transformOrigin: Item.TopRight
+            scale: Motion.reduceMotion ? 1.0 : (0.94 + lyricsMenuPop.value * 0.06)
+            transform: Translate { y: Motion.reduceMotion ? 0 : -(1.0 - lyricsMenuPop.value) * 8 }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : (overlay.lyricsMenuOpen ? Motion.durationShort : Motion.durationMicro)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: overlay.lyricsMenuOpen ? Motion.easeStandard : Motion.easeExit
+                }
+            }
+
+            Column {
+                id: lyricsMenuCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing.s12
+                spacing: Theme.spacing.s8
+
+                Rectangle {
+                    width: parent.width
+                    height: 32
+                    radius: Theme.radius.r8
+                    color: onlineLyrBtnArea.containsMouse
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.32)
+                        : Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.20)
+                    border.width: 1
+                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("Search Online Lyrics")
+                        textStyle: Theme.typography.captionStrong
+                        color: overlay.stageAccent
+                    }
+
+                    MouseArea {
+                        id: onlineLyrBtnArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: overlay.searchOnlineLyrics()
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 30
+                    radius: Theme.radius.r8
+                    color: studioBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("Lyrics Studio (Tap-to-Sync)")
+                        textStyle: Theme.typography.captionStrong
+                        color: Theme.darkPalette.labelPrimary
+                    }
+
+                    MouseArea {
+                        id: studioBtnArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            overlay.lyricsMenuOpen = false;
+                            overlay.lyricsStudioOpen = true;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.darkPalette.separator
+                }
 
                 Item {
                     width: parent.width
-                    height: 34
+                    height: 30
 
                     Label {
                         anchors.left: parent.left
-                        anchors.leftMargin: Theme.spacing.s8
+                        anchors.leftMargin: Theme.spacing.s4
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Show Lyrics")
                         textStyle: Theme.typography.callout
@@ -2432,7 +2578,6 @@ Item {
                     }
                     Toggle {
                         anchors.right: parent.right
-                        anchors.rightMargin: Theme.spacing.s4
                         anchors.verticalCenter: parent.verticalCenter
                         checked: AppSettings.nowPlayingLyricsOpen
                         accessibleName: qsTr("Show Lyrics")
@@ -2441,8 +2586,7 @@ Item {
                 }
 
                 Label {
-                    leftPadding: Theme.spacing.s8
-                    topPadding: Theme.spacing.s4
+                    leftPadding: Theme.spacing.s4
                     text: qsTr("Lyrics Style")
                     textStyle: Theme.typography.captionStrong
                     color: Theme.darkPalette.labelSecondary
@@ -2464,7 +2608,7 @@ Item {
                             required property var modelData
                             readonly property bool selected: AppSettings.lyricsStyle === modelData.id
 
-                            width: Math.floor((sleepMenuCol.width - 2 * Theme.spacing.s4) / 3)
+                            width: Math.floor((lyricsMenuCol.width - 2 * Theme.spacing.s4) / 3)
                             height: 28
                             radius: Theme.radius.r8
                             color: selected ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.25)
@@ -2495,6 +2639,7 @@ Item {
 
                     Label {
                         anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s4
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Lyrics Size")
                         textStyle: Theme.typography.captionStrong
@@ -2570,59 +2715,6 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: AppSettings.lyricsFontScale = Math.min(1.50, AppSettings.lyricsFontScale + 0.10)
                             }
-                        }
-                    }
-                }
-
-                Rectangle {
-                    width: parent.width
-                    height: 1
-                    color: Theme.darkPalette.separator
-                }
-
-                Rectangle {
-                    width: parent.width
-                    height: 30
-                    radius: Theme.radius.r8
-                    color: onlineLyrBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
-
-                    Label {
-                        anchors.centerIn: parent
-                        text: qsTr("Online Lyrics (Plugins)")
-                        textStyle: Theme.typography.captionStrong
-                        color: Theme.darkPalette.labelPrimary
-                    }
-
-                    MouseArea {
-                        id: onlineLyrBtnArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: overlay.searchOnlineLyrics()
-                    }
-                }
-
-                Rectangle {
-                    width: parent.width
-                    height: 30
-                    radius: Theme.radius.r8
-                    color: studioBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
-
-                    Label {
-                        anchors.centerIn: parent
-                        text: qsTr("Lyrics Studio (Tap-to-Sync)")
-                        textStyle: Theme.typography.captionStrong
-                        color: Theme.darkPalette.labelPrimary
-                    }
-
-                    MouseArea {
-                        id: studioBtnArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            overlay.sleepMenuOpen = false;
-                            overlay.lyricsStudioOpen = true;
                         }
                     }
                 }

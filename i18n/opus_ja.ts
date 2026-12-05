@@ -1642,6 +1642,10 @@
         <translation>+ %1 連携</translation>
     </message>
     <message>
+        <source>Lyrics</source>
+        <translation>歌詞</translation>
+    </message>
+    <message>
         <source>Copied</source>
         <translation>コピーしました</translation>
     </message>
@@ -1774,6 +1778,10 @@
         <translation>カバースタイル</translation>
     </message>
     <message>
+        <source>Search Online Lyrics</source>
+        <translation>オンライン歌詞を検索</translation>
+    </message>
+    <message>
         <source>Lyrics Style</source>
         <translation>歌詞スタイル</translation>
     </message>
@@ -1792,10 +1800,6 @@
     <message>
         <source>Lyrics Size</source>
         <translation>歌詞サイズ</translation>
-    </message>
-    <message>
-        <source>Online Lyrics (Plugins)</source>
-        <translation>オンライン歌詞（プラグイン）</translation>
     </message>
     <message>
         <source>Lyrics Studio (Tap-to-Sync)</source>
@@ -2475,15 +2479,15 @@ Title - Artist
         <translation>ネットワーク</translation>
     </message>
     <message>
-        <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus's 64-bit DSP pipeline with live ICY track titles.</source>
+        <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus&apos;s 64-bit DSP pipeline with live ICY track titles.</source>
         <translation>HTTP/HTTPS 音声ストリーム（MP3 / AAC / Ogg / Opus / FLAC）を Opus の 64bit DSP パイプラインで再生し、ライブ ICY 曲名を表示します。</translation>
     </message>
     <message>
-        <source>Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus's 64-bit DSP and variable speed engine. Zero background polling.</source>
+        <source>Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus&apos;s 64-bit DSP and variable speed engine. Zero background polling.</source>
         <translation>RSS 2.0 / iTunes ポッドキャストを購読し、Opus の 64bit DSP と高精度変速エンジンでエピソードを再生します。バックグラウンド自動通信はありません。</translation>
     </message>
     <message>
-        <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus's 64-bit DSP.</source>
+        <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus&apos;s 64-bit DSP.</source>
         <translation>Subsonic / Navidrome、Jellyfin / Emby、WebDAV / AList サーバーへオンデマンド接続し、Opus の 64bit DSP 経由でストリーミング再生します。</translation>
     </message>
     <message>
@@ -3444,7 +3448,7 @@ Title - Artist
         <translation>アクセントカラー</translation>
     </message>
     <message>
-        <source>Pick a global accent tint, or follow each song's cover art dynamically.</source>
+        <source>Pick a global accent tint, or follow each song&apos;s cover art dynamically.</source>
         <translation>全体のアクセント色を選ぶか、再生中のジャケットに合わせて動的に変化させます。</translation>
     </message>
     <message>
@@ -3620,7 +3624,7 @@ Title - Artist
         <translation>PIN %1 · 同じ Wi-Fi 上のスマホで http://%2:%3/remote を開いてください。</translation>
     </message>
     <message>
-        <source>Control Opus from your phone's browser over local Wi-Fi (protected by a 6-digit PIN).</source>
+        <source>Control Opus from your phone&apos;s browser over local Wi-Fi (protected by a 6-digit PIN).</source>
         <translation>ローカル Wi-Fi 経由でスマホのブラウザから Opus を操作します（6 桁の PIN で保護）。</translation>
     </message>
     <message>
@@ -3708,7 +3712,7 @@ Title - Artist
         <translation>再読み込み</translation>
     </message>
     <message>
-        <source>No plugins installed yet. Click "Create Sample" to generate a starter plugin.</source>
+        <source>No plugins installed yet. Click &quot;Create Sample&quot; to generate a starter plugin.</source>
         <translation>プラグインはまだありません。「サンプル作成」からスタータープラグインを生成できます。</translation>
     </message>
     <message>
@@ -3824,7 +3828,7 @@ Title - Artist
         <translation>オンラインジャケット・アーティスト情報・歌詞</translation>
     </message>
     <message>
-        <source>Choose which public open-data sources Opus may query on demand. Downloaded covers, lyrics and artist bios stay strictly in Opus's local cache and never modify your audio files. Third-party services can be added separately via Plugins.</source>
+        <source>Choose which public open-data sources Opus may query on demand. Downloaded covers, lyrics and artist bios stay strictly in Opus&apos;s local cache and never modify your audio files. Third-party services can be added separately via Plugins.</source>
         <translation>オンデマンドで照会する公開オープンデータソースを選択できます。取得したジャケット・歌詞・アーティスト解説は Opus のローカルキャッシュのみに保存され、音声ファイル自体は一切変更されません。その他のサービスはプラグインから追加できます。</translation>
     </message>
     <message>
@@ -5383,8 +5387,8 @@ Title - Artist
         <translation>LRCLIB リクエストに失敗しました（HTTP %1）</translation>
     </message>
     <message>
-        <source>No online lyrics matched this track.</source>
-        <translation>一致するオンライン歌詞が見つかりませんでした。</translation>
+        <source>No lyrics found in enabled sources. Try editing the title or artist (e.g. original language / vocalist), or add a third-party lyrics plugin in Settings → Plugins.</source>
+        <translation>有効なソースから一致する歌詞が見つかりませんでした。曲名やアーティスト名（原題やボーカル名など）を編集するか、「設定 → プラグイン」からサードパーティ歌詞プラグインを追加してください。</translation>
     </message>
     <message>
         <source>All online metadata sources are disabled in Settings.</source>
@@ -5427,7 +5431,7 @@ Title - Artist
         <translation>ジャケットをキャッシュして適用しました（元ファイルは変更していません）。</translation>
     </message>
     <message>
-        <source>No public artist profile found for "%1".</source>
+        <source>No public artist profile found for &quot;%1&quot;.</source>
         <translation>「%1」の公開アーティスト情報が見つかりませんでした。</translation>
     </message>
     <message>

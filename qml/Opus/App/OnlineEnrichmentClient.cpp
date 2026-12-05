@@ -204,9 +204,11 @@ QVariantList parseLrclibArray(const QByteArray& payload, double targetDurationSe
     return out;
 }
 
-void sortLyricsCandidates(QVariantList& list, const QString& queryTitle, const QString& queryArtist) {
+void sortLyricsCandidates(QVariantList& list, const QString& queryTitle, const QString& queryArtist,
+                          const QString& queryAlbum = {}) {
     const QString normTitle = normalizeCompare(OnlineEnrichmentClient::cleanSearchTitle(queryTitle));
     const QString normArtist = normalizeCompare(OnlineEnrichmentClient::cleanPrimaryArtist(queryArtist));
+    const QString normAlbum = normalizeCompare(queryAlbum);
     auto rank = [&](const QVariant& item) -> double {
         const QVariantMap m = item.toMap();
         double score = 0.0;
@@ -222,6 +224,7 @@ void sortLyricsCandidates(QVariantList& list, const QString& queryTitle, const Q
         }
         const QString ct = normalizeCompare(m.value(QStringLiteral("title")).toString());
         const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
+        const QString cal = normalizeCompare(m.value(QStringLiteral("album")).toString());
         if (!normTitle.isEmpty() && ct == normTitle) {
             score += 20.0;
         } else if (!normTitle.isEmpty() && (ct.contains(normTitle) || normTitle.contains(ct))) {
@@ -232,10 +235,33 @@ void sortLyricsCandidates(QVariantList& list, const QString& queryTitle, const Q
         } else if (!normArtist.isEmpty() && (ca.contains(normArtist) || normArtist.contains(ca))) {
             score += 7.0;
         }
+        if (!normAlbum.isEmpty() && !cal.isEmpty() && (cal == normAlbum || cal.contains(normAlbum))) {
+            score += 6.0;
+        }
         return score;
     };
     std::stable_sort(list.begin(), list.end(),
                      [&](const QVariant& a, const QVariant& b) { return rank(a) > rank(b); });
+}
+
+QVariantList deduplicateLyrics(const QVariantList& list) {
+    QVariantList out;
+    out.reserve(list.size());
+    QSet<QString> seen;
+    for (const QVariant& item : list) {
+        const QVariantMap m = item.toMap();
+        const QString lyr = m.value(QStringLiteral("lyrics")).toString().trimmed();
+        const QString sig = normalizeCompare(m.value(QStringLiteral("title")).toString()) + QLatin1Char('|') +
+                            normalizeCompare(m.value(QStringLiteral("artist")).toString()) +
+                            QLatin1Char('|') + (m.value(QStringLiteral("synced")).toBool() ? u'1' : u'0') +
+                            QLatin1Char('|') + lyr.left(96);
+        if (seen.contains(sig)) {
+            continue;
+        }
+        seen.insert(sig);
+        out.append(item);
+    }
+    return out;
 }
 
 } // namespace
@@ -392,8 +418,8 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
     }
 
     if (!useLrclib) {
-        sortLyricsCandidates(initial, trimmedTitle, trimmedArtist);
-        m_lyricsResults = std::move(initial);
+        sortLyricsCandidates(initial, trimmedTitle, trimmedArtist, album);
+        m_lyricsResults = deduplicateLyrics(initial);
         m_lyricsSearching = false;
         if (m_lyricsResults.isEmpty()) {
             m_lyricsError = tr("No online lyrics matched this track from enabled sources.");
@@ -408,77 +434,103 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
     m_lyricsResults = initial;
     emit lyricsStateChanged();
 
-    auto launchLrclibQuery = [this, gen, trimmedTitle, trimmedArtist, durationSec,
-                              initial](const QUrl& url, bool allowFallback) {
-        auto run = std::make_shared<std::function<void(const QUrl&, bool)>>();
-        *run = [this, gen, trimmedTitle, trimmedArtist, durationSec, initial, run](const QUrl& reqUrl,
-                                                                                   bool canFallback) {
-            QNetworkReply* reply = m_nam->get(makeJsonRequest(reqUrl));
-            m_lyricsReplies.push_back(reply);
-            connect(reply, &QNetworkReply::finished, this,
-                    [this, reply, gen, trimmedTitle, trimmedArtist, durationSec, initial, canFallback, run] {
-                        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                        const bool ok =
-                            reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
-                        const QByteArray payload = reply->readAll();
-                        const QString netErr = reply->errorString();
-                        reply->deleteLater();
-                        if (gen != m_lyricsGen) {
+    const QString cleanedTitle = cleanSearchTitle(trimmedTitle);
+    const QString cleanedArtist = cleanPrimaryArtist(trimmedArtist);
+
+    // 3-stage LRCLIB search (never passes album_name as a hard filter since local/rhythm-game
+    // album tags rarely match LRCLIB verbatim; album is used purely for ranking):
+    //   Stage 0: track_name + artist_name
+    //   Stage 1: free-text q = "title artist"
+    //   Stage 2: title-only track_name filtered by duration (+/-18s) to catch alternate artist credits
+    //            (e.g. Vocaloid singer vs producer).
+    auto runStage = std::make_shared<std::function<void(int)>>();
+    *runStage = [this, gen, trimmedTitle, trimmedArtist, album, cleanedTitle, cleanedArtist, durationSec,
+                 initial, runStage](int stage) {
+        QUrl reqUrl(m_lrclibBase + QStringLiteral("/api/search"));
+        QUrlQuery q;
+        if (stage == 0) {
+            if (!cleanedTitle.isEmpty()) {
+                q.addQueryItem(QStringLiteral("track_name"), cleanedTitle);
+            }
+            if (!cleanedArtist.isEmpty()) {
+                q.addQueryItem(QStringLiteral("artist_name"), cleanedArtist);
+            }
+        } else if (stage == 1) {
+            const QString qStr =
+                !cleanedArtist.isEmpty() ? (cleanedTitle + QLatin1Char(' ') + cleanedArtist) : cleanedTitle;
+            q.addQueryItem(QStringLiteral("q"), qStr.trimmed());
+        } else {
+            q.addQueryItem(QStringLiteral("track_name"), cleanedTitle);
+        }
+        reqUrl.setQuery(q);
+
+        QNetworkReply* reply = m_nam->get(makeJsonRequest(reqUrl));
+        m_lyricsReplies.push_back(reply);
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, gen, trimmedTitle, trimmedArtist, album, cleanedTitle, cleanedArtist,
+                 durationSec, initial, stage, runStage] {
+                    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                    const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+                    const QByteArray payload = reply->readAll();
+                    const QString netErr = reply->errorString();
+                    reply->deleteLater();
+                    if (gen != m_lyricsGen) {
+                        return;
+                    }
+
+                    QVariantList hits = ok ? parseLrclibArray(payload, durationSec) : QVariantList{};
+                    if (stage == 2 && !cleanedArtist.isEmpty()) {
+                        QVariantList filtered;
+                        const QString normA = normalizeCompare(cleanedArtist);
+                        for (const QVariant& item : hits) {
+                            const QVariantMap m = item.toMap();
+                            const double delta = m.value(QStringLiteral("durationDeltaSec"), -1.0).toDouble();
+                            const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
+                            const bool artistOverlap = !normA.isEmpty() && !ca.isEmpty() &&
+                                                       (ca.contains(normA) || normA.contains(ca));
+                            const bool durationClose = delta >= 0.0 && delta <= 18.0;
+                            if (artistOverlap || durationClose) {
+                                filtered.append(item);
+                            }
+                        }
+                        hits = std::move(filtered);
+                    }
+
+                    if (hits.isEmpty() && ok) {
+                        if (stage == 0 && !cleanedTitle.isEmpty()) {
+                            (*runStage)(1);
                             return;
                         }
+                        if (stage == 1 && !cleanedTitle.isEmpty() && !cleanedArtist.isEmpty() &&
+                            durationSec > 5.0) {
+                            (*runStage)(2);
+                            return;
+                        }
+                    }
 
-                        QVariantList hits = ok ? parseLrclibArray(payload, durationSec) : QVariantList{};
-                        if (hits.isEmpty() && canFallback) {
-                            const QString cleanT = cleanSearchTitle(trimmedTitle);
-                            const QString cleanA = cleanPrimaryArtist(trimmedArtist);
-                            QUrl fallbackUrl(m_lrclibBase + QStringLiteral("/api/search"));
-                            QUrlQuery fq;
-                            const QString qStr =
-                                !cleanA.isEmpty() ? (cleanT + QLatin1Char(' ') + cleanA) : cleanT;
-                            fq.addQueryItem(QStringLiteral("q"), qStr.trimmed());
-                            fallbackUrl.setQuery(fq);
-                            if (fallbackUrl != reply->url()) {
-                                (*run)(fallbackUrl, false);
-                                return;
-                            }
+                    QVariantList merged = initial;
+                    for (const QVariant& h : hits) {
+                        merged.append(h);
+                    }
+                    sortLyricsCandidates(merged, trimmedTitle, trimmedArtist, album);
+                    m_lyricsResults = deduplicateLyrics(merged);
+                    m_lyricsSearching = false;
+                    if (m_lyricsResults.isEmpty()) {
+                        if (!ok) {
+                            m_lyricsError =
+                                status > 0 ? tr("LRCLIB request failed (HTTP %1)").arg(status) : netErr;
+                        } else {
+                            m_lyricsError = tr("No lyrics found in enabled sources. Try editing the title or "
+                                               "artist (e.g. original language / vocalist), or add a "
+                                               "third-party lyrics plugin in Settings → Plugins.");
                         }
-
-                        QVariantList merged = initial;
-                        for (const QVariant& h : hits) {
-                            merged.append(h);
-                        }
-                        sortLyricsCandidates(merged, trimmedTitle, trimmedArtist);
-                        m_lyricsResults = std::move(merged);
-                        m_lyricsSearching = false;
-                        if (m_lyricsResults.isEmpty()) {
-                            if (!ok) {
-                                m_lyricsError =
-                                    status > 0 ? tr("LRCLIB request failed (HTTP %1)").arg(status) : netErr;
-                            } else {
-                                m_lyricsError = tr("No online lyrics matched this track.");
-                            }
-                        }
-                        emit lyricsStateChanged();
-                        emit lyricsSearchFinished(!m_lyricsResults.isEmpty());
-                    });
-        };
-        (*run)(url, allowFallback);
+                    }
+                    emit lyricsStateChanged();
+                    emit lyricsSearchFinished(!m_lyricsResults.isEmpty());
+                });
     };
 
-    QUrl searchUrl(m_lrclibBase + QStringLiteral("/api/search"));
-    QUrlQuery q;
-    const QString cleanedTitle = cleanSearchTitle(trimmedTitle);
-    if (!cleanedTitle.isEmpty()) {
-        q.addQueryItem(QStringLiteral("track_name"), cleanedTitle);
-    }
-    if (!trimmedArtist.isEmpty()) {
-        q.addQueryItem(QStringLiteral("artist_name"), cleanPrimaryArtist(trimmedArtist));
-    }
-    if (!album.trimmed().isEmpty()) {
-        q.addQueryItem(QStringLiteral("album_name"), album.trimmed());
-    }
-    searchUrl.setQuery(q);
-    launchLrclibQuery(searchUrl, true);
+    (*runStage)(0);
 }
 
 void OnlineEnrichmentClient::clearMetadata() {
