@@ -154,7 +154,9 @@ Result<Chart> parseMalodyText(std::string_view input) {
     Chart chart;
     chart.format = ChartFormat::Malody;
     chart.title = stringOf(song, "title");
+    chart.titleUnicode = stringOf(song, "titleorg");
     chart.artist = stringOf(song, "artist");
+    chart.artistUnicode = stringOf(song, "artistorg");
     chart.creator = stringOf(*meta, "creator");
     chart.version = stringOf(*meta, "version");
     chart.background = text::percentDecode(stringOf(*meta, "background"));

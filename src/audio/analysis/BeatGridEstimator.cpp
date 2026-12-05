@@ -1419,7 +1419,9 @@ std::vector<BeatSegment> solveDiscreteMultiTempo(std::span<const float> env, std
             if (diff < -sec.periodMs * 0.5) {
                 diff += sec.periodMs;
             }
-            if (kickP2m >= 2.40 && std::abs(diff) > 35.0 && std::abs(diff) < sec.periodMs * 0.35) {
+            const bool preBeatShift = std::abs(diff) > 35.0 && std::abs(diff) < sec.periodMs * 0.35;
+            const bool halfBeatFlip = std::abs(diff) >= sec.periodMs * 0.35;
+            if ((preBeatShift && kickP2m >= 2.40) || (halfBeatFlip && kickP2m >= 2.80)) {
                 double fineK = kickCoarse;
                 double fineKV = evaluateCombRange(kickEnv, sLo, sHi, kickCoarse, sec.periodMs, hopMs);
                 for (double d = -4.0; d <= 4.0; d += 0.5) {
@@ -1432,7 +1434,12 @@ std::vector<BeatSegment> solveDiscreteMultiTempo(std::span<const float> env, std
                 }
                 const double envAtKick = evaluateCombRange(phaseEnv, sLo, sHi, fineK, sec.periodMs, hopMs);
                 const double envAtBest = evaluateCombRange(phaseEnv, sLo, sHi, bestP, sec.periodMs, hopMs);
-                if (envAtKick >= envAtBest * 0.75) {
+                const double kickAtBest = evaluateCombRange(kickEnv, sLo, sHi, bestP, sec.periodMs, hopMs);
+                if (preBeatShift &&
+                    (envAtKick >= envAtBest * 0.75 ||
+                     (kickP2m >= 2.80 && fineKV >= kickAtBest * 2.0 && envAtKick >= envAtBest * 0.30))) {
+                    bestP = fineK;
+                } else if (halfBeatFlip && fineKV >= kickAtBest * 1.20 && envAtKick >= envAtBest * 0.25) {
                     bestP = fineK;
                 }
             }
@@ -1444,7 +1451,36 @@ std::vector<BeatSegment> solveDiscreteMultiTempo(std::span<const float> env, std
         lockSectionPhase(sec, std::min(1500.0, (sec.endMs - sec.startMs) * 0.15));
     }
 
-    // Pass 4b: Density-invariant change-point refinement between every adjacent section pair!
+    auto hitAtFused = [&](double tMs) -> double {
+        const double idx = tMs / hopMs;
+        const double f = 0.25 * sampleLinear(phaseEnv, idx - 0.5) + 0.50 * sampleLinear(phaseEnv, idx) +
+                         0.25 * sampleLinear(phaseEnv, idx + 0.5);
+        if (!hasKick) {
+            return f;
+        }
+        const double k = 0.25 * sampleLinear(kickEnv, idx - 0.5) + 0.50 * sampleLinear(kickEnv, idx) +
+                         0.25 * sampleLinear(kickEnv, idx + 0.5);
+        return 0.45 * f + 0.55 * k;
+    };
+
+    auto sectionHitStats = [&](double sLo, double sHi, double phaseMs, double periodMs) {
+        double sumOn = 0.0;
+        double sumOff = 0.0;
+        int cnt = 0;
+        double t = phaseMs + std::ceil(std::max(0.0, sLo - phaseMs) / periodMs) * periodMs;
+        for (; t <= sHi; t += periodMs) {
+            sumOn += hitAtFused(t);
+            sumOff += 0.5 * (hitAtFused(t + periodMs * 0.25) + hitAtFused(t + periodMs * 0.75));
+            ++cnt;
+        }
+        const double onMean = cnt > 0 ? (sumOn / static_cast<double>(cnt)) : 1.0;
+        const double offMean = cnt > 0 ? (sumOff / static_cast<double>(cnt)) : 0.0;
+        return std::pair<double, double>{offMean, std::max(0.15, onMean - offMean)};
+    };
+
+    // Pass 4b: Amplitude-normalized, density-invariant change-point refinement between every adjacent
+    // section pair (normalizing each side against its own on-beat/off-beat contrast prevents a louder
+    // section from eating several beats into a quieter adjacent tempo section).
     for (std::size_t j = 0; j + 1 < sections.size(); ++j) {
         RawSection& left = sections[j];
         RawSection& right = sections[j + 1];
@@ -1456,20 +1492,10 @@ std::vector<BeatSegment> solveDiscreteMultiTempo(std::span<const float> env, std
         if (searchHi <= searchLo + 200.0) {
             continue;
         }
-        // Compute local mean of phaseEnv across [winLo, winHi] so excess beat integral is zero-centered.
-        const std::size_t iLo = static_cast<std::size_t>(std::floor(winLo / hopMs));
-        const std::size_t iHi = std::min(n - 1, static_cast<std::size_t>(std::ceil(winHi / hopMs)));
-        double sumEnv = 0.0;
-        for (std::size_t i = iLo; i <= iHi; ++i) {
-            sumEnv += static_cast<double>(phaseEnv[i]);
-        }
-        const double localMean = sumEnv / static_cast<double>(std::max<std::size_t>(1, iHi - iLo + 1));
-
-        auto hitAt = [&](double tMs) -> double {
-            const double idx = tMs / hopMs;
-            return 0.25 * sampleLinear(phaseEnv, idx - 0.5) + 0.50 * sampleLinear(phaseEnv, idx) +
-                   0.25 * sampleLinear(phaseEnv, idx + 0.5);
-        };
+        const auto [leftBase, leftSpan] = sectionHitStats(
+            left.startMs, std::max(left.startMs + 2000.0, coarseCut - 2000.0), left.phaseMs, left.periodMs);
+        const auto [rightBase, rightSpan] = sectionHitStats(
+            std::min(right.endMs - 2000.0, coarseCut + 2000.0), right.endMs, right.phaseMs, right.periodMs);
 
         double bestCut = coarseCut;
         double bestObj = -1e18;
@@ -1478,12 +1504,14 @@ std::vector<BeatSegment> solveDiscreteMultiTempo(std::span<const float> env, std
             double tA =
                 left.phaseMs + std::ceil(std::max(0.0, winLo - left.phaseMs) / left.periodMs) * left.periodMs;
             for (; tA < tCut; tA += left.periodMs) {
-                obj += (hitAt(tA) - localMean) * left.periodMs;
+                const double z = std::clamp((hitAtFused(tA) - leftBase) / leftSpan, -0.5, 1.5);
+                obj += (z - 0.5) * left.periodMs;
             }
             double tB = right.phaseMs +
                         std::ceil(std::max(0.0, tCut - right.phaseMs) / right.periodMs) * right.periodMs;
             for (; tB <= winHi; tB += right.periodMs) {
-                obj += (hitAt(tB) - localMean) * right.periodMs;
+                const double z = std::clamp((hitAtFused(tB) - rightBase) / rightSpan, -0.5, 1.5);
+                obj += (z - 0.5) * right.periodMs;
             }
             if (obj > bestObj) {
                 bestObj = obj;
@@ -1494,20 +1522,188 @@ std::vector<BeatSegment> solveDiscreteMultiTempo(std::span<const float> env, std
         right.startMs = bestCut;
     }
 
-    // Re-lock each section's exact phase on its final boundary-refined span and emit timing points.
+    // Re-lock each section's exact phase on its final boundary-refined span, then snap discrete
+    // BPM transitions onto zero-delay beat or half-beat boundaries of the preceding section when
+    // beat continuity holds (eliminating per-section phase drift and 180-deg half-beat flips on
+    // multi-tempo tracks like Positive Parade 105 <-> 155 BPM).
     std::vector<BeatSegment> out;
     out.reserve(sections.size());
+    std::vector<bool> continuousWithPrev(sections.size(), false);
+
     for (std::size_t j = 0; j < sections.size(); ++j) {
         lockSectionPhase(sections[j], std::min(400.0, (sections[j].endMs - sections[j].startMs) * 0.05));
         const double b = std::clamp(sections[j].periodMs, 60000.0 / kMaxBpm, 60000.0 / kMinBpm);
         if (j == 0) {
             out.push_back({sections[j].phaseMs, b, 4});
+            continue;
+        }
+
+        const BeatSegment& prevSeg = out.back();
+        const double tPrev = prevSeg.timeMs;
+        const double bPrev = prevSeg.beatLengthMs;
+        const double halfPrev = bPrev * 0.5;
+        const double sLo =
+            sections[j].startMs + std::min(400.0, (sections[j].endMs - sections[j].startMs) * 0.05);
+        const double sHi =
+            sections[j].endMs - std::min(400.0, (sections[j].endMs - sections[j].startMs) * 0.05);
+
+        auto smoothComb = [&](std::span<const float> ch, double pMs) {
+            return 0.25 * evaluateCombRange(ch, sLo, sHi, wrapOffset(pMs - hopMs, b), b, hopMs) +
+                   0.50 * evaluateCombRange(ch, sLo, sHi, pMs, b, hopMs) +
+                   0.25 * evaluateCombRange(ch, sLo, sHi, wrapOffset(pMs + hopMs, b), b, hopMs);
+        };
+        const double refEnv = std::max(1e-6, smoothComb(phaseEnv, sections[j].phaseMs));
+        const double refKick = hasKick ? std::max(1e-6, smoothComb(kickEnv, sections[j].phaseMs)) : 1.0;
+        auto sectionCombAt = [&](double pMs) -> double {
+            const double normE = smoothComb(phaseEnv, pMs) / refEnv;
+            if (!hasKick) {
+                return normE;
+            }
+            const double normK = smoothComb(kickEnv, pMs) / refKick;
+            return 0.45 * normE + 0.55 * normK;
+        };
+
+        const double unconstrainedScore = sectionCombAt(sections[j].phaseMs);
+        const double searchLo = std::max(tPrev + bPrev, sections[j].startMs - 4000.0);
+        const double searchHi = std::min(sections[j].endMs - 2000.0, sections[j].startMs + 4000.0);
+        const double winLo = std::max(tPrev, sections[j].startMs - 5000.0);
+        const double winHi = std::min(sections[j].endMs, sections[j].startMs + 5000.0);
+        const auto [leftBase, leftSpan] = sectionHitStats(
+            sections[j - 1].startMs, std::max(sections[j - 1].startMs + 2000.0, sections[j].startMs - 1500.0),
+            wrapOffset(tPrev, bPrev), bPrev);
+        const auto [rightBase, rightSpan] =
+            sectionHitStats(std::min(sections[j].endMs - 2000.0, sections[j].startMs + 1500.0),
+                            sections[j].endMs, sections[j].phaseMs, b);
+
+        double bestContT = -1.0;
+        double bestContSecScore = -1.0;
+        double bestContObj = -1e18;
+        const double maxPhaseTolMs = std::min(22.0, b * 0.06);
+        if (searchHi > searchLo + halfPrev && unconstrainedScore > 1e-9) {
+            const auto mMin = static_cast<std::int64_t>(std::ceil((searchLo - tPrev) / halfPrev));
+            const auto mMax = static_cast<std::int64_t>(std::floor((searchHi - tPrev) / halfPrev));
+            for (std::int64_t m = mMin; m <= mMax; ++m) {
+                const double tCand = tPrev + static_cast<double>(m) * halfPrev;
+                const double pCand = wrapOffset(tCand, b);
+                double phaseDiff = std::fmod(pCand - sections[j].phaseMs, b);
+                if (phaseDiff > b * 0.5) {
+                    phaseDiff -= b;
+                }
+                if (phaseDiff < -b * 0.5) {
+                    phaseDiff += b;
+                }
+                const bool nearLocked = std::abs(phaseDiff) <= maxPhaseTolMs;
+                const bool nearKickHalfBeat = !nearLocked && hasKick &&
+                                              std::abs(std::abs(phaseDiff) - b * 0.5) <= maxPhaseTolMs &&
+                                              (smoothComb(kickEnv, pCand) >= refKick * 0.92);
+                if (!nearLocked && !nearKickHalfBeat) {
+                    continue;
+                }
+                const double secSc = sectionCombAt(pCand);
+                if (!nearKickHalfBeat && secSc < unconstrainedScore * 0.72) {
+                    continue;
+                }
+                double cutObj = 0.0;
+                double tA = tPrev + std::ceil(std::max(0.0, winLo - tPrev) / bPrev) * bPrev;
+                for (; tA < tCand - 1.0; tA += bPrev) {
+                    const double z = std::clamp((hitAtFused(tA) - leftBase) / leftSpan, -0.5, 1.5);
+                    cutObj += (z - 0.5) * bPrev;
+                }
+                for (double tB = tCand; tB <= winHi; tB += b) {
+                    const double z = std::clamp((hitAtFused(tB) - rightBase) / rightSpan, -0.5, 1.5);
+                    cutObj += (z - 0.5) * b;
+                }
+                const double beatBonus = (m % 8 == 0) ? 1.02 : ((m % 2 == 0) ? 1.01 : 1.0);
+                const double effPhaseErr =
+                    nearKickHalfBeat ? std::abs(std::abs(phaseDiff) - b * 0.5) : std::abs(phaseDiff);
+                const double phaseProximity = 1.0 - (effPhaseErr / std::max(1.0, maxPhaseTolMs)) * 0.15;
+                const double effSecRatio = nearKickHalfBeat
+                                               ? std::min(1.10, smoothComb(kickEnv, pCand) / refKick)
+                                               : (secSc / unconstrainedScore);
+                const double normSec = effSecRatio * beatBonus * phaseProximity;
+                const double normCut = cutObj / std::max(1.0, winHi - winLo);
+                const double distPenalty = std::abs(tCand - sections[j].startMs) / 8000.0;
+                const double totalObj = normSec * 1.15 + normCut * 2.20 - distPenalty * 0.15;
+                if (totalObj > bestContObj) {
+                    bestContObj = totalObj;
+                    bestContT = tCand;
+                    bestContSecScore = nearKickHalfBeat ? unconstrainedScore : secSc;
+                }
+            }
+        }
+
+        if (bestContT > tPrev + b * 0.5 && bestContSecScore >= unconstrainedScore * 0.72) {
+            sections[j - 1].endMs = bestContT;
+            sections[j].startMs = bestContT;
+            sections[j].phaseMs = wrapOffset(bestContT, b);
+            out.push_back({bestContT, b, 4});
+            continuousWithPrev[j] = true;
         } else {
             const double snapped =
                 sections[j].phaseMs +
                 std::ceil(std::max(0.0, sections[j].startMs - sections[j].phaseMs) / b) * b;
             if (snapped > out.back().timeMs + b * 0.5) {
                 out.push_back({snapped, b, 4});
+            }
+        }
+    }
+
+    // Joint global micro-phase polish across a fully continuous chain: shifts all linked segments
+    // together by a single tiny delta in [-24, +24] ms so loud choruses and verses agree on the
+    // exact downbeat without breaking zero-delay beat/half-beat continuity between segments.
+    bool allContinuous = out.size() >= 2;
+    for (std::size_t j = 1; j < out.size() && j < continuousWithPrev.size(); ++j) {
+        if (!continuousWithPrev[j]) {
+            allContinuous = false;
+            break;
+        }
+    }
+    if (allContinuous) {
+        auto evalChainAtDelta = [&](double deltaMs) -> double {
+            double total = 0.0;
+            for (std::size_t j = 0; j < out.size(); ++j) {
+                const double sLo = std::max(0.0, out[j].timeMs + deltaMs);
+                const double sHi =
+                    (j + 1 < out.size()) ? std::max(sLo + 1.0, out[j + 1].timeMs + deltaMs) : totalMs;
+                const double lenSec = std::max(0.0, (sHi - sLo) * 0.001);
+                if (lenSec < 2.0) {
+                    continue;
+                }
+                const double p = wrapOffset(out[j].timeMs + deltaMs, out[j].beatLengthMs);
+                double sc = evaluateCombRange(phaseEnv, sLo, sHi, p, out[j].beatLengthMs, hopMs);
+                if (hasKick) {
+                    sc += 0.65 * evaluateCombRange(kickEnv, sLo, sHi, p, out[j].beatLengthMs, hopMs);
+                }
+                total += sc * lenSec;
+            }
+            return total;
+        };
+        double bestDelta = 0.0;
+        double bestChainScore = evalChainAtDelta(0.0);
+        for (double d = -24.0; d <= 24.0; d += 1.0) {
+            if (out.front().timeMs + d < 0.0) {
+                continue;
+            }
+            const double sc = evalChainAtDelta(d);
+            if (sc > bestChainScore) {
+                bestChainScore = sc;
+                bestDelta = d;
+            }
+        }
+        const double fineCenter = bestDelta;
+        for (double d = fineCenter - 1.5; d <= fineCenter + 1.5; d += 0.25) {
+            if (out.front().timeMs + d < 0.0) {
+                continue;
+            }
+            const double sc = evalChainAtDelta(d);
+            if (sc > bestChainScore) {
+                bestChainScore = sc;
+                bestDelta = d;
+            }
+        }
+        if (std::abs(bestDelta) > 0.1) {
+            for (BeatSegment& seg : out) {
+                seg.timeMs += bestDelta;
             }
         }
     }
