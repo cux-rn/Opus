@@ -735,6 +735,11 @@ public:
     void playEntry(int entry, bool skipUnreadable = false) {
         m_error.clear();
         m_finishedTicks = 0;
+        m_stallRecoveries = 0;
+        m_lastHealthyPos = -1.0;
+        if (m_player) {
+            m_player->setShareMode(m_exclusive ? audio::ShareMode::Exclusive : audio::ShareMode::Shared);
+        }
         std::optional<int> candidate = entry;
         const std::size_t maxTries = skipUnreadable ? m_items.size() : 1u;
         for (std::size_t tries = 0; candidate && tries < maxTries; ++tries) {
@@ -1481,6 +1486,32 @@ private:
         if (m_entries.empty()) {
             return;
         }
+        // Self-heal if WASAPI (especially Exclusive mode on Realtek/USB HDA drivers) silently stops
+        // delivering buffer events or invalidates the endpoint mid-playback: automatically reopen
+        // the stream so the user never gets stuck in silence needing a manual track switch.
+        if (m_playing && m_player && m_player->outputStalled()) {
+            if (m_stallRecoveries < 2) {
+                ++m_stallRecoveries;
+                const bool fallbackToShared = (m_stallRecoveries == 2 && m_exclusive);
+                if (fallbackToShared) {
+                    m_player->setShareMode(audio::ShareMode::Shared);
+                }
+                reopenCurrentTrack();
+                if (fallbackToShared && m_player) {
+                    // Keep the user's Exclusive preference for subsequent tracks.
+                    m_player->setShareMode(audio::ShareMode::Exclusive);
+                }
+                return;
+            }
+        } else if (m_playing && m_player && m_stallRecoveries > 0) {
+            const double curPos = m_player->positionSeconds();
+            if (m_lastHealthyPos < 0.0) {
+                m_lastHealthyPos = curPos;
+            } else if (curPos > m_lastHealthyPos + 0.5) {
+                m_stallRecoveries = 0;
+                m_lastHealthyPos = curPos;
+            }
+        }
         if (const auto at = current(); at) {
             if (*at != m_rgAppliedEntry) {
                 applyReplayGainFor(*at);
@@ -1652,6 +1683,8 @@ private:
     bool m_shuffle = false;
     audio::RepeatMode m_repeat = audio::RepeatMode::Off;
     int m_finishedTicks = 0;
+    int m_stallRecoveries = 0;
+    double m_lastHealthyPos = -1.0;
     QString m_error;
 };
 

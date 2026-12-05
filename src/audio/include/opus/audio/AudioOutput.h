@@ -103,6 +103,8 @@ public:
     [[nodiscard]] virtual DeviceSampleType sampleType() const { return DeviceSampleType::Float32; }
     /// Stream buffer duration in seconds (used to auto-align dual-output mirror latency); 0 if unknown.
     [[nodiscard]] virtual double bufferLatencySeconds() const noexcept { return 0.0; }
+    /// True if the active audio stream stalled or lost its device unexpectedly while playing.
+    [[nodiscard]] virtual bool stalled() const noexcept { return false; }
 };
 
 } // namespace opus::audio

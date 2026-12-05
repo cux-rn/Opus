@@ -215,6 +215,9 @@ public:
     /// Times the real-time thread found the ring empty mid-stream (should stay 0).
     [[nodiscard]] std::uint64_t underruns() const { return m_underruns.load(std::memory_order_relaxed); }
     [[nodiscard]] std::string deviceName() const { return m_output->deviceName(); }
+    /// True when the active audio backend stalled (e.g. WASAPI Exclusive DMA event stopped firing)
+    /// or lost the endpoint unexpectedly while playing; callers can reopen the stream to recover.
+    [[nodiscard]] bool outputStalled() const noexcept { return m_started && m_output && m_output->stalled(); }
     /// Sample format the device stream was opened with (always Float32 in shared mode).
     [[nodiscard]] DeviceSampleType deviceSampleType() const { return m_output->sampleType(); }
     [[nodiscard]] ShareMode shareMode() const { return m_options.mode; }

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <thread>
 #include <vector>
@@ -20,6 +21,16 @@
 namespace opus::audio {
 
 namespace {
+
+/// Tracks the last time a WASAPI Exclusive client was closed on this process so rapid track
+/// switches give Realtek/USB HDA drivers a brief settle window before re-acquiring the DMA pin.
+std::atomic<std::int64_t> g_lastExclusiveCloseNs{0};
+
+std::int64_t steadyNowNs() noexcept {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
 
 using Microsoft::WRL::ComPtr;
 
@@ -166,6 +177,7 @@ public:
                    ? static_cast<double>(m_bufferFrames) / static_cast<double>(m_sampleRate)
                    : 0.0;
     }
+    [[nodiscard]] bool stalled() const noexcept override { return m_stalled.load(std::memory_order_acquire); }
 
 private:
     Result<void> activate();
@@ -183,6 +195,7 @@ private:
     UINT32 m_bufferFrames = 0;
     int m_channels = 0;
     int m_sampleRate = 0;
+    int m_bufferMs = 40;
     bool m_exclusive = false;
     DeviceSampleType m_type = DeviceSampleType::Float32;
     std::vector<float> m_scratch; ///< Render target when the device format is not float32.
@@ -190,6 +203,7 @@ private:
 
     std::thread m_thread;
     std::atomic_bool m_running{false};
+    std::atomic_bool m_stalled{false};
     RenderSource* m_source = nullptr;
 };
 
@@ -205,6 +219,19 @@ Result<void> WasapiOutput::activate() {
 
 Result<void> WasapiOutput::open(const OutputOptions& options) {
     close();
+    if (options.mode == ShareMode::Exclusive) {
+        // Realtek/USB HDA Exclusive drivers can silently drop DMA buffer events if a new Exclusive
+        // client is acquired < 25 ms after closing the previous one (e.g. rapid track switching).
+        const std::int64_t lastClose = g_lastExclusiveCloseNs.load(std::memory_order_acquire);
+        if (lastClose > 0) {
+            const std::int64_t elapsedMs = (steadyNowNs() - lastClose) / 1'000'000;
+            if (elapsedMs >= 0 && elapsedMs < 25) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(25 - elapsedMs));
+            }
+        }
+    }
+    m_stalled.store(false, std::memory_order_release);
+    m_bufferMs = std::max(10, options.bufferMilliseconds);
     ComPtr<IMMDeviceEnumerator> enumerator;
     HRESULT hr =
         CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
@@ -291,6 +318,12 @@ Result<void> WasapiOutput::initializeExclusive(const OutputOptions& options) {
     m_client->GetDevicePeriod(&defaultPeriod, &minimumPeriod);
     REFERENCE_TIME period =
         std::max<REFERENCE_TIME>(minimumPeriod, options.bufferMilliseconds * kHundredNsPerMs);
+    if (defaultPeriod > 0) {
+        // Pre-align Exclusive period to an integer multiple of the driver's native period to avoid
+        // HDA DMA interrupt stalls on Realtek/Windows 11 endpoints.
+        const REFERENCE_TIME mult = std::max<REFERENCE_TIME>(1, (period + defaultPeriod / 2) / defaultPeriod);
+        period = std::max<REFERENCE_TIME>(minimumPeriod, mult * defaultPeriod);
+    }
     const auto* wave = reinterpret_cast<const WAVEFORMATEX*>(&format);
     HRESULT hr = m_client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period,
                                       period, wave, nullptr);
@@ -318,6 +351,12 @@ Result<void> WasapiOutput::start(RenderSource& source) {
     }
     stop();
     m_source = &source;
+    m_stalled.store(false, std::memory_order_release);
+    if (m_event != nullptr) {
+        // Clear any stale signal left by stop() so Start() does not immediately trigger a premature
+        // GetBuffer() call before the hardware completes its first buffer period.
+        ResetEvent(m_event);
+    }
     m_running.store(true, std::memory_order_release);
     m_thread = std::thread([this] { renderLoop(); });
     return {};
@@ -349,26 +388,53 @@ void WasapiOutput::renderLoop() {
     DWORD taskIndex = 0;
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
 
+    // 3 consecutive 200 ms timeouts (~600 ms with zero hardware interrupts) reliably indicates a
+    // wedged WASAPI Exclusive/Shared DMA stream; scale up for > 100 ms buffers.
+    const int maxTimeouts = std::max(3, (m_bufferMs / 200) + 3);
+    int consecutiveTimeouts = 0;
+    bool unexpectedExit = false;
+
     if (fill(m_bufferFrames) && SUCCEEDED(m_client->Start())) {
         while (m_running.load(std::memory_order_acquire)) {
-            if (WaitForSingleObject(m_event, 200) != WAIT_OBJECT_0) {
+            const DWORD waitRes = WaitForSingleObject(m_event, 200);
+            if (!m_running.load(std::memory_order_acquire)) {
+                break;
+            }
+            if (waitRes == WAIT_TIMEOUT) {
+                if (++consecutiveTimeouts >= maxTimeouts) {
+                    unexpectedExit = true;
+                    break;
+                }
                 continue;
             }
+            if (waitRes != WAIT_OBJECT_0) {
+                unexpectedExit = true;
+                break;
+            }
+            consecutiveTimeouts = 0;
             if (m_exclusive) {
                 if (!fill(m_bufferFrames)) { // exclusive event mode: the whole buffer, every period
+                    unexpectedExit = true;
                     break;
                 }
                 continue;
             }
             UINT32 padding = 0;
             if (FAILED(m_client->GetCurrentPadding(&padding))) {
-                break; // device lost; the owner notices through position() not advancing
+                unexpectedExit = true;
+                break; // device lost; owner recovers automatically via stalled()
             }
             if (!fill(m_bufferFrames - padding)) {
+                unexpectedExit = true;
                 break;
             }
         }
         m_client->Stop();
+    } else if (m_running.load(std::memory_order_acquire)) {
+        unexpectedExit = true;
+    }
+    if (unexpectedExit && m_running.load(std::memory_order_acquire)) {
+        m_stalled.store(true, std::memory_order_release);
     }
     if (mmcss != nullptr) {
         AvRevertMmThreadCharacteristics(mmcss);
@@ -383,9 +449,13 @@ void WasapiOutput::stop() {
     SetEvent(m_event);
     m_thread.join();
     m_client->Reset();
+    if (m_event != nullptr) {
+        ResetEvent(m_event);
+    }
 }
 
 void WasapiOutput::close() {
+    const bool wasExclusive = m_exclusive && static_cast<bool>(m_client);
     stop();
     m_clock.Reset();
     m_render.Reset();
@@ -394,6 +464,10 @@ void WasapiOutput::close() {
     if (m_event != nullptr) {
         CloseHandle(m_event);
         m_event = nullptr;
+    }
+    m_stalled.store(false, std::memory_order_release);
+    if (wasExclusive) {
+        g_lastExclusiveCloseNs.store(steadyNowNs(), std::memory_order_release);
     }
 }
 

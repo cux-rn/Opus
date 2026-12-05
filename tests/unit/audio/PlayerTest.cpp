@@ -1025,5 +1025,50 @@ TEST(PlayerTest, DualOutputSurvivesLargeExclusivePrimaryBurstsWithoutStuttering)
     EXPECT_GT(tailRms, 0.15);
 }
 
+TEST(PlayerTest, ReportsOutputStallWhenBackendStalls) {
+    class StallableOutput final : public AudioOutput {
+    public:
+        Result<void> open(const OutputOptions&) override {
+            m_stalled.store(false);
+            return {};
+        }
+        Result<void> start(RenderSource&) override {
+            m_stalled.store(false);
+            return {};
+        }
+        void stop() override {}
+        void close() override {}
+        [[nodiscard]] OutputPosition position() const override { return {}; }
+        [[nodiscard]] std::string deviceName() const override { return "stallable"; }
+        [[nodiscard]] bool stalled() const noexcept override { return m_stalled.load(); }
+        void triggerStall() { m_stalled.store(true); }
+
+    private:
+        std::atomic_bool m_stalled{false};
+    };
+
+    const auto path = std::filesystem::temp_directory_path() / "opus_output_stall_detect.wav";
+    test::writeToneWav(path, 0, kToneRate / 4, kToneRate);
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(p, ec);
+        }
+    } cleanup{path};
+
+    auto outOwned = std::make_unique<StallableOutput>();
+    StallableOutput* out = outOwned.get();
+    Player player(std::move(outOwned));
+    ASSERT_TRUE(player.open(path));
+    EXPECT_FALSE(player.outputStalled());
+    ASSERT_TRUE(player.play());
+    EXPECT_FALSE(player.outputStalled());
+    out->triggerStall();
+    EXPECT_TRUE(player.outputStalled());
+    player.stop();
+    EXPECT_FALSE(player.outputStalled());
+}
+
 } // namespace
 } // namespace opus::audio
