@@ -170,6 +170,8 @@ class PlaybackController : public QObject {
     Q_PROPERTY(bool hasManualBeatOverride READ hasManualBeatOverride NOTIFY beatTimingPointsChanged)
     /// Non-empty when a local lossless/music file is enriched by a matching osu!/Malody companion chart.
     Q_PROPERTY(QString companionLabel READ companionLabel NOTIFY trackChanged)
+    Q_PROPERTY(QString companionAudioPath READ companionAudioPath NOTIFY trackChanged)
+    Q_PROPERTY(int companionChartOffsetMs READ companionChartOffsetMs NOTIFY trackChanged)
     /// Optional osu! hitsound preview mixer (beatmap custom samples prioritized, with procedural fallback).
     Q_PROPERTY(bool hasHitsounds READ hasHitsounds NOTIFY hitsoundChanged)
     Q_PROPERTY(bool hasBeatmapHitsoundSamples READ hasBeatmapHitsoundSamples NOTIFY hitsoundChanged)
@@ -432,6 +434,8 @@ public:
     [[nodiscard]] QVariantList beatTimingPoints() const { return m_beatTimingPoints; }
     [[nodiscard]] bool hasManualBeatOverride() const { return m_hasManualBeatOverride; }
     [[nodiscard]] QString companionLabel() const;
+    [[nodiscard]] QString companionAudioPath() const { return m_companionAudioPath; }
+    [[nodiscard]] int companionChartOffsetMs() const { return m_companionStoryboardOffsetMs; }
     [[nodiscard]] bool hasCoverAccent() const { return m_coverAccent.isValid(); }
     [[nodiscard]] int sleepTimerRemaining() const { return m_sleepTimerRemaining; }
     [[nodiscard]] bool sleepAfterTrack() const { return m_sleepAfterTrack; }

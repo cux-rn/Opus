@@ -1930,6 +1930,18 @@
         <translation>衝撃波リング</translation>
     </message>
     <message>
+        <source>Left Chart Notes</source>
+        <translation>左側ノーツレーン</translation>
+    </message>
+    <message>
+        <source>Note Scroll Speed</source>
+        <translation>ノーツ落下速度</translation>
+    </message>
+    <message>
+        <source>Note Opacity</source>
+        <translation>レーン不透明度</translation>
+    </message>
+    <message>
         <source>3D Orbital Lyrics</source>
         <translation>3Dオービタル歌詞</translation>
     </message>

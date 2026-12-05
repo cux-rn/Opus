@@ -88,6 +88,8 @@ qt_add_qml_module(opus_ui
         StoryboardBackdrop.cpp
         OrbVisualiserItem.h
         OrbVisualiserItem.cpp
+        ChartNotesItem.h
+        ChartNotesItem.cpp
     IMPORTS
         Opus.Design)
 

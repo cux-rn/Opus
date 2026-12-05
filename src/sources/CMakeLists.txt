@@ -6,6 +6,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(opus_sources STATIC
     include/opus/sources/Chart.h
+    include/opus/sources/ChartNotesParser.h
     include/opus/sources/CueSheetParser.h
     include/opus/sources/OsuFileParser.h
     include/opus/sources/OsuHitsoundParser.h
@@ -20,6 +21,7 @@ add_library(opus_sources STATIC
     include/opus/sources/SongsFolderScanner.h
     include/opus/sources/Text.h
     Text.cpp
+    ChartNotesParser.cpp
     CueSheetParser.cpp
     GeometryDashMetadata.cpp
     OsuFileParser.cpp

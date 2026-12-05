@@ -1930,6 +1930,18 @@
         <translation>节拍波纹</translation>
     </message>
     <message>
+        <source>Left Chart Notes</source>
+        <translation>左侧谱面 Note</translation>
+    </message>
+    <message>
+        <source>Note Scroll Speed</source>
+        <translation>Note 下落流速</translation>
+    </message>
+    <message>
+        <source>Note Opacity</source>
+        <translation>谱面透明度</translation>
+    </message>
+    <message>
         <source>3D Orbital Lyrics</source>
         <translation>3D 环绕歌词</translation>
     </message>

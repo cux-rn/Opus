@@ -9,6 +9,7 @@ target_link_libraries(opus_core_tests PRIVATE opus::core GTest::gtest_main opus_
 gtest_discover_tests(opus_core_tests DISCOVERY_MODE PRE_TEST)
 
 add_executable(opus_sources_tests
+    unit/sources/ChartNotesParserTest.cpp
     unit/sources/CueSheetParserTest.cpp
     unit/sources/OsuFileParserTest.cpp
     unit/sources/OsuHitsoundParserTest.cpp

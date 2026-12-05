@@ -91,6 +91,9 @@ struct SettingsState {
     bool orbShowPeaks = true;
     bool orbShowParticles = true;
     bool orbShowRipple = true;
+    bool orbShowChartNotes = true;
+    double orbChartScrollSpeed = 22.0;
+    double orbChartOpacity = 0.62;
     bool orbOrbitalLyrics = true;
     int orbLyricsDirection = -1;
     double orbLyricsDriftSpeed = 1.0;
@@ -362,6 +365,11 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.orbShowPeaks = settings.value(QStringLiteral("visuals/orbShowPeaks"), true).toBool();
     s.orbShowParticles = settings.value(QStringLiteral("visuals/orbShowParticles"), true).toBool();
     s.orbShowRipple = settings.value(QStringLiteral("visuals/orbShowRipple"), true).toBool();
+    s.orbShowChartNotes = settings.value(QStringLiteral("visuals/orbShowChartNotes"), true).toBool();
+    s.orbChartScrollSpeed = std::clamp(
+        settings.value(QStringLiteral("visuals/orbChartScrollSpeed"), 22.0).toDouble(), 10.0, 40.0);
+    s.orbChartOpacity =
+        std::clamp(settings.value(QStringLiteral("visuals/orbChartOpacity"), 0.62).toDouble(), 0.20, 0.95);
     s.orbOrbitalLyrics = settings.value(QStringLiteral("visuals/orbOrbitalLyrics"), true).toBool();
     const int rawLyrDir = settings.value(QStringLiteral("visuals/orbLyricsDirection"), -1).toInt();
     s.orbLyricsDirection = rawLyrDir < 0 ? -1 : (rawLyrDir > 0 ? 1 : 0);
@@ -462,6 +470,9 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.orbShowPeaks = true;
     s.orbShowParticles = true;
     s.orbShowRipple = true;
+    s.orbShowChartNotes = true;
+    s.orbChartScrollSpeed = 22.0;
+    s.orbChartOpacity = 0.62;
     s.orbOrbitalLyrics = true;
     s.orbLyricsDirection = -1;
     s.orbLyricsDriftSpeed = 1.0;
@@ -1896,6 +1907,53 @@ void AppSettings::setOrbShowRipple(bool show) {
     emit visualEffectsChanged();
 }
 
+bool AppSettings::orbShowChartNotes() const {
+    return state().orbShowChartNotes;
+}
+
+void AppSettings::setOrbShowChartNotes(bool show) {
+    if (show == state().orbShowChartNotes) {
+        return;
+    }
+    state().orbShowChartNotes = show;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("visuals/orbShowChartNotes"), show);
+    settings.sync();
+    emit visualEffectsChanged();
+}
+
+double AppSettings::orbChartScrollSpeed() const {
+    return state().orbChartScrollSpeed;
+}
+
+void AppSettings::setOrbChartScrollSpeed(double speed) {
+    const double clamped = std::clamp(speed, 10.0, 40.0);
+    if (std::abs(clamped - state().orbChartScrollSpeed) < 0.01) {
+        return;
+    }
+    state().orbChartScrollSpeed = clamped;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("visuals/orbChartScrollSpeed"), clamped);
+    settings.sync();
+    emit visualEffectsChanged();
+}
+
+double AppSettings::orbChartOpacity() const {
+    return state().orbChartOpacity;
+}
+
+void AppSettings::setOrbChartOpacity(double opacity) {
+    const double clamped = std::clamp(opacity, 0.20, 0.95);
+    if (std::abs(clamped - state().orbChartOpacity) < 0.005) {
+        return;
+    }
+    state().orbChartOpacity = clamped;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("visuals/orbChartOpacity"), clamped);
+    settings.sync();
+    emit visualEffectsChanged();
+}
+
 bool AppSettings::orbOrbitalLyrics() const {
     return state().orbOrbitalLyrics;
 }
@@ -2122,6 +2180,9 @@ void AppSettings::resetVisualEffects() {
     s.orbShowPeaks = true;
     s.orbShowParticles = true;
     s.orbShowRipple = true;
+    s.orbShowChartNotes = true;
+    s.orbChartScrollSpeed = 22.0;
+    s.orbChartOpacity = 0.62;
     s.orbOrbitalLyrics = true;
     s.orbLyricsDirection = -1;
     s.orbLyricsDriftSpeed = 1.0;
@@ -2154,6 +2215,9 @@ void AppSettings::resetVisualEffects() {
     settings.setValue(QStringLiteral("visuals/orbShowPeaks"), true);
     settings.setValue(QStringLiteral("visuals/orbShowParticles"), true);
     settings.setValue(QStringLiteral("visuals/orbShowRipple"), true);
+    settings.setValue(QStringLiteral("visuals/orbShowChartNotes"), true);
+    settings.setValue(QStringLiteral("visuals/orbChartScrollSpeed"), 22.0);
+    settings.setValue(QStringLiteral("visuals/orbChartOpacity"), 0.62);
     settings.setValue(QStringLiteral("visuals/orbOrbitalLyrics"), true);
     settings.setValue(QStringLiteral("visuals/orbLyricsDirection"), -1);
     settings.setValue(QStringLiteral("visuals/orbLyricsDriftSpeed"), 1.0);

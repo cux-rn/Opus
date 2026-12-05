@@ -133,6 +133,15 @@ class AppSettings : public QObject {
     Q_PROPERTY(
         bool orbShowParticles READ orbShowParticles WRITE setOrbShowParticles NOTIFY visualEffectsChanged)
     Q_PROPERTY(bool orbShowRipple READ orbShowRipple WRITE setOrbShowRipple NOTIFY visualEffectsChanged)
+    /// Show translucent scrolling rhythm-game chart notes on the left side of Beat Orb full-stage mode.
+    Q_PROPERTY(
+        bool orbShowChartNotes READ orbShowChartNotes WRITE setOrbShowChartNotes NOTIFY visualEffectsChanged)
+    /// Chart note scroll speed in osu!mania units [10..40] (default 22).
+    Q_PROPERTY(double orbChartScrollSpeed READ orbChartScrollSpeed WRITE setOrbChartScrollSpeed NOTIFY
+                   visualEffectsChanged)
+    /// Chart note highway translucency [0.20..0.95] (default 0.62).
+    Q_PROPERTY(
+        double orbChartOpacity READ orbChartOpacity WRITE setOrbChartOpacity NOTIFY visualEffectsChanged)
     Q_PROPERTY(
         bool orbOrbitalLyrics READ orbOrbitalLyrics WRITE setOrbOrbitalLyrics NOTIFY visualEffectsChanged)
     /// 3D Orbital Lyrics glide direction: -1 = Leftward (default, natural reading flow), 0 = Still, 1 =
@@ -331,6 +340,12 @@ public:
     void setOrbShowParticles(bool show);
     [[nodiscard]] bool orbShowRipple() const;
     void setOrbShowRipple(bool show);
+    [[nodiscard]] bool orbShowChartNotes() const;
+    void setOrbShowChartNotes(bool show);
+    [[nodiscard]] double orbChartScrollSpeed() const;
+    void setOrbChartScrollSpeed(double speed);
+    [[nodiscard]] double orbChartOpacity() const;
+    void setOrbChartOpacity(double opacity);
     [[nodiscard]] bool orbOrbitalLyrics() const;
     void setOrbOrbitalLyrics(bool enabled);
     [[nodiscard]] int orbLyricsDirection() const;

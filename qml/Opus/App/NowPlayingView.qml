@@ -3656,6 +3656,131 @@ Item {
                         }
                     }
 
+                    // Full-width Translucent Chart Notes toggle for Beat Orb stage left area
+                    Rectangle {
+                        width: parent.width
+                        height: 30
+                        radius: Theme.radius.r8
+                        color: AppSettings.orbShowChartNotes
+                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                            : chartNotesChipArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                        border.width: AppSettings.orbShowChartNotes ? 1 : 0
+                        border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: Theme.spacing.s8
+
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: AppSettings.orbShowChartNotes ? overlay.stageAccent : Theme.darkPalette.labelTertiary
+                            }
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Left Chart Notes")
+                                textStyle: AppSettings.orbShowChartNotes ? Theme.typography.captionStrong : Theme.typography.caption
+                                color: AppSettings.orbShowChartNotes ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        MouseArea {
+                            id: chartNotesChipArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: AppSettings.orbShowChartNotes = !AppSettings.orbShowChartNotes
+                        }
+                    }
+
+                    // Tunable Chart Note Highway parameters (Scroll Speed & Translucency)
+                    Column {
+                        width: parent.width
+                        visible: AppSettings.orbShowChartNotes
+                        spacing: Theme.spacing.s8
+
+                        // Scroll Speed (10 .. 40, classic osu!mania scale)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Note Scroll Speed")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.orbChartScrollSpeed) + " (" + Math.round(13720 / AppSettings.orbChartScrollSpeed) + " ms)"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbChartScrollSpeed - 22.0) > 0.5
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: (AppSettings.orbChartScrollSpeed - 10.0) / 30.0
+                                stepSize: 1.0 / 30.0
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Note Scroll Speed")
+                                onMoved: v => AppSettings.orbChartScrollSpeed = Math.round(10.0 + v * 30.0)
+                            }
+                        }
+
+                        // Translucency (20% .. 95%)
+                        Column {
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Note Opacity")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.orbChartOpacity * 100) + "%"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.orbChartOpacity - 0.62) > 0.02
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: (AppSettings.orbChartOpacity - 0.20) / 0.75
+                                stepSize: 0.05 / 0.75
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Note Opacity")
+                                onMoved: v => AppSettings.orbChartOpacity = 0.20 + v * 0.75
+                            }
+                        }
+                    }
+
                     // Full-width 3D Orbital Lyrics toggle for fullscreen Beat Orb stage
                     Rectangle {
                         width: parent.width
@@ -4561,6 +4686,63 @@ Item {
                     duration: Motion.reduceMotion ? 0 : Motion.durationMedium
                     easing.type: Easing.BezierSpline
                     easing.bezierCurve: Motion.easeStandard
+                }
+            }
+
+            // Left-side translucent scrolling rhythm-game Chart Note Highway (osu!/lazer/Malody/Quaver/SM)
+            Item {
+                id: orbChartLaneHost
+                z: 1
+                readonly property real maxAvailW: Math.max(0, orbStage.width * 0.5 - giantBeatOrb.width * 0.52 - 56)
+                readonly property bool shown: AppSettings.orbShowChartNotes && orbChartNotes.hasNotes
+                    && maxAvailW >= 120 && !Motion.reduceMotion
+                opacity: shown ? 1.0 : 0.0
+                visible: opacity > 0.01
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spacing.s32
+                anchors.top: parent.top
+                anchors.topMargin: 74
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 108
+                width: Math.min(maxAvailW, Math.max(172, Math.min(280, orbChartNotes.laneCount * 46)))
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
+                }
+
+                ChartNotesItem {
+                    id: orbChartNotes
+                    anchors.fill: parent
+                    active: overlay.visible && overlay.orbStageMode && AppSettings.orbShowChartNotes && !Motion.reduceMotion
+                    audioPath: (overlay.orbStageMode && AppSettings.orbShowChartNotes) ? PlaybackController.currentPath : ""
+                    companionAudioPath: (overlay.orbStageMode && AppSettings.orbShowChartNotes) ? PlaybackController.companionAudioPath : ""
+                    companionOffsetMs: PlaybackController.companionChartOffsetMs
+                    trackPositionMs: stage.smoothPosition * 1000.0
+                    playbackRate: PlaybackController.speed
+                    scrollSpeed: AppSettings.orbChartScrollSpeed
+                    visualOpacity: AppSettings.orbChartOpacity
+                    accentColor: overlay.stageAccent
+                    playing: PlaybackController.playing
+                    kiai: PlaybackController.kiaiActive
+                }
+
+                Label {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: -22
+                    width: parent.width + 24
+                    horizontalAlignment: Text.AlignHCenter
+                    opacity: Math.max(0.32, AppSettings.orbChartOpacity * 0.72)
+                    text: orbChartNotes.modeLabel
+                        + (orbChartNotes.difficultyName !== "" ? (" · " + orbChartNotes.difficultyName) : "")
+                        + " · " + Math.round(AppSettings.orbChartScrollSpeed)
+                    textStyle: Theme.typography.caption
+                    color: Theme.darkPalette.labelSecondary
+                    elide: Text.ElideRight
                 }
             }
 
