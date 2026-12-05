@@ -35,7 +35,6 @@ class OrbVisualiserItem : public QQuickItem {
     Q_PROPERTY(bool particlesEnabled READ particlesEnabled WRITE setParticlesEnabled NOTIFY visualChanged)
     Q_PROPERTY(bool arcsEnabled READ arcsEnabled WRITE setArcsEnabled NOTIFY visualChanged)
     Q_PROPERTY(bool peaksEnabled READ peaksEnabled WRITE setPeaksEnabled NOTIFY visualChanged)
-    Q_PROPERTY(bool wavesEnabled READ wavesEnabled WRITE setWavesEnabled NOTIFY visualChanged)
     Q_PROPERTY(double rotationSpeed READ rotationSpeed WRITE setRotationSpeed NOTIFY visualChanged)
     Q_PROPERTY(
         double outerRotationSpeed READ outerRotationSpeed WRITE setOuterRotationSpeed NOTIFY visualChanged)
@@ -54,7 +53,6 @@ class OrbVisualiserItem : public QQuickItem {
 public:
     static constexpr int kMaxBarCount = 96;
     static constexpr int kStreakCount = 28;
-    static constexpr int kMaxSoundWaves = 48;
 
     explicit OrbVisualiserItem(QQuickItem* parent = nullptr);
 
@@ -93,9 +91,6 @@ public:
 
     [[nodiscard]] bool peaksEnabled() const { return m_peaksEnabled; }
     void setPeaksEnabled(bool enabled);
-
-    [[nodiscard]] bool wavesEnabled() const { return m_wavesEnabled; }
-    void setWavesEnabled(bool enabled);
 
     [[nodiscard]] double rotationSpeed() const { return m_rotationSpeed; }
     void setRotationSpeed(double speed);
@@ -157,25 +152,7 @@ private:
         float alpha = 0.5f;
     };
 
-    /// Radial transient sound wave launched directly from a spiking frequency bin on the orb rim,
-    /// cruising smoothly outward past the screen boundary before automatic pool recycling.
-    struct SoundWave {
-        bool active = false;
-        float radiusPx = 0.0f;     ///< Current radial distance from orb center (px).
-        float startRadius = 0.0f;  ///< Launch radius on the orb rim (px).
-        float exitRadius = 900.0f; ///< Off-screen recycle radius beyond the farthest window corner (px).
-        float speedPx = 420.0f;    ///< Outward cruise velocity (px/s).
-        float ageSec = 0.0f;
-        float angle = 0.0f;       ///< Emission angle matching the spiking spectrum bar (radians).
-        float baseSweep = 0.65f;  ///< Angular width (radians), gently expands as it travels.
-        float strength = 0.7f;    ///< Transient impact intensity in [0.30, 1.0].
-        float hueShiftDeg = 0.0f; ///< Pitch-mapped harmonic hue shift (warm bass -> crystalline highs).
-        float ripples = 3.0f;     ///< Subtle acoustic vibration cycles along the wavefront arc.
-        float thickness = 3.0f;   ///< Core ribbon half-thickness (px).
-    };
-
     void initStreaks();
-    void spawnSoundWave(int bin, float pitchNorm, float strength, bool mirrorSide);
 
     QVariantList m_bands;
     std::array<float, 32> m_fft{};
@@ -191,7 +168,6 @@ private:
     bool m_particlesEnabled = true;
     bool m_arcsEnabled = true;
     bool m_peaksEnabled = true;
-    bool m_wavesEnabled = true;
     double m_rotationSpeed = 1.0;
     double m_outerRotationSpeed = 1.0;
     int m_outerRotationDirection = -1;
@@ -223,14 +199,6 @@ private:
     // Kinetic radial light shards
     std::array<Streak, kStreakCount> m_streaks{};
     float m_streakBoost = 0.0f;
-
-    // Melodic note-triggered radiating acoustic sound waves
-    std::array<float, 32> m_prevFft{};
-    std::array<float, 32> m_bandCooldown{};
-    float m_waveCooldown = 0.0f;
-    int m_waveCursor = 0;
-    int m_waveSeq = 0;
-    std::array<SoundWave, kMaxSoundWaves> m_waves{};
 };
 
 } // namespace opus::ui

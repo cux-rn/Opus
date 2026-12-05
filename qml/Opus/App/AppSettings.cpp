@@ -84,7 +84,6 @@ struct SettingsState {
     bool orbShowPeaks = true;
     bool orbShowParticles = true;
     bool orbShowRipple = true;
-    bool orbShowWaves = true;
     bool orbOrbitalLyrics = true;
     int orbLyricsDirection = -1;
     double orbLyricsDriftSpeed = 1.0;
@@ -349,7 +348,6 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.orbShowPeaks = settings.value(QStringLiteral("visuals/orbShowPeaks"), true).toBool();
     s.orbShowParticles = settings.value(QStringLiteral("visuals/orbShowParticles"), true).toBool();
     s.orbShowRipple = settings.value(QStringLiteral("visuals/orbShowRipple"), true).toBool();
-    s.orbShowWaves = settings.value(QStringLiteral("visuals/orbShowWaves"), true).toBool();
     s.orbOrbitalLyrics = settings.value(QStringLiteral("visuals/orbOrbitalLyrics"), true).toBool();
     const int rawLyrDir = settings.value(QStringLiteral("visuals/orbLyricsDirection"), -1).toInt();
     s.orbLyricsDirection = rawLyrDir < 0 ? -1 : (rawLyrDir > 0 ? 1 : 0);
@@ -443,7 +441,6 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.orbShowPeaks = true;
     s.orbShowParticles = true;
     s.orbShowRipple = true;
-    s.orbShowWaves = true;
     s.orbOrbitalLyrics = true;
     s.orbLyricsDirection = -1;
     s.orbLyricsDriftSpeed = 1.0;
@@ -1773,21 +1770,6 @@ void AppSettings::setOrbShowRipple(bool show) {
     emit visualEffectsChanged();
 }
 
-bool AppSettings::orbShowWaves() const {
-    return state().orbShowWaves;
-}
-
-void AppSettings::setOrbShowWaves(bool show) {
-    if (show == state().orbShowWaves) {
-        return;
-    }
-    state().orbShowWaves = show;
-    QSettings settings(settingsFile(), QSettings::IniFormat);
-    settings.setValue(QStringLiteral("visuals/orbShowWaves"), show);
-    settings.sync();
-    emit visualEffectsChanged();
-}
-
 bool AppSettings::orbOrbitalLyrics() const {
     return state().orbOrbitalLyrics;
 }
@@ -2014,7 +1996,6 @@ void AppSettings::resetVisualEffects() {
     s.orbShowPeaks = true;
     s.orbShowParticles = true;
     s.orbShowRipple = true;
-    s.orbShowWaves = true;
     s.orbOrbitalLyrics = true;
     s.orbLyricsDirection = -1;
     s.orbLyricsDriftSpeed = 1.0;
@@ -2047,7 +2028,6 @@ void AppSettings::resetVisualEffects() {
     settings.setValue(QStringLiteral("visuals/orbShowPeaks"), true);
     settings.setValue(QStringLiteral("visuals/orbShowParticles"), true);
     settings.setValue(QStringLiteral("visuals/orbShowRipple"), true);
-    settings.setValue(QStringLiteral("visuals/orbShowWaves"), true);
     settings.setValue(QStringLiteral("visuals/orbOrbitalLyrics"), true);
     settings.setValue(QStringLiteral("visuals/orbLyricsDirection"), -1);
     settings.setValue(QStringLiteral("visuals/orbLyricsDriftSpeed"), 1.0);

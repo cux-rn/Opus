@@ -1930,14 +1930,6 @@
         <translation>节拍波纹</translation>
     </message>
     <message>
-        <source>Sound Waves · On</source>
-        <translation>全频音波扩散 · 开</translation>
-    </message>
-    <message>
-        <source>Sound Waves · Off</source>
-        <translation>全频音波扩散 · 关</translation>
-    </message>
-    <message>
         <source>3D Orbital Lyrics</source>
         <translation>3D 环绕歌词</translation>
     </message>
