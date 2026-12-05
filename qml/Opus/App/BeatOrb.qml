@@ -51,6 +51,7 @@ Item {
     property bool peaksEnabled: true
     property bool particlesEnabled: true
     property bool rippleEnabled: true
+    property bool wavesEnabled: true
 
     readonly property real orbDiameter: Math.max(120, Math.round(Math.min(width, height) * (stageMode ? 0.52 : 0.82)))
     readonly property real maxBarLength: Math.max(18, Math.round(orbDiameter * (stageMode ? 0.46 : 0.34) * spectrumScale))
@@ -411,6 +412,7 @@ Item {
             particlesEnabled: orb.particlesEnabled
             arcsEnabled: orb.arcsEnabled
             peaksEnabled: orb.peaksEnabled
+            wavesEnabled: orb.wavesEnabled
             rotationSpeed: orb.rotationSpeed
             outerRotationSpeed: orb.outerRotationSpeed
             outerRotationDirection: orb.outerRotationDirection

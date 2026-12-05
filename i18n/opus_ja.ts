@@ -1930,6 +1930,14 @@
         <translation>衝撃波リング</translation>
     </message>
     <message>
+        <source>Sound Waves (Notes) · On</source>
+        <translation>音符サウンドウェーブ · オン</translation>
+    </message>
+    <message>
+        <source>Sound Waves (Notes) · Off</source>
+        <translation>音符サウンドウェーブ · オフ</translation>
+    </message>
+    <message>
         <source>3D Orbital Lyrics</source>
         <translation>3Dオービタル歌詞</translation>
     </message>

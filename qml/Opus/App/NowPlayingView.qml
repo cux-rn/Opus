@@ -1284,6 +1284,7 @@ Item {
                             peaksEnabled: AppSettings.orbShowPeaks
                             particlesEnabled: AppSettings.orbShowParticles
                             rippleEnabled: AppSettings.orbShowRipple
+                            wavesEnabled: AppSettings.orbShowWaves
                         }
 
                         // Optional Hi-Fi spinning Vinyl Turntable cover presentation
@@ -3494,6 +3495,35 @@ Item {
                         }
                     }
 
+                    // Full-width Acoustic Sound Waves toggle (melodic/piano note-triggered radiating waves)
+                    Rectangle {
+                        width: parent.width
+                        height: 30
+                        radius: Theme.radius.r8
+                        color: AppSettings.orbShowWaves
+                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                            : wavesChipArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                        border.width: AppSettings.orbShowWaves ? 1 : 0
+                        border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
+
+                        Label {
+                            anchors.centerIn: parent
+                            text: AppSettings.orbShowWaves
+                                ? qsTr("Sound Waves (Notes) · On")
+                                : qsTr("Sound Waves (Notes) · Off")
+                            textStyle: AppSettings.orbShowWaves ? Theme.typography.captionStrong : Theme.typography.caption
+                            color: AppSettings.orbShowWaves ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                        }
+
+                        MouseArea {
+                            id: wavesChipArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: AppSettings.orbShowWaves = !AppSettings.orbShowWaves
+                        }
+                    }
+
                     // Full-width 3D Orbital Lyrics toggle for fullscreen Beat Orb stage
                     Rectangle {
                         width: parent.width
@@ -4275,6 +4305,7 @@ Item {
                 peaksEnabled: AppSettings.orbShowPeaks
                 particlesEnabled: AppSettings.orbShowParticles
                 rippleEnabled: AppSettings.orbShowRipple
+                wavesEnabled: AppSettings.orbShowWaves
                 onClicked: {
                     if (PlaybackController.hasTrack)
                         PlaybackController.togglePlay();

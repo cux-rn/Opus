@@ -35,6 +35,7 @@ class OrbVisualiserItem : public QQuickItem {
     Q_PROPERTY(bool particlesEnabled READ particlesEnabled WRITE setParticlesEnabled NOTIFY visualChanged)
     Q_PROPERTY(bool arcsEnabled READ arcsEnabled WRITE setArcsEnabled NOTIFY visualChanged)
     Q_PROPERTY(bool peaksEnabled READ peaksEnabled WRITE setPeaksEnabled NOTIFY visualChanged)
+    Q_PROPERTY(bool wavesEnabled READ wavesEnabled WRITE setWavesEnabled NOTIFY visualChanged)
     Q_PROPERTY(double rotationSpeed READ rotationSpeed WRITE setRotationSpeed NOTIFY visualChanged)
     Q_PROPERTY(
         double outerRotationSpeed READ outerRotationSpeed WRITE setOuterRotationSpeed NOTIFY visualChanged)
@@ -53,6 +54,7 @@ class OrbVisualiserItem : public QQuickItem {
 public:
     static constexpr int kMaxBarCount = 96;
     static constexpr int kStreakCount = 28;
+    static constexpr int kMaxSoundWaves = 14;
 
     explicit OrbVisualiserItem(QQuickItem* parent = nullptr);
 
@@ -91,6 +93,9 @@ public:
 
     [[nodiscard]] bool peaksEnabled() const { return m_peaksEnabled; }
     void setPeaksEnabled(bool enabled);
+
+    [[nodiscard]] bool wavesEnabled() const { return m_wavesEnabled; }
+    void setWavesEnabled(bool enabled);
 
     [[nodiscard]] double rotationSpeed() const { return m_rotationSpeed; }
     void setRotationSpeed(double speed);
@@ -152,7 +157,23 @@ private:
         float alpha = 0.5f;
     };
 
+    /// Directional acoustic wavefront triggered by melodic/piano note attacks, radiating outward
+    /// from the orb rim with subtle harmonic ripple and optional trailing echo arc.
+    struct SoundWave {
+        bool active = false;
+        float ageSec = 0.0f;
+        float durationSec = 1.1f;
+        float angle = 0.0f;       ///< Center emission angle (radians).
+        float baseSweep = 0.85f;  ///< Initial angular width (radians), fans open as it travels.
+        float travelMul = 1.1f;   ///< Outward distance multiplier relative to innerRadius.
+        float strength = 0.7f;    ///< Note attack intensity in [0.35, 1.0].
+        float hueShiftDeg = 0.0f; ///< Pitch-mapped harmonic hue shift (warm bass -> crystalline highs).
+        float ripples = 3.0f;     ///< Subtle acoustic vibration cycles along the wavefront arc.
+        bool hasEcho = false;     ///< Secondary fainter harmonic wavefront trailing behind.
+    };
+
     void initStreaks();
+    void spawnSoundWave(float pitchNorm, float strength);
 
     QVariantList m_bands;
     std::array<float, 32> m_fft{};
@@ -168,6 +189,7 @@ private:
     bool m_particlesEnabled = true;
     bool m_arcsEnabled = true;
     bool m_peaksEnabled = true;
+    bool m_wavesEnabled = true;
     double m_rotationSpeed = 1.0;
     double m_outerRotationSpeed = 1.0;
     int m_outerRotationDirection = -1;
@@ -199,6 +221,14 @@ private:
     // Kinetic radial light shards
     std::array<Streak, kStreakCount> m_streaks{};
     float m_streakBoost = 0.0f;
+
+    // Melodic note-triggered radiating acoustic sound waves
+    std::array<float, 32> m_prevFft{};
+    std::array<float, 32> m_bandCooldown{};
+    float m_waveCooldown = 0.0f;
+    int m_waveCursor = 0;
+    int m_waveSeq = 0;
+    std::array<SoundWave, kMaxSoundWaves> m_waves{};
 };
 
 } // namespace opus::ui

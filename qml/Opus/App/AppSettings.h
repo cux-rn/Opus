@@ -117,6 +117,7 @@ class AppSettings : public QObject {
     Q_PROPERTY(
         bool orbShowParticles READ orbShowParticles WRITE setOrbShowParticles NOTIFY visualEffectsChanged)
     Q_PROPERTY(bool orbShowRipple READ orbShowRipple WRITE setOrbShowRipple NOTIFY visualEffectsChanged)
+    Q_PROPERTY(bool orbShowWaves READ orbShowWaves WRITE setOrbShowWaves NOTIFY visualEffectsChanged)
     Q_PROPERTY(
         bool orbOrbitalLyrics READ orbOrbitalLyrics WRITE setOrbOrbitalLyrics NOTIFY visualEffectsChanged)
     /// 3D Orbital Lyrics glide direction: -1 = Leftward (default, natural reading flow), 0 = Still, 1 =
@@ -301,6 +302,8 @@ public:
     void setOrbShowParticles(bool show);
     [[nodiscard]] bool orbShowRipple() const;
     void setOrbShowRipple(bool show);
+    [[nodiscard]] bool orbShowWaves() const;
+    void setOrbShowWaves(bool show);
     [[nodiscard]] bool orbOrbitalLyrics() const;
     void setOrbOrbitalLyrics(bool enabled);
     [[nodiscard]] int orbLyricsDirection() const;
