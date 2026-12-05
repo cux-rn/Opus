@@ -47,7 +47,7 @@ Item {
     property real orbitRadiusFactor: 2.02   // 1.35 .. 2.80 multiple of Beat Orb radius
     property real textScale: 1.0            // 0.65 .. 1.60 vector text size multiplier
     property real pitchDeg: 8.5             // -35 .. +35 ring pitch angle (degrees)
-    property real rollDeg: -3.0             // -35 .. +35 ring roll angle (degrees)
+    property real rollDeg: 0.0              // -35 .. +35 ring roll angle (degrees)
     property real floatAmplitude: 1.0       // 0.0 .. 2.0 zero-gravity pitch/roll sway amplitude
     property real frontOpacity: 0.78        // 0.25 .. 1.00 front hemisphere glass opacity
     property real backOpacity: 0.34         // 0.00 .. 1.00 back hemisphere preview opacity
@@ -170,10 +170,10 @@ Item {
     // Exact 1:1 aspect-ratio half-height for each 2048x320 (6.4:1) hemisphere wrapping pi*R arc length.
     readonly property real ringHalfHeight: (Math.PI * liveRingRadius) / (2.0 * 6.4)
 
-    // Floating zero-gravity pitch & roll (centered around user-tuned pitchDeg / rollDeg!)
+    // Floating zero-gravity pitch & roll (centered symmetrically around user-tuned pitchDeg / rollDeg)
     readonly property real liveSwayTime: isHost ? swayTime : Number(hostRing.swayTime)
-    readonly property real livePitch: (effPitchDeg * Math.PI / 180.0) + Math.sin(liveSwayTime * 0.42) * 0.062 * effFloatAmp
-    readonly property real liveRoll: (effRollDeg * Math.PI / 180.0) + Math.cos(liveSwayTime * 0.31) * 0.072 * effFloatAmp
+    readonly property real livePitch: (effPitchDeg * Math.PI / 180.0) + Math.sin(liveSwayTime * 0.42) * 0.045 * effFloatAmp
+    readonly property real liveRoll: (effRollDeg * Math.PI / 180.0) + Math.sin(liveSwayTime * 0.31) * 0.024 * effFloatAmp
     readonly property real liveOrbitPhase: {
         if (debugOrbitTurns >= 0.0)
             return debugOrbitTurns;

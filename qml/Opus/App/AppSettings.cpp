@@ -102,7 +102,7 @@ struct SettingsState {
     double orbLyricsRadius = 2.02;
     double orbLyricsFontScale = 1.0;
     double orbLyricsPitch = 8.5;
-    double orbLyricsRoll = -3.0;
+    double orbLyricsRoll = 0.0;
     double orbLyricsFloat = 1.0;
     double orbLyricsOpacity = 0.78;
     double orbLyricsBackOpacity = 0.34;
@@ -386,7 +386,7 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.orbLyricsPitch =
         std::clamp(settings.value(QStringLiteral("visuals/orbLyricsPitch"), 8.5).toDouble(), -35.0, 35.0);
     s.orbLyricsRoll =
-        std::clamp(settings.value(QStringLiteral("visuals/orbLyricsRoll"), -3.0).toDouble(), -35.0, 35.0);
+        std::clamp(settings.value(QStringLiteral("visuals/orbLyricsRoll"), 0.0).toDouble(), -35.0, 35.0);
     s.orbLyricsFloat =
         std::clamp(settings.value(QStringLiteral("visuals/orbLyricsFloat"), 1.0).toDouble(), 0.0, 2.00);
     s.orbLyricsOpacity =
@@ -485,7 +485,7 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.orbLyricsRadius = 2.02;
     s.orbLyricsFontScale = 1.0;
     s.orbLyricsPitch = 8.5;
-    s.orbLyricsRoll = -3.0;
+    s.orbLyricsRoll = 0.0;
     s.orbLyricsFloat = 1.0;
     s.orbLyricsOpacity = 0.78;
     s.orbLyricsBackOpacity = 0.34;
@@ -2225,7 +2225,7 @@ void AppSettings::resetVisualEffects() {
     s.orbLyricsRadius = 2.02;
     s.orbLyricsFontScale = 1.0;
     s.orbLyricsPitch = 8.5;
-    s.orbLyricsRoll = -3.0;
+    s.orbLyricsRoll = 0.0;
     s.orbLyricsFloat = 1.0;
     s.orbLyricsOpacity = 0.78;
     s.orbLyricsBackOpacity = 0.34;
@@ -2260,7 +2260,7 @@ void AppSettings::resetVisualEffects() {
     settings.setValue(QStringLiteral("visuals/orbLyricsRadius"), 2.02);
     settings.setValue(QStringLiteral("visuals/orbLyricsFontScale"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbLyricsPitch"), 8.5);
-    settings.setValue(QStringLiteral("visuals/orbLyricsRoll"), -3.0);
+    settings.setValue(QStringLiteral("visuals/orbLyricsRoll"), 0.0);
     settings.setValue(QStringLiteral("visuals/orbLyricsFloat"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbLyricsOpacity"), 0.78);
     settings.setValue(QStringLiteral("visuals/orbLyricsBackOpacity"), 0.34);

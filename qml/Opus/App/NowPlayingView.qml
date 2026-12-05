@@ -4212,7 +4212,7 @@ Item {
                                     text: (AppSettings.orbLyricsRoll >= 0 ? "+" : "") + Math.round(AppSettings.orbLyricsRoll) + "°"
                                     textStyle: Theme.typography.caption
                                     tabularNumbers: true
-                                    color: Math.abs(AppSettings.orbLyricsRoll + 3.0) > 1.0
+                                    color: Math.abs(AppSettings.orbLyricsRoll) > 1.0
                                         ? overlay.stageAccent : Theme.darkPalette.labelSecondary
                                 }
                             }
