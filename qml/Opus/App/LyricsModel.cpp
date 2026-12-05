@@ -227,6 +227,19 @@ bool LyricsModel::saveAndBindLyricsText(const QString& lrcText) {
     return hasLyrics();
 }
 
+bool LyricsModel::hasBoundLyrics() const {
+    return !m_trackPath.isEmpty() && !UserLibrary::trackCustomLyricPath(m_trackPath).isEmpty();
+}
+
+void LyricsModel::clearBoundLyrics() {
+    if (m_trackPath.isEmpty()) {
+        return;
+    }
+    UserLibrary::setTrackCustomLyricPath(m_trackPath, {});
+    applyLyrics({}, {});
+    loadFromDisk(m_trackPath, {});
+}
+
 QString LyricsModel::exportCurrentLrcText() const {
     return fromUtf8(lyrics::serializeLrc(m_lyrics));
 }

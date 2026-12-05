@@ -168,6 +168,45 @@ TEST(OnlineEnrichmentClientTest, SearchesLrclibAndRanksSyncedDurationMatchesFirs
     EXPECT_EQ(best.value(QStringLiteral("preview")).toString(), QStringLiteral("Line one / Line two"));
 }
 
+TEST(OnlineEnrichmentClientTest, FlagsTitleOnlyFallbackCandidatesWithArtistMismatchNotice) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    AppSettings::setFilePathForTests(tmp.filePath(QStringLiteral("settings.ini")));
+
+    MockEnrichmentServer server;
+    server.handler = [](const QByteArray& path) -> MockEnrichmentServer::Response {
+        if (path.contains("artist_name=") || path.contains("q=")) {
+            return {200, "application/json", "[]"};
+        }
+        // Title-only fallback returns original/other-artist match (e.g. Lemon Tree — Fools Garden
+        // when searching for a DJ/cover version like "Lemon Tree — DJ Mars").
+        return {200, "application/json", R"json([{
+            "trackName": "Lemon Tree",
+            "artistName": "Fools Garden",
+            "albumName": "Dish of the Day",
+            "duration": 191.0,
+            "instrumental": false,
+            "syncedLyrics": "[00:14.00] I'm sitting here in the boring room\n[00:18.00] It's just another rainy Sunday afternoon"
+        }])json"};
+    };
+    ASSERT_TRUE(server.start());
+
+    OnlineEnrichmentClient client;
+    client.setBaseUrlsForTests(server.baseUrl(), server.baseUrl(), server.baseUrl(), server.baseUrl(),
+                               server.baseUrl());
+    client.searchLyrics(QStringLiteral("Lemon Tree"), QStringLiteral("DJ Mars"), {}, 190.0);
+    waitForSignal(client, &OnlineEnrichmentClient::lyricsSearchFinished);
+
+    EXPECT_FALSE(client.lyricsSearching());
+    EXPECT_TRUE(client.lyricsError().isEmpty());
+    EXPECT_FALSE(client.lyricsNotice().isEmpty());
+    ASSERT_EQ(client.lyricsResults().size(), 1);
+    const QVariantMap first = client.lyricsResults().first().toMap();
+    EXPECT_EQ(first.value(QStringLiteral("artist")).toString(), QStringLiteral("Fools Garden"));
+    EXPECT_TRUE(first.value(QStringLiteral("artistMismatch")).toBool());
+}
+
 TEST(OnlineEnrichmentClientTest, MergesItunesAndMusicBrainzMetadataAndCachesDownloadedCover) {
     ensureApp();
     QTemporaryDir tmp;

@@ -1806,6 +1806,10 @@
         <translation>歌詞タイムスタンプスタジオ</translation>
     </message>
     <message>
+        <source>Clear Bound Lyrics</source>
+        <translation>紐付け済み歌詞を解除</translation>
+    </message>
+    <message>
         <source>Visual Theme</source>
         <translation>ビジュアルテーマ</translation>
     </message>
@@ -2028,6 +2032,10 @@
     <message>
         <source>Searching enabled sources…</source>
         <translation>有効なソースを検索中…</translation>
+    </message>
+    <message>
+        <source>Different artist</source>
+        <translation>別アーティスト</translation>
     </message>
     <message>
         <source>Synced</source>
@@ -5381,6 +5389,10 @@ Title - Artist
     <message>
         <source>No online lyrics matched this track from enabled sources.</source>
         <translation>有効なソースから一致する歌詞が見つかりませんでした。</translation>
+    </message>
+    <message>
+        <source>No exact artist match — showing same-title candidates (covers / originals). Please verify the artist and lyrics preview before applying.</source>
+        <translation>一致するアーティストの歌詞が見つからなかったため、同名曲候補（原曲・カバー）を表示しています。アーティスト名と歌詞プレビューを確認してから適用してください。</translation>
     </message>
     <message>
         <source>LRCLIB request failed (HTTP %1)</source>

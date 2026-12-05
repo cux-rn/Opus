@@ -1806,6 +1806,10 @@
         <translation>歌词打轴工作室</translation>
     </message>
     <message>
+        <source>Clear Bound Lyrics</source>
+        <translation>清除已绑定歌词</translation>
+    </message>
+    <message>
         <source>Visual Theme</source>
         <translation>视觉主题</translation>
     </message>
@@ -2028,6 +2032,10 @@
     <message>
         <source>Searching enabled sources…</source>
         <translation>正在查询已启用的信息源…</translation>
+    </message>
+    <message>
+        <source>Different artist</source>
+        <translation>不同艺人</translation>
     </message>
     <message>
         <source>Synced</source>
@@ -5381,6 +5389,10 @@ Title - Artist
     <message>
         <source>No online lyrics matched this track from enabled sources.</source>
         <translation>已启用的信息源中未找到匹配的歌词。</translation>
+    </message>
+    <message>
+        <source>No exact artist match — showing same-title candidates (covers / originals). Please verify the artist and lyrics preview before applying.</source>
+        <translation>未找到匹配当前艺人的精确结果，以下为同名曲目候选（原唱 / 翻唱）。请核对艺人及歌词预览后再点击应用。</translation>
     </message>
     <message>
         <source>LRCLIB request failed (HTTP %1)</source>

@@ -47,6 +47,7 @@ class OnlineEnrichmentClient : public QObject {
     Q_PROPERTY(bool lyricsSearching READ lyricsSearching NOTIFY lyricsStateChanged)
     Q_PROPERTY(QVariantList lyricsResults READ lyricsResults NOTIFY lyricsStateChanged)
     Q_PROPERTY(QString lyricsError READ lyricsError NOTIFY lyricsStateChanged)
+    Q_PROPERTY(QString lyricsNotice READ lyricsNotice NOTIFY lyricsStateChanged)
 
     Q_PROPERTY(bool metadataSearching READ metadataSearching NOTIFY metadataStateChanged)
     Q_PROPERTY(QVariantList metadataResults READ metadataResults NOTIFY metadataStateChanged)
@@ -66,6 +67,7 @@ public:
     [[nodiscard]] bool lyricsSearching() const { return m_lyricsSearching; }
     [[nodiscard]] QVariantList lyricsResults() const { return m_lyricsResults; }
     [[nodiscard]] QString lyricsError() const { return m_lyricsError; }
+    [[nodiscard]] QString lyricsNotice() const { return m_lyricsNotice; }
 
     [[nodiscard]] bool metadataSearching() const { return m_metadataSearching; }
     [[nodiscard]] QVariantList metadataResults() const { return m_metadataResults; }
@@ -151,6 +153,7 @@ private:
     bool m_lyricsSearching = false;
     QVariantList m_lyricsResults;
     QString m_lyricsError;
+    QString m_lyricsNotice;
 
     std::uint64_t m_metadataGen = 0;
     std::vector<QPointer<QNetworkReply>> m_metadataReplies;

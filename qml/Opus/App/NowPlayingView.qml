@@ -2559,6 +2559,32 @@ Item {
                 }
 
                 Rectangle {
+                    visible: LyricsModel.hasBoundLyrics
+                    width: parent.width
+                    height: 30
+                    radius: Theme.radius.r8
+                    color: clearBoundLyrArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("Clear Bound Lyrics")
+                        textStyle: Theme.typography.captionStrong
+                        color: Theme.darkPalette.labelSecondary
+                    }
+
+                    MouseArea {
+                        id: clearBoundLyrArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            LyricsModel.clearBoundLyrics();
+                            overlay.lyricsMenuOpen = false;
+                        }
+                    }
+                }
+
+                Rectangle {
                     width: parent.width
                     height: 1
                     color: Theme.darkPalette.separator
@@ -4373,6 +4399,30 @@ Item {
                     color: Theme.darkPalette.labelSecondary
                 }
 
+                Rectangle {
+                    visible: !OnlineEnrichmentClient.lyricsSearching && OnlineEnrichmentClient.lyricsNotice !== ""
+                    width: parent.width
+                    height: noticeLyrLbl.implicitHeight + Theme.spacing.s12
+                    radius: Theme.radius.r8
+                    color: Qt.rgba(0.95, 0.68, 0.22, 0.16)
+                    border.width: 1
+                    border.color: Qt.rgba(0.95, 0.68, 0.22, 0.40)
+
+                    Label {
+                        id: noticeLyrLbl
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Theme.spacing.s8
+                        anchors.rightMargin: Theme.spacing.s8
+                        wrapMode: Text.WordWrap
+                        elide: Text.ElideNone
+                        text: OnlineEnrichmentClient.lyricsNotice
+                        textStyle: Theme.typography.caption
+                        color: "#F5C469"
+                    }
+                }
+
                 Flickable {
                     visible: OnlineEnrichmentClient.lyricsResults.length > 0
                     width: parent.width
@@ -4421,6 +4471,8 @@ Item {
                                             let parts = [];
                                             const a = String(candCard.modelData.artist ?? "");
                                             if (a !== "") parts.push(a);
+                                            if (Boolean(candCard.modelData.artistMismatch))
+                                                parts.push(qsTr("Different artist"));
                                             const al = String(candCard.modelData.album ?? "");
                                             if (al !== "") parts.push(al);
                                             const src = String(candCard.modelData.source ?? "");
@@ -4433,12 +4485,16 @@ Item {
                                             return parts.join(" · ");
                                         }
                                         textStyle: Theme.typography.captionStrong
-                                        color: candCard.modelData.synced ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                        color: Boolean(candCard.modelData.artistMismatch)
+                                            ? "#F5C469"
+                                            : (candCard.modelData.synced ? overlay.stageAccent : Theme.darkPalette.labelSecondary)
                                         elide: Text.ElideRight
                                     }
                                     Label {
                                         visible: String(candCard.modelData.preview ?? "") !== ""
                                         width: parent.width
+                                        wrapMode: Text.WordWrap
+                                        maximumLineCount: 2
                                         text: String(candCard.modelData.preview ?? "")
                                         textStyle: Theme.typography.caption
                                         color: Theme.darkPalette.labelTertiary

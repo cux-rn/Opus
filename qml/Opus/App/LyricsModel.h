@@ -34,6 +34,8 @@ class LyricsModel : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY lyricsChanged)
     /// "lrc", "embedded", "inline" or "".
     Q_PROPERTY(QString source READ source NOTIFY lyricsChanged)
+    /// True when the active track has a user-bound / online-cached custom lyric override in user.db.
+    Q_PROPERTY(bool hasBoundLyrics READ hasBoundLyrics NOTIFY lyricsChanged)
     /// Per-track lyric sync offset in milliseconds (-10000..+10000, persisted in UserLibrary).
     Q_PROPERTY(int offsetMs READ offsetMs WRITE setOffsetMs NOTIFY offsetChanged)
 
@@ -65,6 +67,7 @@ public:
     [[nodiscard]] bool wordSynced() const { return m_lyrics.wordSynced; }
     [[nodiscard]] int count() const { return static_cast<int>(m_lyrics.lines.size()); }
     [[nodiscard]] QString source() const { return m_source; }
+    [[nodiscard]] bool hasBoundLyrics() const;
     [[nodiscard]] int offsetMs() const { return m_offsetMs; }
     void setOffsetMs(int offsetMs);
 
@@ -82,6 +85,9 @@ public:
     /// Saves plugin/edited LRC text into Opus's own cache folder (never touches user's music folder),
     /// binds it to the current track in user.db, and loads it immediately.
     Q_INVOKABLE bool saveAndBindLyricsText(const QString& lrcText);
+    /// Removes any user-bound / online-cached custom lyric override for the current track and reloads
+    /// the original sidecar/embedded lyrics (if any).
+    Q_INVOKABLE void clearBoundLyrics();
     /// Exports currently loaded lyrics back into editable UTF-8 LRC text for Lyrics Studio.
     Q_INVOKABLE [[nodiscard]] QString exportCurrentLrcText() const;
     /// Parses plain text or LRC into editable draft rows `{ text, timeMs }` for Tap-to-Sync Studio.

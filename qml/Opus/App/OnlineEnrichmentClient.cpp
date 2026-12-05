@@ -94,7 +94,7 @@ QString buildLyricsPreview(const QString& rawLyrics) {
         line = line.trimmed();
         if (!line.isEmpty()) {
             preview.append(line);
-            if (preview.size() >= 2) {
+            if (preview.size() >= 3) {
                 break;
             }
         }
@@ -362,12 +362,14 @@ QString OnlineEnrichmentClient::cleanPrimaryArtist(const QString& artist) {
 void OnlineEnrichmentClient::clearLyrics() {
     ++m_lyricsGen;
     abortReplies(m_lyricsReplies);
-    if (!m_lyricsSearching && m_lyricsResults.isEmpty() && m_lyricsError.isEmpty()) {
+    if (!m_lyricsSearching && m_lyricsResults.isEmpty() && m_lyricsError.isEmpty() &&
+        m_lyricsNotice.isEmpty()) {
         return;
     }
     m_lyricsSearching = false;
     m_lyricsResults.clear();
     m_lyricsError.clear();
+    m_lyricsNotice.clear();
     emit lyricsStateChanged();
 }
 
@@ -389,6 +391,7 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
     abortReplies(m_lyricsReplies);
     m_lyricsResults.clear();
     m_lyricsError.clear();
+    m_lyricsNotice.clear();
 
     if (!useLrclib && !usePlugins) {
         m_lyricsSearching = false;
@@ -479,21 +482,24 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
                     }
 
                     QVariantList hits = ok ? parseLrclibArray(payload, durationSec) : QVariantList{};
-                    if (stage == 2 && !cleanedArtist.isEmpty()) {
-                        QVariantList filtered;
+                    bool hasArtistMismatch = false;
+                    if (stage == 2 && !cleanedArtist.isEmpty() && !hits.isEmpty()) {
+                        // Title-only fallback (essential for covers/remixes/DJ edits like "Lemon Tree — DJ
+                        // Mars"): keep same-title candidates so users can choose the original version, while
+                        // explicitly flagging mismatched artists so unrelated songs cannot be confused with
+                        // an exact match.
                         const QString normA = normalizeCompare(cleanedArtist);
-                        for (const QVariant& item : hits) {
-                            const QVariantMap m = item.toMap();
-                            const double delta = m.value(QStringLiteral("durationDeltaSec"), -1.0).toDouble();
+                        for (QVariant& item : hits) {
+                            QVariantMap m = item.toMap();
                             const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
                             const bool artistOverlap = !normA.isEmpty() && !ca.isEmpty() &&
                                                        (ca.contains(normA) || normA.contains(ca));
-                            const bool durationClose = delta >= 0.0 && delta <= 18.0;
-                            if (artistOverlap || durationClose) {
-                                filtered.append(item);
+                            if (!artistOverlap) {
+                                m.insert(QStringLiteral("artistMismatch"), true);
+                                hasArtistMismatch = true;
                             }
+                            item = std::move(m);
                         }
-                        hits = std::move(filtered);
                     }
 
                     if (hits.isEmpty() && ok) {
@@ -501,8 +507,7 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
                             (*runStage)(1);
                             return;
                         }
-                        if (stage == 1 && !cleanedTitle.isEmpty() && !cleanedArtist.isEmpty() &&
-                            durationSec > 5.0) {
+                        if (stage == 1 && !cleanedTitle.isEmpty() && !cleanedArtist.isEmpty()) {
                             (*runStage)(2);
                             return;
                         }
@@ -515,6 +520,11 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
                     sortLyricsCandidates(merged, trimmedTitle, trimmedArtist, album);
                     m_lyricsResults = deduplicateLyrics(merged);
                     m_lyricsSearching = false;
+                    if (hasArtistMismatch && !m_lyricsResults.isEmpty()) {
+                        m_lyricsNotice = tr("No exact artist match — showing same-title candidates (covers / "
+                                            "originals). Please verify the artist and lyrics preview before "
+                                            "applying.");
+                    }
                     if (m_lyricsResults.isEmpty()) {
                         if (!ok) {
                             m_lyricsError =
