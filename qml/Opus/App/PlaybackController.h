@@ -17,6 +17,9 @@
 #include <memory>
 #include <vector>
 
+class QNetworkAccessManager;
+class QNetworkReply;
+
 namespace opus::audio {
 class AbxSession;
 class AudioOutput;
@@ -748,6 +751,9 @@ private:
     double m_meterCrestDb = 0.0;
     QColor m_coverAccent;
     std::uint64_t m_accentGeneration = 0;
+    QPointer<QNetworkAccessManager> m_accentNam;
+    QPointer<QNetworkReply> m_accentReply;
+    QHash<QString, QColor> m_remoteAccentCache;
     std::vector<std::pair<double, double>> m_kiaiIntervals;
     bool m_kiaiActive = false;
     std::uint64_t m_kiaiGeneration = 0;

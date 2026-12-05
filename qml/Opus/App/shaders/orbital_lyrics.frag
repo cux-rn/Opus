@@ -117,15 +117,16 @@ vec4 shadeHit(vec3 roLocal, vec3 rdLocal, vec3 dRdLDx, vec3 dRdLDy, vec3 roWorld
     float wideShadow = 0.0;
     if (!inFrontOfOrb || isBackWall) {
         float aTmp = 0.0;
-        glowTex = sampleSlotLod(uFull, v, 2.2, aTmp) * aTmp;
+        glowTex = sampleSlotLod(uFull, v, 2.0, aTmp) * aTmp;
     } else {
         float aTmp = 0.0;
-        // Hardware-filtered mipmap halo + 2-scale silky Gaussian contact & ambient shadow (zero ghosting!)
-        glowTex = sampleSlotLod(uFull, v, 2.2, aTmp) * aTmp;
-        float sDrop = sampleSlotLod(uFull, clamp(v - 0.012, 0.0, 1.0), 2.5, aTmp).a * aTmp;
-        float sCore = sampleSlotLod(uFull, v, 2.8, aTmp).a * aTmp;
-        tightShadow = clamp(sDrop * 0.55 + sCore * 0.45, 0.0, 1.0);
-        wideShadow = sampleSlotLod(uFull, clamp(v - 0.008, 0.0, 1.0), 4.0, aTmp).a * aTmp;
+        // Tight, clean optical contact shadow (lod 1.35 + subtle lod 2.15, never blocky lod 4.0)
+        // so white typography stays crystal-clean over bright white/pastel covers without soot smog.
+        glowTex = sampleSlotLod(uFull, v, 2.0, aTmp) * aTmp;
+        float sDrop = sampleSlotLod(uFull, clamp(v - 0.007, 0.0, 1.0), 1.35, aTmp).a * aTmp;
+        float sCore = sampleSlotLod(uFull, v, 1.55, aTmp).a * aTmp;
+        tightShadow = clamp(sDrop * 0.62 + sCore * 0.38, 0.0, 1.0);
+        wideShadow = sampleSlotLod(uFull, clamp(v - 0.005, 0.0, 1.0), 2.15, aTmp).a * aTmp;
     }
 
     // Depth factor: 1.0 at closest front apex, 0.0 at farthest back apex behind the Beat Orb.
@@ -169,15 +170,12 @@ vec4 shadeHit(vec3 roLocal, vec3 rdLocal, vec3 dRdLDx, vec3 dRdLDy, vec3 roWorld
     float textWeight = clamp(textAlpha * depthOpacity * mask, 0.0, 1.0);
     float haloWeight = clamp(haloAlpha * depthOpacity * mask, 0.0, 1.0);
 
-    // Cover-harmonized deep smoked ink (never harsh flat black) for iOS-style optical separation:
-    // invisible over dark backgrounds, velvety natural drop-shadow over bright/white covers.
-    vec3 shadowRgb = mix(vec3(0.015, 0.020, 0.036), uAccent.rgb * 0.14, 0.25);
-    float glyphShadow = clamp((tightShadow * 0.68 + wideShadow * 0.62) * (0.72 + 0.40 * orbOverlap)
-                              * centerFocus * mask, 0.0, 0.76);
-    // Feather-soft zero-edge smoked veil strictly fading to 0 before band top/bottom edges.
-    float vGauss = exp(-pow((v - 0.5) * 3.4, 2.0)) * smoothstep(0.0, 0.18, v) * smoothstep(1.0, 0.82, v);
-    float ribbonVeil = vGauss * 0.16 * orbOverlap * centerFocus * edgeSoft * slotAlpha;
-    float totalShadowA = clamp(max(glyphShadow, ribbonVeil), 0.0, 0.78);
+    // Clean jewel-tinted optical contact shadow (no grey ribbon veil across bright artwork, and
+    // masked out beneath translucent glyph interiors so white letters stay spotless and luminous).
+    vec3 shadowRgb = mix(vec3(0.05, 0.07, 0.14), uAccent.rgb * 0.34, 0.48);
+    float rawShadow = (tightShadow * 0.46 + wideShadow * 0.22) * (0.68 + 0.32 * orbOverlap)
+                    * centerFocus * mask;
+    float totalShadowA = clamp(rawShadow * (1.0 - textAlpha * 0.72), 0.0, 0.38);
 
     // True Porter-Duff Source-Over compositing:
     //   1) Smoked optical shadow & orb veil (bottom)

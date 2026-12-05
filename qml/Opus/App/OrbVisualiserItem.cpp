@@ -39,12 +39,21 @@ void harmonicAccent(const QColor& base, float hueShiftDeg, float liftWhite, floa
     float l = 0.0f;
     base.getHslF(&h, &s, &l);
     if (h < 0.0f) {
-        h = 0.92f;
-        s = 0.72f;
+        // Pure achromatic base -> sleek cool moonlight platinum instead of neon pink.
+        h = 0.60f;
+        s = 0.22f;
+        l = 0.78f;
     }
+    const bool mutedBase = (s < 0.30f);
     h = std::fmod(h + hueShiftDeg / 360.0f + 1.0f, 1.0f);
-    s = std::clamp(std::max(s, 0.65f) * satScale, 0.12f, 1.0f);
-    l = std::clamp(std::max(l, 0.56f), 0.50f, 0.78f);
+    if (mutedBase) {
+        // Preserve refined platinum / pastel aesthetic without over-saturating into harsh neon.
+        s = std::clamp(s * (0.95f + 0.15f * satScale), 0.08f, 0.42f);
+        l = std::clamp(std::max(l, 0.68f), 0.60f, 0.86f);
+    } else {
+        s = std::clamp(std::max(s, 0.46f) * satScale, 0.14f, 0.92f);
+        l = std::clamp(std::max(l, 0.58f), 0.52f, 0.80f);
+    }
     const QColor c = QColor::fromHslF(h, s, l);
     outR = static_cast<float>(c.redF()) * (1.0f - liftWhite) + liftWhite;
     outG = static_cast<float>(c.greenF()) * (1.0f - liftWhite) + liftWhite;
@@ -582,7 +591,8 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     constexpr float kTwoPi = static_cast<float>(2.0 * std::numbers::pi);
     const float satScale = static_cast<float>(m_colorSaturation);
 
-    // Rich harmonic 3-stop neon palette derived automatically from the album cover accent!
+    // Harmonious analogous 3-stop palette derived gently from the album cover accent (tighter
+    // +/-26-28 deg shift avoids clashing complementary casts like yellow -> lime green).
     float primaryR = 1.0f;
     float primaryG = 0.40f;
     float primaryB = 0.72f;
@@ -591,17 +601,17 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     float prismR = 0.45f;
     float prismG = 0.85f;
     float prismB = 1.0f;
-    harmonicAccent(m_color, +42.0f, 0.22f, satScale, prismR, prismG, prismB);
+    harmonicAccent(m_color, +28.0f, 0.24f, satScale, prismR, prismG, prismB);
 
     float tipR = 1.0f;
     float tipG = 0.94f;
     float tipB = 0.98f;
-    harmonicAccent(m_color, +18.0f, 0.72f, satScale, tipR, tipG, tipB);
+    harmonicAccent(m_color, +14.0f, 0.72f, satScale, tipR, tipG, tipB);
 
     float counterR = 0.60f;
     float counterG = 0.72f;
     float counterB = 1.0f;
-    harmonicAccent(m_color, -40.0f, 0.24f, satScale, counterR, counterG, counterB);
+    harmonicAccent(m_color, -26.0f, 0.26f, satScale, counterR, counterG, counterB);
 
     const float glow = static_cast<float>(m_beatGlow);
     const float rms = static_cast<float>(m_rmsLevel);

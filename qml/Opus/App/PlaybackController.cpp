@@ -4862,14 +4862,100 @@ double PlaybackController::nextPracticeSpeed(double currentSpeed, double stepInc
 
 void PlaybackController::updateCoverAccentAsync() {
     const std::uint64_t gen = ++m_accentGeneration;
+    if (m_accentReply) {
+        m_accentReply->abort();
+        m_accentReply->deleteLater();
+        m_accentReply = nullptr;
+    }
     const Track* track = current();
-    if (track == nullptr || track->artworkFile.isEmpty()) {
+    if (track == nullptr) {
         if (m_coverAccent.isValid()) {
             m_coverAccent = QColor();
             emit coverAccentChanged();
         }
         return;
     }
+
+    // Online tracks (NetEase/Deezer/etc.) store their cover in `track->artwork` (HTTP/HTTPS URL)
+    // with an empty local `artworkFile`: fetch & extract Oklab accent asynchronously with caching.
+    if (track->artworkFile.isEmpty()) {
+        const QUrl remoteUrl = track->artwork;
+        const bool isRemote = remoteUrl.isValid() &&
+                              (remoteUrl.scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) == 0 ||
+                               remoteUrl.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0);
+        if (!isRemote) {
+            if (m_coverAccent.isValid()) {
+                m_coverAccent = QColor();
+                emit coverAccentChanged();
+            }
+            return;
+        }
+        const QString urlKey = remoteUrl.toString();
+        if (auto it = m_remoteAccentCache.constFind(urlKey); it != m_remoteAccentCache.constEnd()) {
+            if (*it != m_coverAccent) {
+                m_coverAccent = *it;
+                emit coverAccentChanged();
+            }
+            return;
+        }
+        if (!m_accentNam) {
+            m_accentNam = new QNetworkAccessManager(this);
+        }
+        QNetworkRequest req(remoteUrl);
+        req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Opus/1.0"));
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setTransferTimeout(6000);
+        QNetworkReply* reply = m_accentNam->get(req);
+        m_accentReply = reply;
+        const QPointer<PlaybackController> self(this);
+        connect(reply, &QNetworkReply::finished, this, [self, reply, gen, urlKey] {
+            const auto err = reply->error();
+            const QByteArray payload = (err == QNetworkReply::NoError) ? reply->readAll() : QByteArray{};
+            reply->deleteLater();
+            if (!self || gen != self->m_accentGeneration) {
+                return;
+            }
+            if (self->m_accentReply == reply) {
+                self->m_accentReply = nullptr;
+            }
+            if (payload.isEmpty()) {
+                if (self->m_coverAccent.isValid()) {
+                    self->m_coverAccent = QColor();
+                    emit self->coverAccentChanged();
+                }
+                return;
+            }
+            QThreadPool::globalInstance()->start([self, gen, urlKey, payload] {
+                QImage img;
+                img.loadFromData(payload);
+                const QColor accent = extractOklabAccent(img);
+                if (!self) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                    self.data(),
+                    [self, gen, urlKey, accent] {
+                        if (!self) {
+                            return;
+                        }
+                        if (self->m_remoteAccentCache.size() >= 128) {
+                            self->m_remoteAccentCache.clear();
+                        }
+                        self->m_remoteAccentCache.insert(urlKey, accent);
+                        if (gen != self->m_accentGeneration) {
+                            return;
+                        }
+                        if (accent != self->m_coverAccent) {
+                            self->m_coverAccent = accent;
+                            emit self->coverAccentChanged();
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+        });
+        return;
+    }
+
     const QString artPath = track->artworkFile;
     const bool embedded = track->artworkEmbedded;
     const QPointer<PlaybackController> self(this);

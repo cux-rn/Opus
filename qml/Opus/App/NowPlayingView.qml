@@ -189,8 +189,11 @@ Item {
         const avg = (Number(bands[0]) + Number(bands[1]) + Number(bands[2]) + Number(bands[3])) * 0.25;
         return isFinite(avg) ? Math.max(0.0, Math.min(1.0, avg)) : 0.0;
     }
+    // Use extracted Oklab cover accent when available; for monochrome/minimalist covers (artwork
+    // present but achromatic), fall back to sleek moonlight silver-pearl instead of jarring red.
     property color stageAccent: PlaybackController.hasCoverAccent
-        ? PlaybackController.coverAccent : Theme.darkPalette.accent
+        ? PlaybackController.coverAccent
+        : (PlaybackController.artwork.toString() !== "" ? "#C4D2E8" : Theme.darkPalette.accent)
 
     Behavior on stageAccent {
         ColorAnimation {

@@ -27,5 +27,19 @@ TEST(CoverAccent, ExtractsVividAccentFromChromaticCoverAndRejectsGray) {
     EXPECT_FALSE(extractOklabAccent(gray).isValid());
 }
 
+TEST(CoverAccent, PastelCoverNotHijackedByTinyRedStamp) {
+    QImage pastel(64, 64, QImage::Format_RGB32);
+    pastel.fill(QColor(175, 210, 236)); // Soft pastel sky blue cover
+    // Tiny 2% vivid red logo stamp in corner must not hijack the overall mood.
+    for (int y = 0; y < 9; ++y) {
+        for (int x = 0; x < 9; ++x) {
+            pastel.setPixelColor(x, y, QColor(235, 30, 45));
+        }
+    }
+    const QColor accent = extractOklabAccent(pastel);
+    ASSERT_TRUE(accent.isValid());
+    EXPECT_GT(accent.blue(), accent.red());
+}
+
 } // namespace
 } // namespace opus::ui

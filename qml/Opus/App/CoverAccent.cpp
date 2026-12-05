@@ -66,6 +66,41 @@ float distSq(Oklab x, Oklab y) {
     return dL * dL + da * da + db * db;
 }
 
+bool oklabInSrgbGamut(Oklab c) {
+    const float l_ = c.L + 0.3963377774f * c.a + 0.2158037573f * c.b;
+    const float m_ = c.L - 0.1055613458f * c.a - 0.0638541728f * c.b;
+    const float s_ = c.L - 0.0894841775f * c.a - 1.2914855480f * c.b;
+
+    const float l = l_ * l_ * l_;
+    const float m = m_ * m_ * m_;
+    const float s = s_ * s_ * s_;
+
+    const float rl = +4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s;
+    const float gl = -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s;
+    const float bl = -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s;
+    return rl >= 0.0f && rl <= 1.0f && gl >= 0.0f && gl <= 1.0f && bl >= 0.0f && bl <= 1.0f;
+}
+
+/// Reduces Oklab chroma along the exact same perceptual hue & lightness until the color sits
+/// cleanly inside sRGB gamut (prevents harsh primary-channel clipping on vivid yellows/blues/reds).
+Oklab clampChromaToGamut(Oklab c) {
+    if (oklabInSrgbGamut(c)) {
+        return c;
+    }
+    float lo = 0.0f;
+    float hi = 1.0f;
+    for (int i = 0; i < 10; ++i) {
+        const float mid = 0.5f * (lo + hi);
+        const Oklab test{c.L, c.a * mid, c.b * mid};
+        if (oklabInSrgbGamut(test)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return {c.L, c.a * lo, c.b * lo};
+}
+
 } // namespace
 
 QColor extractOklabAccent(const QImage& image) {
@@ -94,7 +129,9 @@ QColor extractOklabAccent(const QImage& image) {
         return {};
     }
 
-    constexpr std::size_t kClusters = 4;
+    // 8-means Oklab clustering preserves distinct pastel/secondary palettes instead of averaging
+    // complementary regions into muddy browns or grays.
+    constexpr std::size_t kClusters = 8;
     std::array<Oklab, kClusters> centers{};
     for (std::size_t k = 0; k < kClusters; ++k) {
         centers[k] = samples[(samples.size() * (2 * k + 1)) / (2 * kClusters)];
@@ -127,7 +164,8 @@ QColor extractOklabAccent(const QImage& image) {
         }
     }
 
-    // Score each cluster by chroma * population^(0.35): favors vivid colors without picking tiny noise.
+    // Score each cluster by chroma * share^0.55 so the dominant visual mood wins over tiny
+    // 1-2% high-chroma logos/text stamps (e.g. a small red title on a pastel blue/white cover).
     float bestScore = -1.0f;
     Oklab winner{};
     for (std::size_t k = 0; k < kClusters; ++k) {
@@ -136,7 +174,13 @@ QColor extractOklabAccent(const QImage& image) {
         }
         const float chroma = std::hypot(centers[k].a, centers[k].b);
         const float share = static_cast<float>(counts[k]) / static_cast<float>(samples.size());
-        const float score = chroma * std::pow(share, 0.35f);
+        if (share < 0.025f) {
+            continue;
+        }
+        // Gentle eye-comfort preference: slightly favor mid-to-bright harmonious hues over
+        // muddy darks so the extracted accent glows cleanly on dark glass stages.
+        const float lightWeight = (centers[k].L >= 0.30f && centers[k].L <= 0.88f) ? 1.0f : 0.80f;
+        const float score = chroma * std::pow(share, 0.55f) * lightWeight;
         if (score > bestScore) {
             bestScore = score;
             winner = centers[k];
@@ -144,17 +188,23 @@ QColor extractOklabAccent(const QImage& image) {
     }
 
     const float chroma = std::hypot(winner.a, winner.b);
-    if (chroma < 0.035f) {
-        return {}; // Achromatic cover: caller falls back to default Theme accent.
+    if (chroma < 0.028f) {
+        return {}; // Achromatic/monochrome cover: UI uses sleek platinum-silver fallback.
     }
 
-    // Normalize lightness & chroma so the accent glows legibly on Now Playing's dark glass stage.
-    const float targetChroma = std::clamp(chroma * 1.15f, 0.11f, 0.21f);
-    const float scale = targetChroma / chroma;
-    winner.L = std::clamp(winner.L, 0.66f, 0.80f);
+    // Perceptually comfortable Oklab chroma & lightness shaping:
+    // - Delicate pastel/muted covers (chroma 0.03..0.09) stay refined & soothing instead of
+    //   getting cranked into fluorescent highlighter neon.
+    // - Vivid anime/electronic covers stay vibrant yet eye-friendly (capped at 0.165 chroma)
+    //   with exact hue-preserving sRGB gamut clamping.
+    const float shapedChroma = (chroma < 0.09f)
+                                   ? std::clamp(0.045f + chroma * 0.90f, 0.062f, 0.128f)
+                                   : std::clamp(0.115f + (chroma - 0.09f) * 0.45f, 0.115f, 0.165f);
+    const float scale = shapedChroma / chroma;
+    winner.L = (chroma < 0.09f) ? std::clamp(winner.L, 0.72f, 0.83f) : std::clamp(winner.L, 0.69f, 0.80f);
     winner.a *= scale;
     winner.b *= scale;
-    return oklabToColor(winner);
+    return oklabToColor(clampChromaToGamut(winner));
 }
 
 } // namespace opus::ui
