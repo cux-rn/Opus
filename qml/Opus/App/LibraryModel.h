@@ -254,6 +254,9 @@ public:
     Q_INVOKABLE void clearScope();
     /// Re-applies the active scope (e.g. after toggling Loved while on the Loved page).
     Q_INVOKABLE void refreshScope();
+    /// Re-applies only play-count-driven scopes ("history" / "mostPlayed") so switching tracks
+    /// inside a Playlist or Loved view never triggers a full model reset on the UI thread.
+    Q_INVOKABLE void refreshPlayCountScope();
     /// Re-overlays read-only user.db metadata overrides onto every loaded entry.
     Q_INVOKABLE void applyMetadataOverrides();
     /// Backfills an analyzed BeatGridEstimator BPM onto an untagged track (`rawBpm <= 0.5`) live.
@@ -303,6 +306,13 @@ public:
                                                                   const QString& artist = {},
                                                                   const QString& excludePath = {},
                                                                   double targetDurationSec = 0.0) const;
+    /// Non-blocking variant for automatic local lyric sharing on track switch: looks up candidates
+    /// in an O(1) title index and reads sidecar/embedded lyrics strictly on a worker thread, emitting
+    /// `sharedLocalLyricsReady(forTrackPath, lyricsText)` on the UI thread when a match is found.
+    Q_INVOKABLE void requestSharedLocalLyricsAsync(const QString& title,
+                                                   const QString& artist,
+                                                   const QString& excludePath,
+                                                   double targetDurationSec = 0.0);
     /// Test hook: populates in-memory entries directly without disk/SQLite scanning.
     void setEntriesForTests(std::vector<Entry> entries);
     /// Whether `entry` matches the search text (the scope is not considered).
@@ -338,11 +348,15 @@ signals:
     void osuCollectionsChanged();
     void libraryHealthChanged();
     void profilesChanged();
+    void sharedLocalLyricsReady(const QString& forTrackPath, const QString& lyricsText);
 
 private:
     void saveSettings() const;
     void updateWatchedFolders();
     void applyEntries(std::vector<Entry> entries);
+    void invalidateLookupIndexes() const;
+    void ensureCompanionIndex() const;
+    void ensureLyricTitleIndex() const;
     void rebuildOsuCollections(const std::vector<std::pair<QString, QStringList>>& rawCollections);
     void rebuildLibraryHealth();
     void refreshLoudnessCountAsync();
@@ -390,6 +404,11 @@ private:
     std::shared_ptr<std::atomic_bool> m_loudnessCancel;
     std::shared_ptr<std::atomic_bool> m_audioHashCancel;
     std::shared_ptr<std::atomic_bool> m_beatGridCancel;
+    mutable bool m_companionIndexBuilt = false;
+    mutable QHash<QString, std::vector<std::size_t>> m_companionByNormTitle;
+    mutable bool m_lyricTitleIndexBuilt = false;
+    mutable QHash<QString, std::vector<std::size_t>> m_entriesByLyricTitle;
+    std::uint64_t m_sharedLyricsGeneration = 0;
     /// Set on destruction: a scan in flight stops at the next file instead of holding up exit.
     std::shared_ptr<std::atomic_bool> m_cancel = std::make_shared<std::atomic_bool>(false);
 };

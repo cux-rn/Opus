@@ -108,7 +108,21 @@ public:
     }
 
     void setCover(const QImage& cover) override {
-        guarded([&] { applyCover(cover); });
+        guarded([&] {
+            if (cover.isNull()) {
+                applyCoverPng({});
+                return;
+            }
+            QByteArray png;
+            QBuffer buffer(&png);
+            buffer.open(QIODevice::WriteOnly);
+            cover.save(&buffer, "PNG");
+            applyCoverPng(png);
+        });
+    }
+
+    void setCoverPng(const QByteArray& png) override {
+        guarded([&] { applyCoverPng(png); });
     }
 
     void setPlaying(bool hasTrack, bool playing) override {
@@ -132,19 +146,15 @@ public:
     }
 
 private:
-    void applyCover(const QImage& cover) {
+    void applyCoverPng(const QByteArray& png) {
         auto updater = m_smtc.DisplayUpdater();
-        if (cover.isNull()) {
+        if (png.isEmpty()) {
             updater.Thumbnail(nullptr);
             updater.Update();
             return;
         }
-        QByteArray png;
-        QBuffer buffer(&png);
-        buffer.open(QIODevice::WriteOnly);
-        cover.save(&buffer, "PNG");
-        // A COM stream over the bytes, wrapped as a WinRT stream: all synchronous, so it is safe on
-        // the UI thread (an STA, where waiting on WinRT async operations is not allowed).
+        // A COM stream over pre-encoded PNG bytes wrapped as a WinRT stream: zero encoding cost
+        // on the UI thread (STA).
         winrt::com_ptr<IStream> stream;
         stream.attach(
             SHCreateMemStream(reinterpret_cast<const BYTE*>(png.constData()), static_cast<UINT>(png.size())));

@@ -5,6 +5,7 @@
 #include "opus/library/ThirdPartyImport.h"
 #include "opus/library/UserDatabase.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -17,8 +18,10 @@
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QSaveFile>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QThread>
 #include <QtCore/QThreadPool>
 #include <QtCore/QTimeZone>
+#include <QtCore/QTimer>
 #include <QtCore/QUuid>
 #include <QtCore/QVariantMap>
 #include <QtGui/QClipboard>
@@ -27,7 +30,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
 #include <filesystem>
+#include <mutex>
 #include <random>
 #include <vector>
 
@@ -463,8 +468,7 @@ void ensureLoaded() {
     }
 }
 
-void saveState() {
-    const UserState& s = state();
+library::UserSnapshot buildSnapshot(const UserState& s) {
     library::UserSnapshot snap;
     for (const QString& key : s.loved) {
         snap.loved.insert(toUtf8(key));
@@ -615,10 +619,126 @@ void saveState() {
         }
     }
 
-    const std::filesystem::path dbPath(dbStorageFile().toStdWString());
+    return snap;
+}
+
+struct AsyncSaveCoordinator {
+    std::mutex mutex;
+    std::condition_variable doneCv;
+    bool workerActive = false;
+    bool hasPending = false;
+    std::filesystem::path pendingPath;
+    library::UserSnapshot pendingSnap;
+
+    // Accessed only on the Qt main thread.
+    bool dirty = false;
+    QPointer<QTimer> debounceTimer;
+    bool quitHookConnected = false;
+};
+
+AsyncSaveCoordinator& saveCoordinator() {
+    static AsyncSaveCoordinator coord;
+    return coord;
+}
+
+void writeSnapshotSync(const std::filesystem::path& dbPath, const library::UserSnapshot& snap) {
     if (auto db = library::UserDatabase::open(dbPath)) {
         (void)db->save(snap);
     }
+}
+
+void enqueueAsyncSnapshotWrite(std::filesystem::path dbPath, library::UserSnapshot snap) {
+    AsyncSaveCoordinator& coord = saveCoordinator();
+    bool startWorker = false;
+    {
+        const std::lock_guard lock(coord.mutex);
+        coord.pendingPath = std::move(dbPath);
+        coord.pendingSnap = std::move(snap);
+        coord.hasPending = true;
+        if (!coord.workerActive) {
+            coord.workerActive = true;
+            startWorker = true;
+        }
+    }
+    if (!startWorker) {
+        return;
+    }
+    QThreadPool::globalInstance()->start([] {
+        AsyncSaveCoordinator& c = saveCoordinator();
+        for (;;) {
+            std::filesystem::path path;
+            library::UserSnapshot nextSnap;
+            {
+                const std::lock_guard lock(c.mutex);
+                if (!c.hasPending) {
+                    c.workerActive = false;
+                    c.doneCv.notify_all();
+                    return;
+                }
+                path = std::move(c.pendingPath);
+                nextSnap = std::move(c.pendingSnap);
+                c.hasPending = false;
+            }
+            writeSnapshotSync(path, nextSnap);
+        }
+    });
+}
+
+void flushPendingSaveSync() {
+    AsyncSaveCoordinator& coord = saveCoordinator();
+    if (coord.debounceTimer) {
+        coord.debounceTimer->stop();
+    }
+    if (coord.dirty) {
+        coord.dirty = false;
+        const UserState& s = state();
+        if (s.loaded) {
+            enqueueAsyncSnapshotWrite(std::filesystem::path(dbStorageFile().toStdWString()),
+                                      buildSnapshot(s));
+        }
+    }
+    std::unique_lock lock(coord.mutex);
+    coord.doneCv.wait(lock, [&] { return !coord.workerActive && !coord.hasPending; });
+}
+
+void saveState() {
+    const UserState& s = state();
+    const std::filesystem::path dbPath(dbStorageFile().toStdWString());
+    QCoreApplication* app = QCoreApplication::instance();
+
+    // Unit tests inspect user.db immediately after mutations; keep test paths synchronous.
+    if (!s.testFilePath.isEmpty() || app == nullptr || QThread::currentThread() != app->thread()) {
+        writeSnapshotSync(dbPath, buildSnapshot(s));
+        return;
+    }
+
+    // Coalesce rapid mutations (e.g. track-switch recordPlay() during a 340 ms transition) and
+    // run the full SQLite transaction strictly off the UI thread so switching tracks never hitches.
+    AsyncSaveCoordinator& coord = saveCoordinator();
+    coord.dirty = true;
+    if (!coord.debounceTimer) {
+        auto* timer = new QTimer(app);
+        timer->setSingleShot(true);
+        QObject::connect(timer, &QTimer::timeout, app, [] {
+            AsyncSaveCoordinator& c = saveCoordinator();
+            if (!c.dirty) {
+                return;
+            }
+            c.dirty = false;
+            const UserState& st = state();
+            if (!st.loaded || !st.testFilePath.isEmpty()) {
+                return;
+            }
+            enqueueAsyncSnapshotWrite(std::filesystem::path(dbStorageFile().toStdWString()),
+                                      buildSnapshot(st));
+        });
+        coord.debounceTimer = timer;
+    }
+    if (!coord.quitHookConnected) {
+        coord.quitHookConnected = true;
+        QObject::connect(app, &QCoreApplication::aboutToQuit, app, [] { flushPendingSaveSync(); });
+    }
+    coord.debounceTimer->start(350);
 }
 
 PlaylistRecord* findPlaylist(const QString& id) {
@@ -695,6 +815,11 @@ UserLibrary::UserLibrary(QObject* parent)
 }
 
 void UserLibrary::setFilePathForTests(const QString& path) {
+    AsyncSaveCoordinator& coord = saveCoordinator();
+    if (coord.debounceTimer) {
+        coord.debounceTimer->stop();
+    }
+    coord.dirty = false;
     UserState& s = state();
     s.testFilePath = path;
     s.loaded = false;

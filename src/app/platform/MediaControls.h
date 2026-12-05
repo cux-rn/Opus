@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QtCore/QByteArray>
 #include <QtCore/QObject>
 #include <QtGui/QImage>
 
@@ -25,6 +26,14 @@ public:
     virtual void setTrack(const QString& title, const QString& artist) = 0;
     /// A null image clears the picture.
     virtual void setCover(const QImage& cover) = 0;
+    /// Accepts pre-encoded PNG bytes prepared on a worker thread so the UI thread never encodes PNGs.
+    virtual void setCoverPng(const QByteArray& png) {
+        QImage img;
+        if (!png.isEmpty()) {
+            img.loadFromData(png, "PNG");
+        }
+        setCover(img);
+    }
     virtual void setPlaying(bool hasTrack, bool playing) = 0;
     virtual void setTimeline(double positionSeconds, double durationSeconds) = 0;
 

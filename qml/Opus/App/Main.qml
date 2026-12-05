@@ -109,7 +109,7 @@ Window {
             LibraryModel.refreshScope();
         }
         function onPlayCountChanged() {
-            LibraryModel.refreshScope();
+            LibraryModel.refreshPlayCountScope();
         }
         function onMetadataOverridesChanged() {
             LibraryModel.applyMetadataOverrides();
@@ -125,22 +125,11 @@ Window {
         if (!AppSettings.crossSourceCompanion || !PlaybackController.hasTrack
             || LyricsModel.hasLyrics || LibraryModel.totalCount <= 0)
             return;
-        const hits = LibraryModel.findLocalLyricsMatches(
+        LibraryModel.requestSharedLocalLyricsAsync(
             PlaybackController.title,
             PlaybackController.artist,
             PlaybackController.currentPath,
             PlaybackController.duration);
-        for (let i = 0; i < hits.length; ++i) {
-            const hit = hits[i];
-            const delta = Number(hit.durationDeltaSec ?? -1);
-            if (!Boolean(hit.artistMismatch) && (delta < 0 || delta <= 12.0)) {
-                const text = String(hit.lyrics ?? "");
-                if (text !== "") {
-                    LyricsModel.loadLrcText(text);
-                    return;
-                }
-            }
-        }
     }
 
     Connections {
@@ -153,6 +142,10 @@ Window {
 
     Connections {
         target: LibraryModel
+        function onSharedLocalLyricsReady(forTrackPath: string, lyricsText: string) {
+            if (forTrackPath === PlaybackController.currentPath && !LyricsModel.hasLyrics && lyricsText !== "")
+                LyricsModel.loadLrcText(lyricsText);
+        }
         function onReadyChanged() {
             if (LibraryModel.ready && LibraryModel.totalCount > 0) {
                 PlaybackController.restoreLastSession(LibraryModel);

@@ -4,6 +4,8 @@
 #include "CoverImageProvider.h"
 #include "PlaybackController.h"
 
+#include <QtCore/QBuffer>
+#include <QtCore/QByteArray>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QThreadPool>
 #include <QtCore/QTimer>
@@ -76,22 +78,28 @@ void MediaControlsBinder::trackChanged() {
         return;
     }
     m_controls->setTrack(track->title, track->artist);
-    m_controls->setCover({});
     if (track->artworkFile.isEmpty()) {
+        m_controls->setCover({});
+        m_lastTimeline = -10.0;
         return;
     }
-    // The picture can be a 1920 x 1080 osu! background or embedded in the audio: decode it on a
-    // worker, then hand it over unless another song started meanwhile.
-    // The QPointer is only read back on the UI thread, where the binder lives.
+    // The picture can be a 1920 x 1080 osu! background or embedded in the audio: decode AND
+    // PNG-encode it on a worker thread so the UI thread never stalls during track transitions.
     QThreadPool::globalInstance()->start([request, file = track->artworkFile,
                                           embedded = track->artworkEmbedded,
                                           guard = QPointer<MediaControlsBinder>(this)] {
         const QImage cover = ui::CoverImageProvider::load(file, embedded, QSize(kCoverPixels, kCoverPixels));
+        QByteArray png;
+        if (!cover.isNull()) {
+            QBuffer buffer(&png);
+            buffer.open(QIODevice::WriteOnly);
+            cover.save(&buffer, "PNG");
+        }
         QMetaObject::invokeMethod(
             qApp,
-            [guard, request, cover] {
+            [guard, request, png = std::move(png)] {
                 if (guard && request == guard->m_coverRequest && guard->m_controls) {
-                    guard->m_controls->setCover(cover);
+                    guard->m_controls->setCoverPng(png);
                 }
             },
             Qt::QueuedConnection);

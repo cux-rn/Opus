@@ -4991,7 +4991,7 @@ void PlaybackController::updateCoverAccentAsync() {
     });
 }
 
-void PlaybackController::updateKiaiIntervalsAsync() {
+void PlaybackController::updateKiaiIntervalsAsync(bool emitCompanionTrackChanged) {
     const std::uint64_t gen = ++m_kiaiGeneration;
     if (m_beatTimingCancel) {
         m_beatTimingCancel->store(true, std::memory_order_relaxed);
@@ -5030,8 +5030,9 @@ void PlaybackController::updateKiaiIntervalsAsync() {
             m_beatTimingPoints.clear();
             emit beatTimingPointsChanged();
         }
-        if (!prevCompanionSource.isEmpty() || !prevCompanionVideo.isEmpty() || !prevCompanionSb.isEmpty() ||
-            prevCompanionVideoOffset != 0 || prevCompanionSbOffset != 0) {
+        if (emitCompanionTrackChanged &&
+            (!prevCompanionSource.isEmpty() || !prevCompanionVideo.isEmpty() || !prevCompanionSb.isEmpty() ||
+             prevCompanionVideoOffset != 0 || prevCompanionSbOffset != 0)) {
             emit trackChanged();
         }
         return;
@@ -5040,12 +5041,14 @@ void PlaybackController::updateKiaiIntervalsAsync() {
     const double cueStart = cur != nullptr ? cur->cueStart : 0.0;
     const double cueEnd = cur != nullptr ? cur->cueEnd : -1.0;
 
+    // Single INI read covers both crossSourceCompanion and any manual beat override.
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+
     // Cross-source lossless + rhythm-game companion lookup (strictly read-only): when playing a local
     // folder track (e.g. lossless FLAC / WAV), borrow exact osu!/Malody timing, Kiai, video & storyboard,
     // shifted by the measured cross-correlation audio offset so every borrowed asset stays locked in sync.
     std::optional<LibraryModel::CompanionChart> candidateComp;
     if (!isHttpStream) {
-        QSettings settings(settingsFile(), QSettings::IniFormat);
         const bool companionEnabled =
             settings.value(QStringLiteral("library/crossSourceCompanion"), true).toBool();
         if (companionEnabled && m_companionLibrary != nullptr && cur != nullptr && cur->videoPath.isEmpty() &&
@@ -5078,16 +5081,16 @@ void PlaybackController::updateKiaiIntervalsAsync() {
             m_companionStoryboardOffsetMs = shiftInt;
         }
     }
-    if (m_companionSource != prevCompanionSource || m_companionVideoPath != prevCompanionVideo ||
-        m_companionVideoOffsetMs != prevCompanionVideoOffset ||
-        m_companionStoryboardPath != prevCompanionSb ||
-        m_companionStoryboardOffsetMs != prevCompanionSbOffset) {
+    if (emitCompanionTrackChanged &&
+        (m_companionSource != prevCompanionSource || m_companionVideoPath != prevCompanionVideo ||
+         m_companionVideoOffsetMs != prevCompanionVideoOffset ||
+         m_companionStoryboardPath != prevCompanionSb ||
+         m_companionStoryboardOffsetMs != prevCompanionSbOffset)) {
         emit trackChanged();
     }
 
     // Check for user-calibrated manual Tap Tempo override for this track first.
     {
-        QSettings settings(settingsFile(), QSettings::IniFormat);
         const QString savedOverride =
             settings.value(QStringLiteral("beatOverrides/") + beatOverrideKey(path)).toString().trimmed();
         const QStringList parts = savedOverride.split(QLatin1Char(','));
@@ -5124,9 +5127,6 @@ void PlaybackController::updateKiaiIntervalsAsync() {
         isHttpStream ? std::filesystem::path{} : libraryDbPathFor(m_companionLibrary.data());
     const std::string normPath = isHttpStream ? std::string{} : normalizePathKey(path);
     const std::string gridCacheKey = beatGridCacheKeyFor(path, cueStart, cueEnd);
-    const std::int64_t fileMtime =
-        (!isHttpStream && QFileInfo::exists(path)) ? QFileInfo(path).lastModified().toSecsSinceEpoch() : 0;
-    const std::int64_t fileSize = (!isHttpStream && QFileInfo::exists(path)) ? QFileInfo(path).size() : 0;
     const std::string streamProxyUtf8 = isHttpStream ? m_streamHttpProxyUrl.toStdString() : std::string{};
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
@@ -5139,8 +5139,17 @@ void PlaybackController::updateKiaiIntervalsAsync() {
     QPointer<PlaybackController> self(this);
     QThreadPool::globalInstance()->start([self, gen, cancel, isHttpStream, streamProxyUtf8, path, audioFsPath,
                                           chartFsPath, cueStart, cueEnd, timingCacheKey, hasCachedTiming,
-                                          dbPath, normPath, gridCacheKey, fileMtime, fileSize, candidateComp,
+                                          dbPath, normPath, gridCacheKey, candidateComp,
                                           alignCacheKey, preAligned, preAlignedReliable, preAlignedOffsetMs] {
+        std::int64_t fileMtime = 0;
+        std::int64_t fileSize = 0;
+        if (!isHttpStream) {
+            const QFileInfo fi(path);
+            if (fi.exists()) {
+                fileMtime = fi.lastModified().toSecsSinceEpoch();
+                fileSize = fi.size();
+            }
+        }
         sources::OsuBeatmapTimingData timingAndKiai;
         if (!isHttpStream) {
             timingAndKiai = sources::findOsuTimingAndKiaiForAudio(audioFsPath);
@@ -5525,7 +5534,7 @@ void PlaybackController::apply(const State& state) {
         m_pendingSeekSeq = std::max(m_pendingSeekSeq, state.seekSeq);
         clearLoop();
         updateCoverAccentAsync();
-        updateKiaiIntervalsAsync();
+        updateKiaiIntervalsAsync(/*emitCompanionTrackChanged=*/false);
         updateTrackWaveformAsync();
         if (m_rememberTrackSpeed) {
             const QString path = currentPath();

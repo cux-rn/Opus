@@ -678,7 +678,7 @@ private:
     void applyAbxAudioChoice();
     void restoreAbxAudioState();
     void updateCoverAccentAsync();
-    void updateKiaiIntervalsAsync();
+    void updateKiaiIntervalsAsync(bool emitCompanionTrackChanged = true);
     void updateTrackWaveformAsync();
     [[nodiscard]] const Track* current() const;
 
