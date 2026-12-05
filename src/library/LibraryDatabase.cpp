@@ -353,6 +353,15 @@ CREATE TABLE IF NOT EXISTS beat_grid_cache (
                 return r;
             }
         }
+        if (previousVersion < 15) {
+            // Re-scan Malody folders after adding `titleorg` / `artistorg` Unicode metadata parsing
+            // so original CJK/Japanese titles & artists link automatically with local lossless tracks.
+            if (auto r = execSql(m_db, "DELETE FROM folder_cache WHERE dir_path IN "
+                                       "(SELECT DISTINCT parent_dir FROM tracks WHERE source = 'malody');");
+                !r) {
+                return r;
+            }
+        }
     }
 
     Stmt stmt;

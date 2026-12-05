@@ -61,16 +61,20 @@ vec4 sampleSlotLod(float uFull, float v, float lod, out float slotAlpha) {
     }
 }
 
+// Smooth, mosaic-free optical depth-of-field sampler for the back hemisphere.
+// Uses explicit hardware trilinear mipmap LODs (`textureLod`) instead of implicit `dFdx/dFdy`
+// derivatives (which jump to coarse blocky mip levels across curved cylinder seams) paired with
+// 4 tight sub-pixel diagonal taps for a silky frosted-glass blur without cross-ghosting.
 vec4 sampleSlotBlurred(float uFull, float v, float du, float dv, out float slotAlpha) {
     float a0 = 0.0;
-    vec4 c0 = sampleSlot(uFull, v, a0);
+    vec4 c0 = sampleSlotLod(uFull, v, 0.70, a0);
     slotAlpha = a0;
     float a1, a2, a3, a4;
-    vec4 c1 = sampleSlot(fract(uFull - du), v, a1);
-    vec4 c2 = sampleSlot(fract(uFull + du), v, a2);
-    vec4 c3 = sampleSlot(uFull, clamp(v - dv, 0.0, 1.0), a3);
-    vec4 c4 = sampleSlot(uFull, clamp(v + dv, 0.0, 1.0), a4);
-    return c0 * (0.36 * a0) + c1 * (0.16 * a1) + c2 * (0.16 * a2) + c3 * (0.16 * a3) + c4 * (0.16 * a4);
+    vec4 c1 = sampleSlotLod(fract(uFull - du), clamp(v - dv, 0.0, 1.0), 1.15, a1);
+    vec4 c2 = sampleSlotLod(fract(uFull + du), clamp(v - dv, 0.0, 1.0), 1.15, a2);
+    vec4 c3 = sampleSlotLod(fract(uFull - du), clamp(v + dv, 0.0, 1.0), 1.15, a3);
+    vec4 c4 = sampleSlotLod(fract(uFull + du), clamp(v + dv, 0.0, 1.0), 1.15, a4);
+    return c0 * (0.40 * a0) + c1 * (0.15 * a1) + c2 * (0.15 * a2) + c3 * (0.15 * a3) + c4 * (0.15 * a4);
 }
 
 vec4 shadeHit(vec3 roLocal, vec3 rdLocal, vec3 roWorld, vec3 rdWorld, float t, bool isBackWall) {
@@ -116,8 +120,9 @@ vec4 shadeHit(vec3 roLocal, vec3 rdLocal, vec3 roWorld, vec3 rdWorld, float t, b
     float tightShadow = 0.0;
     float wideShadow = 0.0;
     if (!inFrontOfOrb || isBackWall) {
-        tex = sampleSlotBlurred(uFull, v, 0.0018, 0.015, slotAlpha);
-        glowTex = tex;
+        tex = sampleSlotBlurred(uFull, v, 0.00045, 0.0036, slotAlpha);
+        float aTmp = 0.0;
+        glowTex = sampleSlotLod(uFull, v, 2.2, aTmp) * aTmp;
     } else {
         vec4 raw = sampleSlot(uFull, v, slotAlpha);
         tex = raw * slotAlpha;
