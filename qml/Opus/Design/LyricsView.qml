@@ -55,6 +55,8 @@ Item {
     readonly property real maxLineWidth: Math.max(240, Math.min(view.width - 2 * Theme.spacing.s32, lyricSize * 18))
 
     signal seekRequested(real seconds)
+    /// Right-clicking a synced lyric line aligns the entire lyric track so that line hits `now`.
+    signal alignLineRequested(int row)
 
     clip: true
 
@@ -584,8 +586,16 @@ Item {
                     anchors.fill: parent
                     enabled: !lineItem.isInterlude
                     hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: {
+                    onClicked: mouse => {
+                        if (mouse.button === Qt.RightButton) {
+                            resumeTimer.stop();
+                            view.manualScroll = false;
+                            view.manualOffset = 0;
+                            view.alignLineRequested(lineItem.index);
+                            return;
+                        }
                         resumeTimer.stop();
                         if (view.manualScroll && lineItem.index !== view.activeIndex) {
                             // Keep the scrolled viewport pinned until the async audio seek updates

@@ -1782,6 +1782,18 @@
         <translation>オンライン歌詞を検索</translation>
     </message>
     <message>
+        <source>Sync Offset</source>
+        <translation>歌詞オフセット</translation>
+    </message>
+    <message>
+        <source>Snap 1st Line to Now</source>
+        <translation>1行目を現在位置に合わせる</translation>
+    </message>
+    <message>
+        <source>Right-click any lyric line to align it here</source>
+        <translation>任意の歌詞行を右クリックして現在位置に同期</translation>
+    </message>
+    <message>
         <source>Lyrics Style</source>
         <translation>歌詞スタイル</translation>
     </message>

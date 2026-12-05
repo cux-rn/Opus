@@ -791,6 +791,7 @@ Item {
 
                 // Subtle per-track lyric sync offset pill (visible when synced lyrics are shown)
                 Rectangle {
+                    id: offsetPill
                     visible: overlay.hasLyrics && LyricsModel.synced
                         && (overlay.showSplitLyrics || overlay.showOnlyLyrics
                             || (overlay.immersiveStage && AppSettings.nowPlayingLyricsOpen))
@@ -799,6 +800,36 @@ Item {
                     height: 30
                     radius: height / 2
                     color: Theme.darkPalette.surfaceSunken
+
+                    property int holdDeltaMs: 0
+                    property int holdTicks: 0
+
+                    Timer {
+                        id: offsetHoldTimer
+                        interval: 110
+                        repeat: true
+                        onTriggered: {
+                            if (offsetPill.holdDeltaMs === 0) {
+                                stop();
+                                return;
+                            }
+                            offsetPill.holdTicks += 1;
+                            const mult = offsetPill.holdTicks > 10 ? 10 : (offsetPill.holdTicks > 4 ? 5 : 1);
+                            LyricsModel.adjustOffsetMs(offsetPill.holdDeltaMs * mult);
+                        }
+                    }
+
+                    WheelHandler {
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: event => {
+                            const dir = event.angleDelta.y > 0 ? 1 : (event.angleDelta.y < 0 ? -1 : 0);
+                            if (dir === 0)
+                                return;
+                            const step = (event.modifiers & Qt.ShiftModifier) ? 5000
+                                : ((event.modifiers & Qt.ControlModifier) ? 100 : 500);
+                            LyricsModel.adjustOffsetMs(dir * step);
+                        }
+                    }
 
                     Row {
                         id: offsetRow
@@ -817,8 +848,24 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: -Theme.spacing.s4
                                 hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: LyricsModel.adjustOffsetMs(-100)
+                                onPressed: mouse => {
+                                    const step = mouse.button === Qt.RightButton ? -1000
+                                        : ((mouse.modifiers & Qt.ShiftModifier) ? -5000 : -100);
+                                    LyricsModel.adjustOffsetMs(step);
+                                    offsetPill.holdDeltaMs = step;
+                                    offsetPill.holdTicks = 0;
+                                    offsetHoldTimer.restart();
+                                }
+                                onReleased: {
+                                    offsetHoldTimer.stop();
+                                    offsetPill.holdDeltaMs = 0;
+                                }
+                                onCanceled: {
+                                    offsetHoldTimer.stop();
+                                    offsetPill.holdDeltaMs = 0;
+                                }
                             }
                         }
 
@@ -837,8 +884,16 @@ Item {
                             MouseArea {
                                 anchors.fill: parent
                                 anchors.margins: -Theme.spacing.s4
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: LyricsModel.offsetMs = 0
+                                onClicked: mouse => {
+                                    if (mouse.button === Qt.RightButton) {
+                                        LyricsModel.offsetMs = 0;
+                                    } else {
+                                        overlay.closeMenusExcept("lyrics");
+                                        overlay.lyricsMenuOpen = !overlay.lyricsMenuOpen;
+                                    }
+                                }
                             }
                         }
 
@@ -854,8 +909,24 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: -Theme.spacing.s4
                                 hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: LyricsModel.adjustOffsetMs(100)
+                                onPressed: mouse => {
+                                    const step = mouse.button === Qt.RightButton ? 1000
+                                        : ((mouse.modifiers & Qt.ShiftModifier) ? 5000 : 100);
+                                    LyricsModel.adjustOffsetMs(step);
+                                    offsetPill.holdDeltaMs = step;
+                                    offsetPill.holdTicks = 0;
+                                    offsetHoldTimer.restart();
+                                }
+                                onReleased: {
+                                    offsetHoldTimer.stop();
+                                    offsetPill.holdDeltaMs = 0;
+                                }
+                                onCanceled: {
+                                    offsetHoldTimer.stop();
+                                    offsetPill.holdDeltaMs = 0;
+                                }
                             }
                         }
                     }
@@ -2289,6 +2360,7 @@ Item {
                 showRomaji: AppSettings.showRomajiLyrics
                 romajiAligned: AppSettings.romajiAligned
                 onSeekRequested: seconds => PlaybackController.seek(Math.max(0, seconds - LyricsModel.offsetMs / 1000.0))
+                onAlignLineRequested: row => LyricsModel.alignLineToPosition(row, stage.smoothPosition)
 
                 Behavior on opacity {
                     NumberAnimation {
@@ -2597,7 +2669,7 @@ Item {
             anchors.right: parent.right
             anchors.rightMargin: Theme.spacing.s32
             y: 68
-            width: 244
+            width: 268
             height: lyricsMenuCol.implicitHeight + 2 * Theme.spacing.s12
             radius: Theme.radius.r12
             color: Theme.darkPalette.surfaceRaised
@@ -2704,6 +2776,183 @@ Item {
                     width: parent.width
                     height: 1
                     color: Theme.darkPalette.separator
+                }
+
+                // Multi-step lyric sync offset (±300 s) + one-click first-vocal alignment for DJ/extended remixes
+                Column {
+                    id: menuOffsetBox
+                    visible: LyricsModel.hasLyrics && LyricsModel.synced
+                    width: parent.width
+                    spacing: Theme.spacing.s6
+
+                    property int repeatDeltaMs: 0
+
+                    Timer {
+                        id: menuOffsetHoldTimer
+                        interval: 120
+                        repeat: true
+                        onTriggered: {
+                            if (menuOffsetBox.repeatDeltaMs !== 0)
+                                LyricsModel.adjustOffsetMs(menuOffsetBox.repeatDeltaMs);
+                            else
+                                stop();
+                        }
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 20
+
+                        Label {
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.spacing.s4
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Sync Offset")
+                            textStyle: Theme.typography.captionStrong
+                            color: Theme.darkPalette.labelSecondary
+                        }
+
+                        Row {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.spacing.s6
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: {
+                                    const s = LyricsModel.offsetMs / 1000.0;
+                                    if (Math.abs(s) < 0.01)
+                                        return "0.0s";
+                                    return (s > 0 ? "+" : "−") + Math.abs(s).toFixed(1) + "s";
+                                }
+                                textStyle: Theme.typography.captionStrong
+                                tabularNumbers: true
+                                color: LyricsModel.offsetMs !== 0 ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                            }
+
+                            Rectangle {
+                                visible: LyricsModel.offsetMs !== 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: resetOffLbl.implicitWidth + Theme.spacing.s8
+                                height: 18
+                                radius: height / 2
+                                color: resetOffArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                                Label {
+                                    id: resetOffLbl
+                                    anchors.centerIn: parent
+                                    text: qsTr("Reset")
+                                    textStyle: Theme.typography.micro
+                                    color: Theme.darkPalette.labelSecondary
+                                }
+
+                                MouseArea {
+                                    id: resetOffArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: LyricsModel.offsetMs = 0
+                                }
+                            }
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 3
+
+                        Repeater {
+                            model: [
+                                { label: "−5s", delta: -5000 },
+                                { label: "−1s", delta: -1000 },
+                                { label: "−.1", delta: -100 },
+                                { label: "+.1", delta: 100 },
+                                { label: "+1s", delta: 1000 },
+                                { label: "+5s", delta: 5000 }
+                            ]
+
+                            delegate: Rectangle {
+                                id: stepBtn
+                                required property var modelData
+                                width: Math.floor((menuOffsetBox.width - 5 * 3) / 6)
+                                height: 26
+                                radius: Theme.radius.r6
+                                color: stepArea.pressed
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                                    : (stepArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: stepBtn.modelData.label
+                                    textStyle: Theme.typography.micro
+                                    tabularNumbers: true
+                                    color: stepArea.containsMouse ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+                                }
+
+                                MouseArea {
+                                    id: stepArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onPressed: {
+                                        LyricsModel.adjustOffsetMs(stepBtn.modelData.delta);
+                                        menuOffsetBox.repeatDeltaMs = stepBtn.modelData.delta;
+                                        menuOffsetHoldTimer.restart();
+                                    }
+                                    onReleased: {
+                                        menuOffsetHoldTimer.stop();
+                                        menuOffsetBox.repeatDeltaMs = 0;
+                                    }
+                                    onCanceled: {
+                                        menuOffsetHoldTimer.stop();
+                                        menuOffsetBox.repeatDeltaMs = 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 28
+                        radius: Theme.radius.r8
+                        color: snapFirstArea.containsMouse
+                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.26)
+                            : Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.14)
+                        border.width: 1
+                        border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.36)
+
+                        Label {
+                            anchors.centerIn: parent
+                            text: qsTr("Snap 1st Line to Now")
+                            textStyle: Theme.typography.captionStrong
+                            color: overlay.stageAccent
+                        }
+
+                        MouseArea {
+                            id: snapFirstArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: LyricsModel.alignFirstVocalLineToPosition(stage.smoothPosition)
+                        }
+                    }
+
+                    Label {
+                        width: parent.width
+                        leftPadding: Theme.spacing.s4
+                        rightPadding: Theme.spacing.s4
+                        text: qsTr("Right-click any lyric line to align it here")
+                        textStyle: Theme.typography.micro
+                        color: Theme.darkPalette.labelTertiary
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Theme.darkPalette.separator
+                    }
                 }
 
                 Item {

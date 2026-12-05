@@ -838,7 +838,7 @@ void UserLibrary::setTrackLyricOffsetMs(const QString& path, int offsetMs) {
     if (key.isEmpty()) {
         return;
     }
-    offsetMs = std::clamp(offsetMs, -10000, 10000);
+    offsetMs = std::clamp(offsetMs, -300000, 300000);
     UserState& s = state();
     if (offsetMs == 0) {
         if (s.lyricOffsetsMs.remove(key) == 0) {

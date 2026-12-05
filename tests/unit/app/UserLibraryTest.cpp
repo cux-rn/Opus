@@ -2,6 +2,7 @@
 #include "UserLibrary.h"
 
 #include "LibraryModel.h"
+#include "LyricsModel.h"
 #include "PlaybackController.h"
 
 #include <gtest/gtest.h>
@@ -111,8 +112,32 @@ TEST_F(UserLibraryFixture, LyricOffsetAndCustomPathPersistPerTrack) {
     EXPECT_EQ(reloaded.lyricOffsetMs(QStringLiteral("d:\\music\\song.flac")), -350);
     EXPECT_EQ(reloaded.customLyricPath(track), QStringLiteral("D:/Lyrics/Song.lrc"));
 
+    reloaded.setLyricOffsetMs(track, -45200);
+    EXPECT_EQ(reloaded.lyricOffsetMs(track), -45200);
+    reloaded.setLyricOffsetMs(track, 500000);
+    EXPECT_EQ(reloaded.lyricOffsetMs(track), 300000);
+
     reloaded.setLyricOffsetMs(track, 0);
     EXPECT_EQ(reloaded.lyricOffsetMs(track), 0);
+}
+
+TEST_F(UserLibraryFixture, LyricsModelAlignsLargeDjIntroOffsetAndSkipsCredits) {
+    LyricsModel model;
+    model.loadLrcText(QStringLiteral(
+        "[00:00.00]作词 : 李晓杰\n"
+        "[00:01.00]作曲 : 李晓杰\n"
+        "[00:12.00]昨日一去不复回\n"
+        "[00:16.50]哦也开心比什么都贵\n"));
+
+    ASSERT_TRUE(model.alignFirstVocalLineToPosition(48.5));
+    EXPECT_EQ(model.offsetMs(), -36500);
+    const int idx = model.lineIndexAt(48.5);
+    ASSERT_GE(idx, 0);
+    EXPECT_EQ(model.lineAt(idx).value(QStringLiteral("text")).toString(), QStringLiteral("昨日一去不复回"));
+
+    ASSERT_TRUE(model.alignLineToPosition(idx + 1, 62.0));
+    EXPECT_EQ(model.offsetMs(), -45500);
+    EXPECT_EQ(model.lineIndexAt(62.0), idx + 1);
 }
 
 TEST_F(UserLibraryFixture, RecentHistoryContainsRecordedTracks) {

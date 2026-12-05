@@ -108,6 +108,6 @@ add_executable(opus_ui_tests
     unit/app/PodcastClientTest.cpp
     unit/app/RadioStreamTest.cpp
     unit/app/UserLibraryTest.cpp)
-target_link_libraries(opus_ui_tests PRIVATE opus_ui opus::audio GTest::gtest_main opus_warnings)
+target_link_libraries(opus_ui_tests PRIVATE opus_ui opus::audio opus::lyrics GTest::gtest_main opus_warnings)
 gtest_discover_tests(opus_ui_tests DISCOVERY_MODE PRE_TEST
     PROPERTIES ENVIRONMENT "PATH=$<TARGET_FILE_DIR:Qt6::Core>;$ENV{PATH}")

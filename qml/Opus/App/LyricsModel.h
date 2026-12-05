@@ -84,8 +84,14 @@ public:
     Q_INVOKABLE [[nodiscard]] QVariantMap lineAt(int row) const;
     /// Start time of `row` in seconds (adjusted for user offset, for click-to-seek).
     Q_INVOKABLE [[nodiscard]] double lineStartSeconds(int row) const;
-    /// Steps the per-track lyric offset by `deltaMs` (e.g. -100 / +100).
+    /// Steps the per-track lyric offset by `deltaMs` (e.g. -100 / +100 / -5000 / +5000).
     Q_INVOKABLE void adjustOffsetMs(int deltaMs);
+    /// Aligns lyric row `row` to the current playback position (`playbackPositionSec`) in one click
+    /// by computing `offsetMs = round((lineStartSec - playbackPositionSec) * 1000)`.
+    Q_INVOKABLE bool alignLineToPosition(int row, double playbackPositionSec);
+    /// Aligns the first actual vocal line (skipping interlude & credit header lines) to
+    /// `playbackPositionSec`, ideal for DJ remixes or extended intros shifted by tens of seconds.
+    Q_INVOKABLE bool alignFirstVocalLineToPosition(double playbackPositionSec);
     /// Binds a dropped external .lrc/.txt file to the current track and loads it immediately.
     Q_INVOKABLE bool bindLyricFile(const QUrl& fileUrl);
     /// Saves plugin/edited LRC text into Opus's own cache folder (never touches user's music folder),

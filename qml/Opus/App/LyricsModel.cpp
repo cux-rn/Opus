@@ -189,7 +189,7 @@ void LyricsModel::loadFromDisk(const QString& trackPath, const QString& customLr
 }
 
 void LyricsModel::setOffsetMs(int offsetMs) {
-    offsetMs = std::clamp(offsetMs, -10000, 10000);
+    offsetMs = std::clamp(offsetMs, -300000, 300000);
     if (offsetMs == m_offsetMs) {
         return;
     }
@@ -202,6 +202,68 @@ void LyricsModel::setOffsetMs(int offsetMs) {
 
 void LyricsModel::adjustOffsetMs(int deltaMs) {
     setOffsetMs(m_offsetMs + deltaMs);
+}
+
+bool LyricsModel::alignLineToPosition(int row, double playbackPositionSec) {
+    if (!m_lyrics.synced || row < 0 || row >= count() || !std::isfinite(playbackPositionSec) ||
+        playbackPositionSec < 0.0) {
+        return false;
+    }
+    const double rawStartSec =
+        static_cast<double>(m_lyrics.lines[static_cast<std::size_t>(row)].startMs) / 1000.0;
+    const int targetOffsetMs = static_cast<int>(std::llround((rawStartSec - playbackPositionSec) * 1000.0));
+    setOffsetMs(targetOffsetMs);
+    return true;
+}
+
+bool LyricsModel::alignFirstVocalLineToPosition(double playbackPositionSec) {
+    if (!m_lyrics.synced || m_lyrics.empty()) {
+        return false;
+    }
+    auto isCreditHeader = [](const QString& raw) {
+        const QString t = raw.trimmed();
+        if (t.isEmpty()) {
+            return true;
+        }
+        static const QStringList kPrefixes = {
+            QStringLiteral("作词"),   QStringLiteral("作詞"),   QStringLiteral("作曲"),
+            QStringLiteral("编曲"),   QStringLiteral("編曲"),   QStringLiteral("词"),
+            QStringLiteral("曲"),     QStringLiteral("演唱"),   QStringLiteral("原唱"),
+            QStringLiteral("歌手"),   QStringLiteral("制作"),   QStringLiteral("製作"),
+            QStringLiteral("混音"),   QStringLiteral("母带"),   QStringLiteral("和声"),
+            QStringLiteral("监制"),   QStringLiteral("出品"),   QStringLiteral("录音"),
+            QStringLiteral("吉他"),   QStringLiteral("贝斯"),   QStringLiteral("鼓"),
+            QStringLiteral("词曲"),   QStringLiteral("Lyrics"), QStringLiteral("Composed"),
+            QStringLiteral("Music"),  QStringLiteral("Arrange"), QStringLiteral("Producer"),
+            QStringLiteral("Vocal"),  QStringLiteral("Mix"),
+        };
+        for (const QString& p : kPrefixes) {
+            if (t.startsWith(p, Qt::CaseInsensitive) && t.size() > p.size()) {
+                const QChar sep = t.at(p.size());
+                if (sep == QLatin1Char(':') || sep == QChar(0xFF1A) || sep == QLatin1Char(' ') ||
+                    sep == QLatin1Char('/') || sep == QLatin1Char('-')) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    int fallbackRow = -1;
+    for (int i = 0; i < count(); ++i) {
+        const auto& line = m_lyrics.lines[static_cast<std::size_t>(i)];
+        if (line.isInterlude || line.text.empty()) {
+            continue;
+        }
+        if (fallbackRow < 0) {
+            fallbackRow = i;
+        }
+        const QString txt = fromUtf8(line.text);
+        if (!isCreditHeader(txt)) {
+            return alignLineToPosition(i, playbackPositionSec);
+        }
+    }
+    return fallbackRow >= 0 && alignLineToPosition(fallbackRow, playbackPositionSec);
 }
 
 bool LyricsModel::bindLyricFile(const QUrl& fileUrl) {

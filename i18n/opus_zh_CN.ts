@@ -1782,6 +1782,18 @@
         <translation>搜索在线歌词</translation>
     </message>
     <message>
+        <source>Sync Offset</source>
+        <translation>歌词偏移</translation>
+    </message>
+    <message>
+        <source>Snap 1st Line to Now</source>
+        <translation>首句对齐此刻</translation>
+    </message>
+    <message>
+        <source>Right-click any lyric line to align it here</source>
+        <translation>右键任意歌词行，可将其对齐到当前进度</translation>
+    </message>
+    <message>
         <source>Lyrics Style</source>
         <translation>歌词样式</translation>
     </message>
