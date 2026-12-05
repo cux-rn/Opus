@@ -32,8 +32,6 @@ Item {
     property bool kiaiBoost: false
     /// True in full-stage Beat Orb mode (larger radial corona, fuller orb diameter, wider ripples).
     property bool stageMode: false
-    /// When true, renders a subtle frosted play glyph over the orb only while paused.
-    property bool showPauseHint: false
     /// User-customizable visual knobs (persisted in AppSettings).
     property real spectrumScale: 1.0
     property real beatIntensity: 1.0
@@ -493,26 +491,6 @@ Item {
                 border.color: "#ffffff"
                 opacity: (1.0 - u * u) * 0.65
                 antialiasing: true
-            }
-
-            // Subtle paused indicator in full Orb Stage mode
-            Rectangle {
-                visible: orb.showPauseHint && !orb.playing
-                anchors.centerIn: parent
-                width: Math.round(orb.orbDiameter * 0.24)
-                height: width
-                radius: width / 2
-                color: Qt.rgba(0, 0, 0, 0.48)
-                border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.26)
-
-                Icon {
-                    anchors.centerIn: parent
-                    anchors.horizontalCenterOffset: 2
-                    name: "play"
-                    size: Math.round(parent.width * 0.46)
-                    color: Theme.darkPalette.labelPrimary
-                }
             }
 
             // Interactive press / rubber-band drag / click / double-click (OsuLogo input model)

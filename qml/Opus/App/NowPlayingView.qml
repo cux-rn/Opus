@@ -3495,7 +3495,7 @@ Item {
                         }
                     }
 
-                    // Full-width Acoustic Sound Waves toggle (melodic/piano note-triggered radiating waves)
+                    // Full-width Acoustic Sound Waves toggle (full-spectrum transient outward waves)
                     Rectangle {
                         width: parent.width
                         height: 30
@@ -3509,8 +3509,8 @@ Item {
                         Label {
                             anchors.centerIn: parent
                             text: AppSettings.orbShowWaves
-                                ? qsTr("Sound Waves (Notes) · On")
-                                : qsTr("Sound Waves (Notes) · Off")
+                                ? qsTr("Sound Waves · On")
+                                : qsTr("Sound Waves · Off")
                             textStyle: AppSettings.orbShowWaves ? Theme.typography.captionStrong : Theme.typography.caption
                             color: AppSettings.orbShowWaves ? overlay.stageAccent : Theme.darkPalette.labelSecondary
                         }
@@ -4288,7 +4288,6 @@ Item {
                 playing: PlaybackController.playing
                 kiaiBoost: PlaybackController.kiaiActive
                 stageMode: true
-                showPauseHint: true
                 spectrumScale: AppSettings.orbSpectrumScale
                 beatIntensity: AppSettings.orbBeatIntensity
                 rotationSpeed: 1.0

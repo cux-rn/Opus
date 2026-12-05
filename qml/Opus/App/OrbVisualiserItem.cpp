@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "OrbVisualiserItem.h"
 
+#include <QtQuick/QQuickWindow>
 #include <QtQuick/QSGGeometry>
 #include <QtQuick/QSGGeometryNode>
 #include <QtQuick/QSGVertexColorMaterial>
@@ -430,13 +431,16 @@ void OrbVisualiserItem::reset() {
     update();
 }
 
-void OrbVisualiserItem::spawnSoundWave(float pitchNorm, float strength) {
+void OrbVisualiserItem::spawnSoundWave(int bin, float pitchNorm, float strength, bool mirrorSide) {
+    constexpr float kPi = static_cast<float>(std::numbers::pi);
     constexpr float kTwoPi = static_cast<float>(2.0 * std::numbers::pi);
-    constexpr float kGoldenAngle = 2.39996323f;
     const float p = std::clamp(pitchNorm, 0.0f, 1.0f);
-    const float s = std::clamp(strength, 0.35f, 1.0f);
+    const float s = std::clamp(strength, 0.32f, 1.0f);
 
-    // Pick an inactive slot if available; otherwise overwrite the oldest wave in ring order.
+    // Pool recycling policy:
+    // 1. Prefer any inactive slot (normal path — waves recycle automatically once past exitRadius).
+    // 2. Under hyper-dense transients when all kMaxSoundWaves slots are active, recycle the wave
+    //    closest to exiting the screen so fresh attacks never drop and visual clutter stays bounded.
     int slot = -1;
     for (int i = 0; i < kMaxSoundWaves; ++i) {
         const int idx = (m_waveCursor + i) % kMaxSoundWaves;
@@ -446,27 +450,64 @@ void OrbVisualiserItem::spawnSoundWave(float pitchNorm, float strength) {
         }
     }
     if (slot < 0) {
+        float maxProgress = -1.0f;
+        for (int i = 0; i < kMaxSoundWaves; ++i) {
+            const SoundWave& cand = m_waves[static_cast<std::size_t>(i)];
+            const float prog = cand.radiusPx / std::max(1.0f, cand.exitRadius);
+            if (prog > maxProgress) {
+                maxProgress = prog;
+                slot = i;
+            }
+        }
+    }
+    if (slot < 0) {
         slot = m_waveCursor;
     }
     m_waveCursor = (slot + 1) % kMaxSoundWaves;
     ++m_waveSeq;
 
-    // Fan consecutive piano/melody notes naturally around the orb using pitch + golden-angle offset.
-    const float angle = std::fmod(
-        m_ringRotation + p * kTwoPi * 0.85f + static_cast<float>(m_waveSeq) * kGoldenAngle * 0.42f, kTwoPi);
+    // Launch directly from the orb rim at the quadrant/angle corresponding to the spiking spectrum bar.
+    const float innerR = static_cast<float>(std::max(24.0, m_innerRadius));
+    const float startR = innerR + (m_stageMode ? 15.0f : 11.0f);
+
+    // Compute off-screen exit radius past the farthest corner of the host window so every wave
+    // travels cleanly beyond the visible screen edge before recycling.
+    float exitR = std::max(1150.0f, static_cast<float>(std::hypot(width(), height())) + 420.0f);
+    if (QQuickWindow* win = window(); win != nullptr) {
+        const QPointF centerScene = mapToScene(QPointF(width() * 0.5, height() * 0.5));
+        const double maxDx = std::max(centerScene.x(), static_cast<double>(win->width()) - centerScene.x());
+        const double maxDy = std::max(centerScene.y(), static_cast<double>(win->height()) - centerScene.y());
+        const float cornerDist = static_cast<float>(std::hypot(maxDx, maxDy));
+        exitR = std::max(startR + 360.0f, cornerDist + 110.0f);
+    }
+
+    // Align emission angle with the 2-fold mirrored spectrum layout (low bins near poles, highs on flanks).
+    const float halfOffset = mirrorSide ? kPi : 0.0f;
+    const bool flipInHalf = ((m_waveSeq + bin) & 1) != 0;
+    const float localAngle = flipInHalf ? (kPi - p * (kPi * 0.5f)) : (p * (kPi * 0.5f));
+    const float jitter = (static_cast<float>((m_waveSeq * 7 + bin * 13) % 11) - 5.0f) * 0.011f;
+    float angle = std::fmod(m_ringRotation + halfOffset + localAngle + jitter, kTwoPi);
+    if (angle < 0.0f) {
+        angle += kTwoPi;
+    }
 
     SoundWave& w = m_waves[static_cast<std::size_t>(slot)];
     w.active = true;
+    w.radiusPx = startR;
+    w.startRadius = startR;
+    w.exitRadius = exitR;
+    // Steady Synthesia-style outward travel speed (px/s): bass slightly heavier, highs crisp & brisk.
+    const float baseSpeed = m_stageMode ? 430.0f : 350.0f;
+    w.speedPx = baseSpeed * (0.86f + 0.30f * p + 0.22f * s) * (m_kiai ? 1.12f : 1.0f);
     w.ageSec = 0.0f;
-    w.durationSec = 1.38f - 0.42f * p; // bass lingers ~1.4 s, high notes crisp ~0.96 s
-    w.angle = angle < 0.0f ? (angle + kTwoPi) : angle;
-    w.baseSweep =
-        (1.36f - 0.82f * p) * (0.86f + 0.24f * s); // low notes wide (~78 deg), high notes tight (~31 deg)
-    w.travelMul = (m_stageMode ? 1.18f : 0.64f) + (m_stageMode ? 0.56f : 0.28f) * s;
+    w.angle = angle;
+    // Low kicks emit wide bold arcs (~46 deg), mids crisp (~30 deg), highs sleek (~19 deg).
+    w.baseSweep = (0.76f - 0.44f * p) * (0.88f + 0.22f * s);
     w.strength = s;
-    w.hueShiftDeg = -28.0f + 86.0f * p; // warm low notes -> pure accent mids -> crystalline highs
+    // Pitch-mapped harmonic palette: warm bass -> pure album accent mids -> luminous crystalline highs.
+    w.hueShiftDeg = -34.0f + 92.0f * p;
     w.ripples = 2.0f + 3.0f * p;
-    w.hasEcho = s > 0.50f;
+    w.thickness = (m_stageMode ? 3.2f : 2.5f) * (1.24f - 0.46f * p) * (0.82f + 0.34f * s);
 }
 
 void OrbVisualiserItem::step(double dtMs) {
@@ -645,49 +686,99 @@ void OrbVisualiserItem::step(double dtMs) {
         }
     }
 
-    // 5. Melodic / piano note onset detector -> radiating acoustic sound waves.
+    // 5. Full-spectrum transient onset detector -> radial Synthesia-style sound waves flying off-screen.
     if (m_wavesEnabled) {
         m_waveCooldown = std::max(0.0f, m_waveCooldown - dtSec);
         for (float& cd : m_bandCooldown) {
             cd = std::max(0.0f, cd - dtSec);
         }
         if (m_playing && m_fftCount >= 12) {
-            const float emaAlpha = 1.0f - std::exp(-dtSec * 9.0f);
-            const float thresh = 0.062f + 0.055f * m_spectralFloor;
-            const int hiBin = std::min(m_fftCount - 2, 26);
+            const float emaAlpha = 1.0f - std::exp(-dtSec * 10.5f);
+            const float baseThresh = 0.052f + 0.048f * m_spectralFloor;
+            const int hiBin = std::min(m_fftCount - 1, 29);
 
-            int bestBin = -1;
-            float bestScore = 0.0f;
-            float bestFlux = 0.0f;
-            for (int b = 2; b <= hiBin; ++b) {
+            std::array<float, 32> flux{};
+            for (int b = 0; b <= hiBin; ++b) {
                 const auto ub = static_cast<std::size_t>(b);
                 const float cur = m_fft[ub];
-                const float flux = cur - m_prevFft[ub];
+                flux[ub] = std::max(0.0f, cur - m_prevFft[ub]);
                 m_prevFft[ub] += (cur - m_prevFft[ub]) * emaAlpha;
+            }
 
-                // Require a crisp upward attack on a local tonal peak (isolates piano strikes, plucks,
-                // bells, and synth/vocal attacks without spamming on flat broadband noise).
-                const bool tonalPeak = cur >= m_fft[ub - 1] * 0.96f && cur >= m_fft[ub + 1] * 0.96f;
-                if (m_waveCooldown <= 0.0f && m_bandCooldown[ub] <= 0.0f && tonalPeak && cur > 0.14f &&
-                    flux > thresh) {
-                    // Slight preference for melodic mid/piano bands (bins 6..20).
-                    const float pitchWeight = (b >= 6 && b <= 20) ? 1.15f : 0.95f;
-                    const float score = (flux - thresh) * pitchWeight + cur * 0.12f;
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestBin = b;
-                        bestFlux = flux;
+            // Collect up to 3 distinct simultaneous transient peaks across the spectrum (e.g. kick +
+            // piano chord + hi-hat hitting on the same beat all launch simultaneously!).
+            struct PeakCand {
+                int bin = -1;
+                float score = 0.0f;
+                float excess = 0.0f;
+            };
+            std::array<PeakCand, 3> topPeaks{};
+            for (int b = 0; b <= hiBin; ++b) {
+                const auto ub = static_cast<std::size_t>(b);
+                if (m_bandCooldown[ub] > 0.0f) {
+                    continue;
+                }
+                const float cur = m_fft[ub];
+                const float f = flux[ub];
+                // Lower threshold slightly in highs where FFT energy is naturally lighter.
+                const float binThresh = baseThresh * (b >= 18 ? 0.78f : 1.0f);
+                const float minMag = (b >= 18) ? 0.09f : 0.13f;
+                if (cur <= minMag || f <= binThresh) {
+                    continue;
+                }
+                const bool localFluxMax =
+                    (b == 0 || f >= flux[ub - 1] * 0.98f) && (b == hiBin || f >= flux[ub + 1] * 0.98f);
+                if (!localFluxMax) {
+                    continue;
+                }
+                const float score = (f - binThresh) * 1.4f + cur * 0.15f;
+                // Keep peaks separated by at least 2 bins so one drum hit doesn't spam adjacent bins.
+                bool merged = false;
+                for (PeakCand& tp : topPeaks) {
+                    if (tp.bin >= 0 && std::abs(tp.bin - b) <= 2) {
+                        if (score > tp.score) {
+                            tp = {b, score, f - binThresh};
+                        }
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) {
+                    int minSlot = 0;
+                    for (int k = 1; k < 3; ++k) {
+                        if (topPeaks[static_cast<std::size_t>(k)].score <
+                            topPeaks[static_cast<std::size_t>(minSlot)].score) {
+                            minSlot = k;
+                        }
+                    }
+                    if (score > topPeaks[static_cast<std::size_t>(minSlot)].score) {
+                        topPeaks[static_cast<std::size_t>(minSlot)] = {b, score, f - binThresh};
                     }
                 }
             }
-            if (bestBin >= 0) {
-                const float pitchNorm = static_cast<float>(bestBin - 2) / 24.0f;
-                const float strength =
-                    std::clamp((bestFlux - thresh) * 3.8f + m_fft[static_cast<std::size_t>(bestBin)] * 0.45f,
-                               0.38f, 1.0f);
-                spawnSoundWave(pitchNorm, strength);
-                m_bandCooldown[static_cast<std::size_t>(bestBin)] = 0.17f;
-                m_waveCooldown = m_kiai ? 0.055f : 0.072f;
+
+            if (m_waveCooldown <= 0.0f) {
+                int launched = 0;
+                for (const PeakCand& tp : topPeaks) {
+                    if (tp.bin < 0) {
+                        continue;
+                    }
+                    const auto ub = static_cast<std::size_t>(tp.bin);
+                    const float pitchNorm =
+                        static_cast<float>(tp.bin) / static_cast<float>(std::max(1, hiBin));
+                    const float strength = std::clamp(tp.excess * 4.2f + m_fft[ub] * 0.45f, 0.34f, 1.0f);
+                    const bool mirrorSide = ((m_waveSeq + tp.bin) & 2) != 0;
+                    spawnSoundWave(tp.bin, pitchNorm, strength, mirrorSide);
+                    // Strong bass/kick transients also launch the opposite symmetric pole for punch.
+                    if (tp.bin <= 3 && strength > 0.68f) {
+                        spawnSoundWave(tp.bin, pitchNorm, strength * 0.85f, !mirrorSide);
+                    }
+                    m_bandCooldown[ub] = (tp.bin <= 4) ? 0.13f : 0.095f;
+                    ++launched;
+                }
+                if (launched > 0) {
+                    m_waveCooldown = m_kiai ? 0.032f : 0.042f;
+                }
             }
         } else {
             const float decay = std::exp(-dtSec * 6.0f);
@@ -701,8 +792,11 @@ void OrbVisualiserItem::step(double dtMs) {
                 continue;
             }
             w.ageSec += dtSec;
-            if (w.ageSec >= w.durationSec) {
-                w.active = false;
+            // Subtle initial launch punch off the rim, then steady Synthesia-style outward cruise.
+            const float launchBoost = 1.0f + 0.38f * std::exp(-w.ageSec * 7.5f);
+            w.radiusPx += w.speedPx * launchBoost * dtSec;
+            if (w.radiusPx > w.exitRadius) {
+                w.active = false; // Completely off-screen -> recycle slot cleanly
             }
         }
     }
@@ -731,7 +825,7 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     if (m_wavesEnabled) {
         for (const SoundWave& w : m_waves) {
             if (w.active) {
-                waveArcDraws += w.hasEcho ? 2 : 1;
+                ++waveArcDraws;
             }
         }
     }
@@ -1054,56 +1148,51 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     }
 
     // -------------------------------------------------------------------------
-    // Layer 6: Melodic Note-Triggered Radiating Acoustic Sound Waves (piano/note pulses!)
+    // Layer 6: Full-Spectrum Radial Synthesia-Style Outward Sound Waves
+    //          (every transient launches off the orb rim and flies past the screen edge!)
     // -------------------------------------------------------------------------
     if (waveArcDraws > 0) {
         for (const SoundWave& w : m_waves) {
             if (!w.active) {
                 continue;
             }
-            const float p = std::clamp(w.ageSec / std::max(0.1f, w.durationSec), 0.0f, 1.0f);
-            // Fast launch off the orb rim, smooth acoustic deceleration as the wave disperses outward.
-            const float ease = 1.0f - std::pow(1.0f - p, 2.35f);
-            const float attack = std::clamp(p / 0.055f, 0.0f, 1.0f);
-            const float fade = attack * std::pow(1.0f - p, 1.80f);
-            const float baseR = innerR * 1.04f + ease * innerR * w.travelMul;
-            const float sweep = w.baseSweep * (1.0f + 0.54f * ease);
+            const float travelSpan = std::max(1.0f, w.exitRadius - w.startRadius);
+            const float distFromRim = std::max(0.0f, w.radiusPx - w.startRadius);
+            const float travelFrac = std::clamp(distFromRim / travelSpan, 0.0f, 1.0f);
+
+            // Instant crisp emergence off the rim, sustained readability all the way across the screen,
+            // then a smooth fade-out only past the off-screen margin right before automatic recycling.
+            const float attack = std::clamp(distFromRim / 28.0f, 0.0f, 1.0f);
+            const float sustain = 1.0f - 0.34f * travelFrac;
+            const float edgeOut =
+                (travelFrac > 0.90f) ? std::clamp((1.0f - travelFrac) / 0.10f, 0.0f, 1.0f) : 1.0f;
+            const float alphaEnv = attack * sustain * edgeOut;
+
+            // Gentle angular taper with distance so physical arc length widens gracefully like a real
+            // propagating sound wave without swallowing the entire viewport at large radii.
+            const float radiusRatio = w.startRadius / std::max(w.startRadius, w.radiusPx);
+            const float sweep = w.baseSweep * std::pow(radiusRatio, 0.38f);
 
             float waveHaloR = primaryR;
             float waveHaloG = primaryG;
             float waveHaloB = primaryB;
-            harmonicAccent(m_color, w.hueShiftDeg, 0.16f, satScale, waveHaloR, waveHaloG, waveHaloB);
+            harmonicAccent(m_color, w.hueShiftDeg, 0.06f, satScale, waveHaloR, waveHaloG, waveHaloB);
 
             float waveCrestR = tipR;
             float waveCrestG = tipG;
             float waveCrestB = tipB;
-            harmonicAccent(m_color, w.hueShiftDeg * 0.55f, 0.68f, satScale, waveCrestR, waveCrestG,
+            harmonicAccent(m_color, w.hueShiftDeg * 0.55f, 0.42f, satScale, waveCrestR, waveCrestG,
                            waveCrestB);
 
-            const float scaleMult = m_stageMode ? 1.0f : 0.72f;
-            const float innerHW = (7.2f + 4.5f * w.strength) * (1.0f - 0.32f * p) * scaleMult;
-            const float outerHW = (3.0f + 1.8f * w.strength) * (1.0f - 0.25f * p) * scaleMult;
-            const float rippleAmp = (1.6f + 2.4f * w.strength) * (1.0f - 0.55f * p) * scaleMult;
+            const float innerHW = w.thickness * 3.10f * (1.0f + 0.22f * travelFrac);
+            const float outerHW = w.thickness * 0.96f * (1.0f + 0.14f * travelFrac);
+            const float rippleAmp = (0.55f + 0.75f * w.strength) * (1.0f - 0.35f * travelFrac);
             const float peakI = std::clamp(
-                (0.52f + 0.38f * w.strength) * fade * visAlpha * (m_kiai ? 1.18f : 1.0f), 0.0f, 0.95f);
+                (0.50f + 0.42f * w.strength) * alphaEnv * visAlpha * (m_kiai ? 1.15f : 1.0f), 0.0f, 0.94f);
 
-            emitAcousticWaveArc(verts, vIdx, cx, cy, baseR, innerHW, outerHW, w.angle, sweep, w.ripples,
-                                rippleAmp, p * 9.5f, kWaveArcSegs, waveHaloR, waveHaloG, waveHaloB,
+            emitAcousticWaveArc(verts, vIdx, cx, cy, w.radiusPx, innerHW, outerHW, w.angle, sweep, w.ripples,
+                                rippleAmp, w.ageSec * 7.2f, kWaveArcSegs, waveHaloR, waveHaloG, waveHaloB,
                                 waveCrestR, waveCrestG, waveCrestB, peakI);
-
-            if (w.hasEcho) {
-                // Feathered trailing 2nd-harmonic wavefront for unmistakable acoustic sound-wave depth.
-                const float echoLag = (14.0f + 12.0f * ease) * scaleMult;
-                const float echoR = std::max(innerR * 1.01f, baseR - echoLag);
-                float echoRCol = prismR;
-                float echoGCol = prismG;
-                float echoBCol = prismB;
-                harmonicAccent(m_color, w.hueShiftDeg + 22.0f, 0.42f, satScale, echoRCol, echoGCol, echoBCol);
-                emitAcousticWaveArc(verts, vIdx, cx, cy, echoR, innerHW * 0.62f, outerHW * 0.62f, w.angle,
-                                    sweep * 0.84f, w.ripples * 1.35f, rippleAmp * 0.65f, p * 11.5f + 1.2f,
-                                    kWaveArcSegs, waveHaloR, waveHaloG, waveHaloB, echoRCol, echoGCol,
-                                    echoBCol, peakI * 0.44f);
-            }
         }
     }
 

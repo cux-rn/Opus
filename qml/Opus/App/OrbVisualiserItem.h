@@ -54,7 +54,7 @@ class OrbVisualiserItem : public QQuickItem {
 public:
     static constexpr int kMaxBarCount = 96;
     static constexpr int kStreakCount = 28;
-    static constexpr int kMaxSoundWaves = 14;
+    static constexpr int kMaxSoundWaves = 48;
 
     explicit OrbVisualiserItem(QQuickItem* parent = nullptr);
 
@@ -157,23 +157,25 @@ private:
         float alpha = 0.5f;
     };
 
-    /// Directional acoustic wavefront triggered by melodic/piano note attacks, radiating outward
-    /// from the orb rim with subtle harmonic ripple and optional trailing echo arc.
+    /// Radial transient sound wave launched directly from a spiking frequency bin on the orb rim,
+    /// cruising smoothly outward past the screen boundary before automatic pool recycling.
     struct SoundWave {
         bool active = false;
+        float radiusPx = 0.0f;     ///< Current radial distance from orb center (px).
+        float startRadius = 0.0f;  ///< Launch radius on the orb rim (px).
+        float exitRadius = 900.0f; ///< Off-screen recycle radius beyond the farthest window corner (px).
+        float speedPx = 420.0f;    ///< Outward cruise velocity (px/s).
         float ageSec = 0.0f;
-        float durationSec = 1.1f;
-        float angle = 0.0f;       ///< Center emission angle (radians).
-        float baseSweep = 0.85f;  ///< Initial angular width (radians), fans open as it travels.
-        float travelMul = 1.1f;   ///< Outward distance multiplier relative to innerRadius.
-        float strength = 0.7f;    ///< Note attack intensity in [0.35, 1.0].
+        float angle = 0.0f;       ///< Emission angle matching the spiking spectrum bar (radians).
+        float baseSweep = 0.65f;  ///< Angular width (radians), gently expands as it travels.
+        float strength = 0.7f;    ///< Transient impact intensity in [0.30, 1.0].
         float hueShiftDeg = 0.0f; ///< Pitch-mapped harmonic hue shift (warm bass -> crystalline highs).
         float ripples = 3.0f;     ///< Subtle acoustic vibration cycles along the wavefront arc.
-        bool hasEcho = false;     ///< Secondary fainter harmonic wavefront trailing behind.
+        float thickness = 3.0f;   ///< Core ribbon half-thickness (px).
     };
 
     void initStreaks();
-    void spawnSoundWave(float pitchNorm, float strength);
+    void spawnSoundWave(int bin, float pitchNorm, float strength, bool mirrorSide);
 
     QVariantList m_bands;
     std::array<float, 32> m_fft{};
