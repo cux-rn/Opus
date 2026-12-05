@@ -237,8 +237,14 @@ TEST(BeatGridEstimator, TracksAlternatingStepTempoChanges105To155) {
     std::vector<float> env(n, 0.01f);
 
     double tMs = 200.0;
+    std::vector<double> trueSwitchMs;
+    bool prevFast = false;
     while (tMs < kDurSec * 1000.0) {
         const bool fast = (tMs >= 32000.0 && tMs < 62000.0) || (tMs >= 82000.0);
+        if (fast != prevFast) {
+            trueSwitchMs.push_back(tMs);
+            prevFast = fast;
+        }
         const double beatMs = fast ? (60000.0 / 155.0) : (60000.0 / 105.0);
         const auto center = static_cast<int>(std::llround(tMs / kHopMs));
         for (int d = -2; d <= 2; ++d) {
@@ -251,7 +257,8 @@ TEST(BeatGridEstimator, TracksAlternatingStepTempoChanges105To155) {
     }
 
     const BeatGrid grid = estimateBeatGridFromEnvelope(env, kHopMs);
-    ASSERT_GE(grid.segments.size(), 4u);
+    ASSERT_EQ(grid.segments.size(), 4u);
+    ASSERT_EQ(trueSwitchMs.size(), 3u);
 
     auto bpmAt = [&](double queryMs) -> double {
         double b = grid.segments.front().beatLengthMs;
@@ -264,10 +271,14 @@ TEST(BeatGridEstimator, TracksAlternatingStepTempoChanges105To155) {
         }
         return 60000.0 / b;
     };
-    EXPECT_NEAR(bpmAt(16000.0), 105.0, 1.5);
-    EXPECT_NEAR(bpmAt(47000.0), 155.0, 1.5);
-    EXPECT_NEAR(bpmAt(72000.0), 105.0, 1.5);
-    EXPECT_NEAR(bpmAt(110000.0), 155.0, 1.5);
+    EXPECT_NEAR(bpmAt(16000.0), 105.0, 0.5);
+    EXPECT_NEAR(bpmAt(47000.0), 155.0, 0.5);
+    EXPECT_NEAR(bpmAt(72000.0), 105.0, 0.5);
+    EXPECT_NEAR(bpmAt(110000.0), 155.0, 0.5);
+    // Verify zero-delay beat-aligned transitions across all 3 BPM switches.
+    for (std::size_t i = 0; i < 3; ++i) {
+        EXPECT_NEAR(grid.segments[i + 1].timeMs, trueSwitchMs[i], 20.0);
+    }
 }
 
 TEST(BeatGridEstimator, LocksOnto242BpmSpeedcoreWithoutAliasCollapse) {
