@@ -755,5 +755,214 @@ TEST(PlayerTest, SharedModeNegotiatesFallbackRateForExoticSourceRate) {
     EXPECT_EQ(player.activeShareMode(), ShareMode::Shared);
 }
 
+/// Deterministic pull-driven output for exact dual-output waveform, volume, delay, and clock-drift tests.
+class ManualOutput final : public AudioOutput {
+public:
+    explicit ManualOutput(std::string name, bool failOpen = false)
+        : m_name(std::move(name))
+        , m_failOpen(failOpen) {}
+
+    Result<void> open(const OutputOptions& options) override {
+        if (m_failOpen) {
+            return makeError(ErrorCode::DeviceUnavailable, "Simulated secondary device unavailable");
+        }
+        m_channels = options.channels;
+        m_rate = options.sampleRate;
+        return {};
+    }
+
+    Result<void> start(RenderSource& source) override {
+        m_source = &source;
+        m_frames.store(0);
+        return {};
+    }
+    void stop() override { m_source = nullptr; }
+    void close() override { m_source = nullptr; }
+
+    void pull(std::size_t frames, std::vector<float>& out) {
+        if (m_source == nullptr) {
+            return;
+        }
+        std::vector<float> block(frames * static_cast<std::size_t>(m_channels));
+        m_source->render(block);
+        out.insert(out.end(), block.begin(), block.end());
+        m_frames.fetch_add(static_cast<std::int64_t>(frames));
+    }
+
+    [[nodiscard]] OutputPosition position() const override {
+        const std::int64_t f = m_frames.load();
+        return {f, static_cast<double>(f) / std::max(1, m_rate)};
+    }
+    [[nodiscard]] std::string deviceName() const override { return m_name; }
+
+private:
+    std::string m_name;
+    bool m_failOpen = false;
+    int m_channels = 2;
+    int m_rate = 44100;
+    RenderSource* m_source = nullptr;
+    std::atomic<std::int64_t> m_frames{0};
+};
+
+TEST(PlayerTest, DualOutputMirrorsAudioWithIndependentVolume) {
+    const auto path = std::filesystem::temp_directory_path() / "opus_dual_output_volume.wav";
+    // 1.5 seconds of stereo 44.1 kHz test signal.
+    test::writeToneWav(path, 0, kToneRate * 3 / 2, kToneRate);
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(p, ec);
+        }
+    } cleanup{path};
+
+    auto primaryOwned = std::make_unique<ManualOutput>("Headphones");
+    ManualOutput* primary = primaryOwned.get();
+    ManualOutput* secondary = nullptr;
+
+    PlayerOptions opts;
+    opts.mode = ShareMode::Shared;
+    opts.deviceId = "dev-headphones";
+    opts.secondaryDeviceId = "dev-speakers";
+    opts.secondaryVolume = 0.5;
+    opts.secondaryDelayMs = 0;
+
+    Player player(std::move(primaryOwned), opts);
+    player.setSecondaryOutputFactory([&] {
+        auto out = std::make_unique<ManualOutput>("Speakers");
+        secondary = out.get();
+        return out;
+    });
+
+    const auto opened = player.open(path);
+    ASSERT_TRUE(opened) << opened.error().message;
+    ASSERT_TRUE(player.secondaryOutputActive());
+    EXPECT_EQ(player.secondaryDeviceName(), "Speakers");
+    EXPECT_TRUE(player.secondaryOutputError().empty());
+
+    ASSERT_TRUE(player.play());
+
+    std::vector<float> priBuf;
+    std::vector<float> secBuf;
+    // Step ~1.0 s (90 blocks x 512 frames = 46,080 frames) in lockstep.
+    for (int i = 0; i < 90; ++i) {
+        primary->pull(512, priBuf);
+        secondary->pull(512, secBuf);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    player.stop();
+
+    EXPECT_EQ(player.underruns(), 0u);
+    EXPECT_EQ(player.secondaryUnderruns(), 0u);
+
+    // Measure steady-state RMS over the second half (well past fade-in and 20 ms prime cushion).
+    auto rmsHalf = [](const std::vector<float>& buf) {
+        const std::size_t start = buf.size() / 2;
+        double sumSq = 0.0;
+        for (std::size_t i = start; i < buf.size(); ++i) {
+            sumSq += static_cast<double>(buf[i]) * static_cast<double>(buf[i]);
+        }
+        return std::sqrt(sumSq / static_cast<double>(buf.size() - start));
+    };
+    const double priRms = rmsHalf(priBuf);
+    const double secRms = rmsHalf(secBuf);
+    ASSERT_GT(priRms, 0.1);
+    EXPECT_NEAR(secRms / priRms, 0.5, 0.03);
+}
+
+TEST(PlayerTest, DualOutputTracksClockDriftAndDelayWithoutUnderruns) {
+    const auto path = std::filesystem::temp_directory_path() / "opus_dual_output_drift.wav";
+    // 3.0 seconds of stereo 44.1 kHz test signal.
+    test::writeToneWav(path, 0, kToneRate * 3, kToneRate);
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(p, ec);
+        }
+    } cleanup{path};
+
+    auto primaryOwned = std::make_unique<ManualOutput>("Headphones");
+    ManualOutput* primary = primaryOwned.get();
+    ManualOutput* secondary = nullptr;
+
+    PlayerOptions opts;
+    opts.mode = ShareMode::Shared;
+    opts.deviceId = "dev-headphones";
+    opts.secondaryDeviceId = "dev-speakers";
+    opts.secondaryVolume = 1.0;
+    opts.secondaryDelayMs = 45;
+
+    Player player(std::move(primaryOwned), opts);
+    player.setSecondaryOutputFactory([&] {
+        auto out = std::make_unique<ManualOutput>("Speakers");
+        secondary = out.get();
+        return out;
+    });
+
+    ASSERT_TRUE(player.open(path));
+    ASSERT_TRUE(player.secondaryOutputActive());
+    ASSERT_TRUE(player.play());
+
+    std::vector<float> priBuf;
+    std::vector<float> secBuf;
+    // Simulate +250 ppm faster secondary crystal (every 8th block pulls 1 extra frame = ~+244 ppm)
+    // across ~2.2 seconds of audio (190 blocks).
+    for (int i = 0; i < 190; ++i) {
+        primary->pull(512, priBuf);
+        secondary->pull((i % 8 == 0) ? 513u : 512u, secBuf);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    player.stop();
+
+    EXPECT_EQ(player.underruns(), 0u);
+    EXPECT_EQ(player.secondaryUnderruns(), 0u);
+
+    // First 35 ms of secondary must still be silent due to 20 ms base + 45 ms requested delay.
+    const std::size_t silentSamples = static_cast<std::size_t>(0.035 * kToneRate) * 2;
+    double earlyPeak = 0.0;
+    for (std::size_t i = 0; i < std::min(silentSamples, secBuf.size()); ++i) {
+        earlyPeak = std::max(earlyPeak, static_cast<double>(std::abs(secBuf[i])));
+    }
+    EXPECT_LT(earlyPeak, 1e-4);
+
+    // Tail of secondary must carry full signal energy (no drift collapse or starvation).
+    double tailSq = 0.0;
+    const std::size_t tailStart = secBuf.size() * 3 / 4;
+    for (std::size_t i = tailStart; i < secBuf.size(); ++i) {
+        tailSq += static_cast<double>(secBuf[i]) * static_cast<double>(secBuf[i]);
+    }
+    const double tailRms = std::sqrt(tailSq / static_cast<double>(secBuf.size() - tailStart));
+    EXPECT_GT(tailRms, 0.1);
+}
+
+TEST(PlayerTest, DualOutputFailureDoesNotBreakPrimaryPlayback) {
+    const auto path = std::filesystem::temp_directory_path() / "opus_dual_output_failopen.wav";
+    test::writeToneWav(path, 0, kToneRate / 4, kToneRate);
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(p, ec);
+        }
+    } cleanup{path};
+
+    auto primaryOwned = std::make_unique<ManualOutput>("Headphones");
+    PlayerOptions opts;
+    opts.mode = ShareMode::Shared;
+    opts.deviceId = "dev-headphones";
+    opts.secondaryDeviceId = "dev-unplugged-speakers";
+
+    Player player(std::move(primaryOwned), opts);
+    player.setSecondaryOutputFactory([] { return std::make_unique<ManualOutput>("Unplugged", true); });
+
+    const auto opened = player.open(path);
+    ASSERT_TRUE(opened) << opened.error().message;
+    EXPECT_FALSE(player.secondaryOutputActive());
+    EXPECT_FALSE(player.secondaryOutputError().empty());
+    ASSERT_TRUE(player.play());
+    player.stop();
+}
+
 } // namespace
 } // namespace opus::audio

@@ -2912,6 +2912,54 @@ Title - Artist
         <translation>卡拉 OK 伴奏</translation>
     </message>
     <message>
+        <source>Dual output (Headphones + Speakers)</source>
+        <translation>双设备同步输出（耳机 + 音响）</translation>
+    </message>
+    <message>
+        <source>Play simultaneously to a second audio device with automatic clock-drift sync. Primary output keeps master clock and bit-perfect priority.</source>
+        <translation>通过自动时钟防漂移同步，同时向第二台音频设备输出。主设备保持主时钟与位完美优先。</translation>
+    </message>
+    <message>
+        <source>Dual output</source>
+        <translation>双设备同步输出</translation>
+    </message>
+    <message>
+        <source>Secondary device</source>
+        <translation>副输出设备</translation>
+    </message>
+    <message>
+        <source>Primary</source>
+        <translation>主设备</translation>
+    </message>
+    <message>
+        <source>Secondary volume</source>
+        <translation>副设备音量</translation>
+    </message>
+    <message>
+        <source>Secondary output volume</source>
+        <translation>副输出设备音量</translation>
+    </message>
+    <message>
+        <source>Delay compensation</source>
+        <translation>延迟补偿</translation>
+    </message>
+    <message>
+        <source>Secondary output delay compensation</source>
+        <translation>副输出设备延迟补偿</translation>
+    </message>
+    <message>
+        <source>%1 ms</source>
+        <translation>%1 ms</translation>
+    </message>
+    <message>
+        <source>Mirroring to: %1</source>
+        <translation>正在同步输出至：%1</translation>
+    </message>
+    <message>
+        <source>Secondary inactive: %1</source>
+        <translation>副设备未启用：%1</translation>
+    </message>
+    <message>
         <source>Output dither &amp; noise shaping</source>
         <translation>输出抖动与噪声整形</translation>
     </message>
@@ -4124,6 +4172,10 @@ Title - Artist
     <message>
         <source>Digital Volume</source>
         <translation>数字音量</translation>
+    </message>
+    <message>
+        <source>Secondary Output</source>
+        <translation>副设备同步输出</translation>
     </message>
     <message>
         <source>Audio Output</source>

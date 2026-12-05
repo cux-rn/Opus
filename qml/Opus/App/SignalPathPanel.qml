@@ -66,6 +66,8 @@ Item {
             return qsTr("Output Dither");
         if (kind === "volume")
             return qsTr("Digital Volume");
+        if (kind === "dualoutput")
+            return qsTr("Secondary Output");
         return qsTr("Audio Output");
     }
 

@@ -1038,6 +1038,210 @@ Item {
                     }
                 }
 
+                // Dual output mirror (headphones + speakers simultaneous playback)
+                Rectangle {
+                    width: parent.width
+                    height: dualCol.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: dualCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Item {
+                            width: parent.width
+                            height: Math.max(dualHeaderCol.implicitHeight, dualToggle.implicitHeight)
+
+                            Column {
+                                id: dualHeaderCol
+                                anchors.left: parent.left
+                                anchors.right: dualToggle.left
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: qsTr("Dual output (Headphones + Speakers)")
+                                    textStyle: Theme.typography.body
+                                }
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: qsTr("Play simultaneously to a second audio device with automatic clock-drift sync. Primary output keeps master clock and bit-perfect priority.")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelSecondary
+                                }
+                            }
+
+                            Toggle {
+                                id: dualToggle
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                checked: PlaybackController.dualOutputEnabled
+                                accessibleName: qsTr("Dual output")
+                                onToggled: checked => PlaybackController.dualOutputEnabled = checked
+                            }
+                        }
+
+                        Column {
+                            visible: PlaybackController.dualOutputEnabled
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Label {
+                                text: qsTr("Secondary device")
+                                textStyle: Theme.typography.captionStrong
+                                color: Theme.color.labelSecondary
+                            }
+
+                            Column {
+                                id: secDeviceCol
+                                width: parent.width
+                                spacing: Theme.spacing.s4
+
+                                Repeater {
+                                    model: PlaybackController.outputDevices
+
+                                    delegate: Rectangle {
+                                        id: secDevRow
+                                        required property var modelData
+                                        readonly property bool isPrimary: PlaybackController.outputDeviceId === ""
+                                            ? Boolean(modelData.isDefault)
+                                            : (PlaybackController.outputDeviceId === modelData.id)
+                                        readonly property bool selected: PlaybackController.secondaryOutputDeviceId === modelData.id
+
+                                        width: secDeviceCol.width
+                                        height: 34
+                                        radius: Theme.radius.r8
+                                        opacity: isPrimary ? 0.48 : 1.0
+                                        color: selected ? Theme.color.fillSelected
+                                            : (secDevArea.containsMouse && !isPrimary) ? Theme.color.fillHover : "transparent"
+
+                                        Label {
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: Theme.spacing.s12
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: Theme.spacing.s12
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            content: true
+                                            text: secDevRow.isPrimary
+                                                ? secDevRow.modelData.name + " · " + qsTr("Primary")
+                                                : secDevRow.modelData.name
+                                            textStyle: secDevRow.selected ? Theme.typography.calloutStrong : Theme.typography.callout
+                                            color: secDevRow.selected ? Theme.color.accent : Theme.color.labelPrimary
+                                        }
+
+                                        MouseArea {
+                                            id: secDevArea
+                                            anchors.fill: parent
+                                            enabled: !secDevRow.isPrimary
+                                            hoverEnabled: true
+                                            cursorShape: secDevRow.isPrimary ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                            onClicked: PlaybackController.secondaryOutputDeviceId = secDevRow.modelData.id
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Secondary independent relative volume
+                            Item {
+                                width: parent.width
+                                height: 32
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Secondary volume")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelPrimary
+                                }
+
+                                Row {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.spacing.s12
+
+                                    Slider {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 160
+                                        value: PlaybackController.secondaryVolume
+                                        accessibleName: qsTr("Secondary output volume")
+                                        onMoved: v => PlaybackController.secondaryVolume = v
+                                        onCommitted: v => PlaybackController.secondaryVolume = v
+                                    }
+
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 44
+                                        horizontalAlignment: Text.AlignRight
+                                        text: Math.round(PlaybackController.secondaryVolume * 100) + "%"
+                                        textStyle: Theme.typography.captionStrong
+                                        color: Theme.color.labelSecondary
+                                    }
+                                }
+                            }
+
+                            // Acoustic / Bluetooth delay compensation (0..300 ms)
+                            Item {
+                                width: parent.width
+                                height: 32
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Delay compensation")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelPrimary
+                                }
+
+                                Row {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.spacing.s12
+
+                                    Slider {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 160
+                                        value: PlaybackController.secondaryDelayMs / 300.0
+                                        accessibleName: qsTr("Secondary output delay compensation")
+                                        onMoved: v => PlaybackController.secondaryDelayMs = Math.round(v * 60) * 5
+                                        onCommitted: v => PlaybackController.secondaryDelayMs = Math.round(v * 60) * 5
+                                    }
+
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 44
+                                        horizontalAlignment: Text.AlignRight
+                                        text: qsTr("%1 ms").arg(PlaybackController.secondaryDelayMs)
+                                        textStyle: Theme.typography.captionStrong
+                                        color: Theme.color.labelSecondary
+                                    }
+                                }
+                            }
+
+                            Label {
+                                width: parent.width
+                                visible: PlaybackController.secondaryOutputDevice !== "" || PlaybackController.secondaryOutputError !== ""
+                                wrapMode: Text.WordWrap
+                                elide: Text.ElideNone
+                                content: true
+                                text: PlaybackController.secondaryOutputDevice !== ""
+                                    ? qsTr("Mirroring to: %1").arg(PlaybackController.secondaryOutputDevice)
+                                    : qsTr("Secondary inactive: %1").arg(PlaybackController.secondaryOutputError)
+                                textStyle: Theme.typography.caption
+                                color: PlaybackController.secondaryOutputDevice !== "" ? Theme.color.success : Theme.color.warning
+                            }
+                        }
+                    }
+                }
+
                 Rectangle {
                     width: parent.width
                     height: Math.max(audioText.implicitHeight, exclusiveToggle.implicitHeight) + 2 * Theme.spacing.s16

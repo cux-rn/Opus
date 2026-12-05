@@ -354,7 +354,8 @@ QVariantList buildSignalPath(const QString& formatText, bool hdcdActive, audio::
                              const audio::SpatialSettings& spatial, int sourceRate, int outputRate,
                              double limiterCeilingDb, audio::DsdRate dsdRate, audio::DitherMode ditherMode,
                              int ditherBits, double gain, bool exclusive, audio::DeviceSampleType deviceType,
-                             const QString& deviceName) {
+                             const QString& deviceName, const QString& secondaryDeviceName = {},
+                             int secondaryDelayMs = 0) {
     QVariantList nodes;
     const auto addNode = [&nodes](const char* kind, const QString& detail, bool processed = false) {
         nodes.append(QVariantMap{{QStringLiteral("kind"), QString::fromLatin1(kind)},
@@ -568,6 +569,13 @@ QVariantList buildSignalPath(const QString& formatText, bool hdcdActive, audio::
             ? mode + QStringLiteral(" · ") + sampleTypeName(deviceType)
             : mode + QStringLiteral(" · ") + sampleTypeName(deviceType) + QStringLiteral(" · ") + deviceName;
     addNode("output", outDetail, !exclusive);
+    if (!secondaryDeviceName.isEmpty()) {
+        QString mirrorDetail = QStringLiteral("WASAPI Shared (Mirrored) · ") + secondaryDeviceName;
+        if (secondaryDelayMs > 0) {
+            mirrorDetail += QStringLiteral(" · +%1 ms").arg(secondaryDelayMs);
+        }
+        addNode("dualoutput", mirrorDetail, true);
+    }
     return nodes;
 }
 
@@ -1046,6 +1054,37 @@ public:
         reopenCurrentTrack();
     }
 
+    void setDualOutput(const QString& secondaryDeviceId, double secondaryGain, int secondaryDelayMs,
+                       bool reopen = true) {
+        m_secondaryDeviceId = secondaryDeviceId;
+        m_secondaryGain = std::clamp(secondaryGain, 0.0, 1.0);
+        m_secondaryDelayMs = std::clamp(secondaryDelayMs, 0, 300);
+        if (!m_player) {
+            return;
+        }
+        m_player->setSecondaryDeviceId(m_secondaryDeviceId.toStdString());
+        m_player->setSecondaryVolume(m_secondaryGain);
+        m_player->setSecondaryDelayMs(m_secondaryDelayMs);
+        if (reopen) {
+            reopenCurrentTrack();
+        }
+    }
+
+    void setSecondaryVolume(double secondaryGain) {
+        m_secondaryGain = std::clamp(secondaryGain, 0.0, 1.0);
+        if (m_player) {
+            m_player->setSecondaryVolume(m_secondaryGain);
+        }
+    }
+
+    void setSecondaryDelayMs(int secondaryDelayMs) {
+        m_secondaryDelayMs = std::clamp(secondaryDelayMs, 0, 300);
+        if (m_player) {
+            m_player->setSecondaryDelayMs(m_secondaryDelayMs);
+        }
+        publish();
+    }
+
     void setReplayGainMode(const QString& mode) {
         m_replayGainMode = mode;
         if (const auto at = current()) {
@@ -1509,6 +1548,8 @@ private:
             state.liveStream = m_player->isLiveStream();
             state.liveStreamTitle = QString::fromStdString(m_player->liveStreamTitle());
             state.outputDevice = QString::fromStdString(m_player->deviceName());
+            state.secondaryOutputDevice = QString::fromStdString(m_player->secondaryDeviceName());
+            state.secondaryOutputError = QString::fromStdString(m_player->secondaryOutputError());
             const int srcRate = m_player->sourceSampleRate();
             const int outRate = m_player->outputSampleRate();
             const bool hdcdActive = m_player->hdcdDetected();
@@ -1523,13 +1564,13 @@ private:
                                !m_spatialSettings.isActive() && std::abs(m_replayGainDb) <= 0.01 &&
                                m_gain >= 0.9999 && fmt.lossless && fmt.bitsPerSample > 0 &&
                                fmt.bitsPerSample <= 24;
-            state.signalPath =
-                buildSignalPath(state.formatText, hdcdActive, m_silenceSkipMode, hitsoundActive,
-                                m_hitsoundUseCustom && !m_hitsoundSamples.empty(), m_hitsoundGain,
-                                m_replayGainDb, m_replayGainMode, m_speed, m_pitchSemitones, m_preservePitch,
-                                m_stretchAlgorithm, m_eqSettings, m_convolverSettings, m_spatialSettings,
-                                srcRate, outRate, m_limiterCeilingDb, m_dsdRate, m_ditherMode, m_ditherBits,
-                                m_gain, activeExclusive, m_player->deviceSampleType(), state.outputDevice);
+            state.signalPath = buildSignalPath(
+                state.formatText, hdcdActive, m_silenceSkipMode, hitsoundActive,
+                m_hitsoundUseCustom && !m_hitsoundSamples.empty(), m_hitsoundGain, m_replayGainDb,
+                m_replayGainMode, m_speed, m_pitchSemitones, m_preservePitch, m_stretchAlgorithm,
+                m_eqSettings, m_convolverSettings, m_spatialSettings, srcRate, outRate, m_limiterCeilingDb,
+                m_dsdRate, m_ditherMode, m_ditherBits, m_gain, activeExclusive, m_player->deviceSampleType(),
+                state.outputDevice, state.secondaryOutputDevice, m_secondaryDelayMs);
             state.upNext = m_order.upcoming(*at, kUpNextShown);
         }
         if (m_spectrumEnabled) {
@@ -1595,6 +1636,9 @@ private:
     double m_effectiveCrossfadeSeconds = 0.0;
     audio::SilenceSkipMode m_silenceSkipMode = audio::SilenceSkipMode::Off;
     QString m_deviceId;
+    QString m_secondaryDeviceId;
+    double m_secondaryGain = 1.0;
+    int m_secondaryDelayMs = 0;
     QString m_replayGainMode = QStringLiteral("off");
     double m_replayGainTargetLufs = -18.0;
     double m_limiterCeilingDb = -1.0;
@@ -1654,6 +1698,12 @@ PlaybackController::PlaybackController(QObject* parent)
         m_smartCrossfade = settings.value(QStringLiteral("playback/smartCrossfade"), false).toBool();
         m_autoContinue = settings.value(QStringLiteral("playback/autoContinue"), false).toBool();
         m_outputDeviceId = settings.value(QStringLiteral("playback/outputDeviceId")).toString();
+        m_dualOutputEnabled = settings.value(QStringLiteral("playback/dualOutputEnabled"), false).toBool();
+        m_secondaryOutputDeviceId = settings.value(QStringLiteral("playback/secondaryDeviceId")).toString();
+        m_secondaryVolume =
+            std::clamp(settings.value(QStringLiteral("playback/secondaryVolume"), 1.0).toDouble(), 0.0, 1.0);
+        m_secondaryDelayMs =
+            std::clamp(settings.value(QStringLiteral("playback/secondaryDelayMs"), 0).toInt(), 0, 300);
         const QString rg =
             settings.value(QStringLiteral("dsp/replayGainMode"), QStringLiteral("off")).toString();
         m_replayGainMode =
@@ -1808,6 +1858,9 @@ PlaybackController::PlaybackController(QObject* parent)
     const double crossfadeSeconds = m_crossfadeSeconds;
     const bool smartCrossfade = m_smartCrossfade;
     const QString deviceId = m_outputDeviceId;
+    const QString secondaryDeviceId = m_dualOutputEnabled ? m_secondaryOutputDeviceId : QString();
+    const double secondaryGain = gainFor(m_secondaryVolume);
+    const int secondaryDelayMs = m_secondaryDelayMs;
     const QString rgMode = m_replayGainMode;
     const double rgTargetLufs = m_replayGainTargetLufs;
     const double limCeilingDb = m_limiterCeilingDb;
@@ -1820,11 +1873,13 @@ PlaybackController::PlaybackController(QObject* parent)
         [e = m_engine, gain, speed, pitchSemitones, preservePitch, stretchAlgorithm, eqSettings,
          convolverSettings, spatialSettings, spectrumEnabled, shuffle, repeat, exclusive, bufferMs,
          targetSampleRate, dsdMode, ditherMode, ditherBits, crossfadeSeconds, smartCrossfade, deviceId,
-         rgMode, rgTargetLufs, limCeilingDb, hsEnabled, hsUseCustom, hsGain, silMode] {
+         secondaryDeviceId, secondaryGain, secondaryDelayMs, rgMode, rgTargetLufs, limCeilingDb, hsEnabled,
+         hsUseCustom, hsGain, silMode] {
             e->start(gain, speed, pitchSemitones, preservePitch, stretchAlgorithm, eqSettings,
                      convolverSettings, spatialSettings, spectrumEnabled, shuffle, repeat, exclusive,
                      bufferMs, targetSampleRate, dsdMode, ditherMode, ditherBits, crossfadeSeconds,
                      smartCrossfade, deviceId, rgMode);
+            e->setDualOutput(secondaryDeviceId, secondaryGain, secondaryDelayMs, false);
             e->setReplayGainTargetLufs(rgTargetLufs);
             e->setLimiterCeilingDb(limCeilingDb);
             e->setHitsoundEnabled(hsEnabled);
@@ -1885,6 +1940,10 @@ PlaybackController::~PlaybackController() {
     settings.setValue(QStringLiteral("playback/targetSampleRate"), m_targetSampleRate);
     settings.setValue(QStringLiteral("playback/dsdMode"), m_dsdMode);
     settings.setValue(QStringLiteral("playback/outputDeviceId"), m_outputDeviceId);
+    settings.setValue(QStringLiteral("playback/dualOutputEnabled"), m_dualOutputEnabled);
+    settings.setValue(QStringLiteral("playback/secondaryDeviceId"), m_secondaryOutputDeviceId);
+    settings.setValue(QStringLiteral("playback/secondaryVolume"), m_secondaryVolume);
+    settings.setValue(QStringLiteral("playback/secondaryDelayMs"), m_secondaryDelayMs);
     if (!currentPath().isEmpty()) {
         settings.setValue(QStringLiteral("playback/lastTrackPath"), currentPath());
         settings.setValue(QStringLiteral("playback/lastPosition"), m_state.position);
@@ -3115,6 +3174,97 @@ void PlaybackController::setOutputDeviceId(const QString& deviceId) {
     emit outputChanged();
 }
 
+void PlaybackController::setDualOutputEnabled(bool enabled) {
+    if (enabled == m_dualOutputEnabled) {
+        return;
+    }
+    m_dualOutputEnabled = enabled;
+    // Convenience: auto-pick the first available non-primary endpoint when turning dual output on
+    // for the first time (preferring physical hardware over virtual streaming devices).
+    if (m_dualOutputEnabled && m_secondaryOutputDeviceId.isEmpty() && !m_outputDevices.isEmpty()) {
+        QString fallbackId;
+        for (const QVariant& item : m_outputDevices) {
+            const QVariantMap dev = item.toMap();
+            const QString id = dev.value(QStringLiteral("id")).toString();
+            const QString name = dev.value(QStringLiteral("name")).toString();
+            const bool isPrimary = m_outputDeviceId.isEmpty()
+                                       ? dev.value(QStringLiteral("isDefault")).toBool()
+                                       : (id == m_outputDeviceId);
+            if (id.isEmpty() || isPrimary) {
+                continue;
+            }
+            if (fallbackId.isEmpty()) {
+                fallbackId = id;
+            }
+            const bool looksVirtual = name.contains(QStringLiteral("Steam Streaming"), Qt::CaseInsensitive) ||
+                                      name.contains(QStringLiteral("Virtual"), Qt::CaseInsensitive);
+            if (!looksVirtual) {
+                m_secondaryOutputDeviceId = id;
+                break;
+            }
+        }
+        if (m_secondaryOutputDeviceId.isEmpty()) {
+            m_secondaryOutputDeviceId = fallbackId;
+        }
+    }
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("playback/dualOutputEnabled"), m_dualOutputEnabled);
+    settings.setValue(QStringLiteral("playback/secondaryDeviceId"), m_secondaryOutputDeviceId);
+    const QString secId = m_dualOutputEnabled ? m_secondaryOutputDeviceId : QString();
+    const double secGain = gainFor(m_secondaryVolume);
+    const int secDelay = m_secondaryDelayMs;
+    QMetaObject::invokeMethod(
+        m_engine,
+        [e = m_engine, secId, secGain, secDelay] { e->setDualOutput(secId, secGain, secDelay, true); },
+        Qt::QueuedConnection);
+    emit outputChanged();
+}
+
+void PlaybackController::setSecondaryOutputDeviceId(const QString& deviceId) {
+    if (deviceId == m_secondaryOutputDeviceId) {
+        return;
+    }
+    m_secondaryOutputDeviceId = deviceId;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("playback/secondaryDeviceId"), deviceId);
+    if (m_dualOutputEnabled) {
+        const double secGain = gainFor(m_secondaryVolume);
+        const int secDelay = m_secondaryDelayMs;
+        QMetaObject::invokeMethod(
+            m_engine,
+            [e = m_engine, deviceId, secGain, secDelay] {
+                e->setDualOutput(deviceId, secGain, secDelay, true);
+            },
+            Qt::QueuedConnection);
+    }
+    emit outputChanged();
+}
+
+void PlaybackController::setSecondaryVolume(double volume) {
+    const double clamped = std::clamp(volume, 0.0, 1.0);
+    if (std::abs(clamped - m_secondaryVolume) < 1e-4) {
+        return;
+    }
+    m_secondaryVolume = clamped;
+    const double gain = gainFor(clamped);
+    QMetaObject::invokeMethod(
+        m_engine, [e = m_engine, gain] { e->setSecondaryVolume(gain); }, Qt::QueuedConnection);
+    emit outputChanged();
+}
+
+void PlaybackController::setSecondaryDelayMs(int delayMs) {
+    const int clamped = std::clamp(delayMs, 0, 300);
+    if (clamped == m_secondaryDelayMs) {
+        return;
+    }
+    m_secondaryDelayMs = clamped;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("playback/secondaryDelayMs"), clamped);
+    QMetaObject::invokeMethod(
+        m_engine, [e = m_engine, clamped] { e->setSecondaryDelayMs(clamped); }, Qt::QueuedConnection);
+    emit outputChanged();
+}
+
 void PlaybackController::setReplayGainMode(const QString& mode) {
     const QString normalized =
         (mode == QStringLiteral("track") || mode == QStringLiteral("album")) ? mode : QStringLiteral("off");
@@ -3198,12 +3348,21 @@ void PlaybackController::refreshOutputDevices() {
                                            containsDevice(self->m_outputDevices, self->m_outputDeviceId);
                     const bool hasPinned =
                         !self->m_outputDeviceId.isEmpty() && containsDevice(list, self->m_outputDeviceId);
+                    const bool hadSecondary =
+                        self->m_dualOutputEnabled && !self->m_secondaryOutputDeviceId.isEmpty() &&
+                        containsDevice(self->m_outputDevices, self->m_secondaryOutputDeviceId);
+                    const bool hasSecondary = self->m_dualOutputEnabled &&
+                                              !self->m_secondaryOutputDeviceId.isEmpty() &&
+                                              containsDevice(list, self->m_secondaryOutputDeviceId);
                     self->m_outputDevices = list;
                     emit self->outputChanged();
                     // Automatically reconnect mid-playback when a user-pinned USB DAC / headphone
-                    // is unplugged (falls back to default speakers) or plugged back in.
-                    if (hadPrevList && !self->m_outputDeviceId.isEmpty() && hadPinned != hasPinned &&
-                        self->hasTrack()) {
+                    // or secondary mirror device is unplugged or plugged back in.
+                    const bool primaryChanged = !self->m_outputDeviceId.isEmpty() && hadPinned != hasPinned;
+                    const bool secondaryChanged = self->m_dualOutputEnabled &&
+                                                  !self->m_secondaryOutputDeviceId.isEmpty() &&
+                                                  hadSecondary != hasSecondary;
+                    if (hadPrevList && (primaryChanged || secondaryChanged) && self->hasTrack()) {
                         QMetaObject::invokeMethod(
                             self->m_engine, [e = self->m_engine] { e->reopenCurrentTrack(); },
                             Qt::QueuedConnection);
@@ -5102,6 +5261,8 @@ void PlaybackController::apply(const State& state) {
     const bool newState = state.playing != m_state.playing || state.duration != m_state.duration ||
                           state.formatText != m_state.formatText ||
                           state.outputDevice != m_state.outputDevice ||
+                          state.secondaryOutputDevice != m_state.secondaryOutputDevice ||
+                          state.secondaryOutputError != m_state.secondaryOutputError ||
                           state.bitPerfect != m_state.bitPerfect || state.signalPath != m_state.signalPath ||
                           state.error != m_state.error;
     const bool moved = state.position != m_state.position;

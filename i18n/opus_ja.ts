@@ -2912,6 +2912,54 @@ Title - Artist
         <translation>カラオケ伴奏</translation>
     </message>
     <message>
+        <source>Dual output (Headphones + Speakers)</source>
+        <translation>デュアル出力（ヘッドホン + スピーカー）</translation>
+    </message>
+    <message>
+        <source>Play simultaneously to a second audio device with automatic clock-drift sync. Primary output keeps master clock and bit-perfect priority.</source>
+        <translation>自動クロックドリフト補正で 2 台目のオーディオデバイスへ同時出力します。メイン出力がマスタークロックとビットパーフェクトを維持します。</translation>
+    </message>
+    <message>
+        <source>Dual output</source>
+        <translation>デュアル出力</translation>
+    </message>
+    <message>
+        <source>Secondary device</source>
+        <translation>サブ出力デバイス</translation>
+    </message>
+    <message>
+        <source>Primary</source>
+        <translation>メイン</translation>
+    </message>
+    <message>
+        <source>Secondary volume</source>
+        <translation>サブデバイス音量</translation>
+    </message>
+    <message>
+        <source>Secondary output volume</source>
+        <translation>サブ出力デバイス音量</translation>
+    </message>
+    <message>
+        <source>Delay compensation</source>
+        <translation>遅延補正</translation>
+    </message>
+    <message>
+        <source>Secondary output delay compensation</source>
+        <translation>サブ出力デバイスの遅延補正</translation>
+    </message>
+    <message>
+        <source>%1 ms</source>
+        <translation>%1 ms</translation>
+    </message>
+    <message>
+        <source>Mirroring to: %1</source>
+        <translation>同時出力中：%1</translation>
+    </message>
+    <message>
+        <source>Secondary inactive: %1</source>
+        <translation>サブ出力停止：%1</translation>
+    </message>
+    <message>
         <source>Output dither &amp; noise shaping</source>
         <translation>出力ディザ・ノイズシェーピング</translation>
     </message>
@@ -4124,6 +4172,10 @@ Title - Artist
     <message>
         <source>Digital Volume</source>
         <translation>デジタル音量</translation>
+    </message>
+    <message>
+        <source>Secondary Output</source>
+        <translation>サブ同時出力</translation>
     </message>
     <message>
         <source>Audio Output</source>

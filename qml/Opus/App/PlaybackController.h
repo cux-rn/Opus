@@ -67,6 +67,14 @@ class PlaybackController : public QObject {
     Q_PROPERTY(QString outputDevice READ outputDevice NOTIFY stateChanged)
     Q_PROPERTY(QVariantList outputDevices READ outputDevices NOTIFY outputChanged)
     Q_PROPERTY(QString outputDeviceId READ outputDeviceId WRITE setOutputDeviceId NOTIFY outputChanged)
+    /// Simultaneous secondary output mirror (e.g. headphones + speakers).
+    Q_PROPERTY(bool dualOutputEnabled READ dualOutputEnabled WRITE setDualOutputEnabled NOTIFY outputChanged)
+    Q_PROPERTY(QString secondaryOutputDeviceId READ secondaryOutputDeviceId WRITE setSecondaryOutputDeviceId
+                   NOTIFY outputChanged)
+    Q_PROPERTY(QString secondaryOutputDevice READ secondaryOutputDevice NOTIFY stateChanged)
+    Q_PROPERTY(QString secondaryOutputError READ secondaryOutputError NOTIFY stateChanged)
+    Q_PROPERTY(double secondaryVolume READ secondaryVolume WRITE setSecondaryVolume NOTIFY outputChanged)
+    Q_PROPERTY(int secondaryDelayMs READ secondaryDelayMs WRITE setSecondaryDelayMs NOTIFY outputChanged)
     Q_PROPERTY(bool exclusiveMode READ exclusiveMode WRITE setExclusiveMode NOTIFY outputChanged)
     /// WASAPI output buffer duration in ms (20 / 40 / 80 / 160 ms).
     Q_PROPERTY(int bufferMs READ bufferMs WRITE setBufferMs NOTIFY outputChanged)
@@ -256,6 +264,8 @@ public:
         QString liveStreamTitle;
         bool liveStream = false;
         QString outputDevice;
+        QString secondaryOutputDevice;
+        QString secondaryOutputError;
         bool bitPerfect = false;
         QVariantList signalPath;
         QString error;
@@ -309,6 +319,16 @@ public:
     [[nodiscard]] QVariantList outputDevices() const { return m_outputDevices; }
     [[nodiscard]] QString outputDeviceId() const { return m_outputDeviceId; }
     void setOutputDeviceId(const QString& deviceId);
+    [[nodiscard]] bool dualOutputEnabled() const { return m_dualOutputEnabled; }
+    void setDualOutputEnabled(bool enabled);
+    [[nodiscard]] QString secondaryOutputDeviceId() const { return m_secondaryOutputDeviceId; }
+    void setSecondaryOutputDeviceId(const QString& deviceId);
+    [[nodiscard]] QString secondaryOutputDevice() const { return m_state.secondaryOutputDevice; }
+    [[nodiscard]] QString secondaryOutputError() const { return m_state.secondaryOutputError; }
+    [[nodiscard]] double secondaryVolume() const { return m_secondaryVolume; }
+    void setSecondaryVolume(double volume);
+    [[nodiscard]] int secondaryDelayMs() const { return m_secondaryDelayMs; }
+    void setSecondaryDelayMs(int delayMs);
     [[nodiscard]] bool exclusiveMode() const { return m_exclusiveMode; }
     void setExclusiveMode(bool exclusive);
     [[nodiscard]] int bufferMs() const { return m_bufferMs; }
@@ -661,6 +681,10 @@ private:
     QString m_eqPreset = QStringLiteral("flat");
     QVariantList m_outputDevices;
     QString m_outputDeviceId;
+    bool m_dualOutputEnabled = false;
+    QString m_secondaryOutputDeviceId;
+    double m_secondaryVolume = 1.0;
+    int m_secondaryDelayMs = 0;
     bool m_exclusiveMode = false;
     int m_bufferMs = 40;
     int m_targetSampleRate = 0;

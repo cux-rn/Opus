@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -33,6 +34,13 @@ namespace opus::audio {
 struct PlayerOptions {
     ShareMode mode = ShareMode::Shared;
     std::string deviceId; ///< Empty = system default output device.
+    /// Optional simultaneous secondary output device ID (e.g. headphones + speakers).
+    /// Empty disables dual output with zero overhead on the primary path.
+    std::string secondaryDeviceId;
+    /// Independent relative volume for the secondary output in [0.0, 1.0].
+    double secondaryVolume = 1.0;
+    /// Acoustic/Bluetooth delay compensation on the secondary output in [0, 300] ms.
+    int secondaryDelayMs = 0;
     int bufferMilliseconds = 40;
     /// Output sample rate target: 0 = native (bit-perfect bypass), -2 = 2x integer oversampling,
     /// or an explicit rate in Hz (e.g. 48000, 88200, 96000, 192000).
@@ -218,6 +226,31 @@ public:
     [[nodiscard]] std::string outputDeviceId() const { return m_options.deviceId; }
     /// Takes effect on the next open(). Empty selects the system default device.
     void setOutputDeviceId(std::string deviceId) { m_options.deviceId = std::move(deviceId); }
+    /// Simultaneous secondary output device ID (empty = disabled). Takes effect on next open().
+    [[nodiscard]] std::string secondaryDeviceId() const { return m_options.secondaryDeviceId; }
+    void setSecondaryDeviceId(std::string deviceId) { m_options.secondaryDeviceId = std::move(deviceId); }
+    /// Independent relative gain for the secondary output in [0.0, 1.0] (applies live without reopening).
+    void setSecondaryVolume(double gain);
+    [[nodiscard]] double secondaryVolume() const noexcept {
+        return m_secondaryVolume.load(std::memory_order_relaxed);
+    }
+    /// Secondary output acoustic delay compensation in [0, 300] ms (applies live without reopening).
+    void setSecondaryDelayMs(int delayMs);
+    [[nodiscard]] int secondaryDelayMs() const noexcept {
+        return m_secondaryDelayMs.load(std::memory_order_relaxed);
+    }
+    /// Optional factory for creating the secondary AudioOutput (defaults to AudioOutput::createDefault()).
+    void setSecondaryOutputFactory(std::function<std::unique_ptr<AudioOutput>()> factory) {
+        m_secondaryFactory = std::move(factory);
+    }
+    /// True when the secondary mirror device is currently open and active.
+    [[nodiscard]] bool secondaryOutputActive() const noexcept;
+    /// Human-readable friendly name of the open secondary device (empty when inactive).
+    [[nodiscard]] std::string secondaryDeviceName() const;
+    /// Non-empty when dual output was requested but failed to open (primary playback still runs).
+    [[nodiscard]] std::string secondaryOutputError() const { return m_secondaryError; }
+    /// Diagnostic underrun count on the secondary mirror output.
+    [[nodiscard]] std::uint64_t secondaryUnderruns() const noexcept;
     [[nodiscard]] int bufferMilliseconds() const { return m_options.bufferMilliseconds; }
     /// Takes effect on the next open(). Clamped to [15, 250] ms.
     void setBufferMilliseconds(int ms) { m_options.bufferMilliseconds = std::clamp(ms, 15, 250); }
@@ -321,6 +354,12 @@ private:
     void applyRamp(float* samples, std::size_t frames, double target) noexcept;
 
     std::unique_ptr<AudioOutput> m_output;
+    class SecondaryMirror;
+    std::function<std::unique_ptr<AudioOutput>()> m_secondaryFactory;
+    std::unique_ptr<SecondaryMirror> m_mirror;
+    std::string m_secondaryError;
+    std::atomic<double> m_secondaryVolume{1.0};
+    std::atomic<int> m_secondaryDelayMs{0};
     PlayerOptions m_options;
     int m_channels = 2;             ///< Set in open(), read-only while playing.
     int m_sampleRate = 48000;       ///< Source stream sample rate.

@@ -55,9 +55,250 @@ std::vector<int> exclusiveFallbackRates(int sourceRate, int triedRate) {
 }
 } // namespace
 
+/// Wait-free secondary output mirror (e.g. headphones + speakers simultaneous playback).
+///
+/// The primary real-time thread pushes rendered float frames into a lock-free SPSC ring buffer
+/// (`push()`, zero locks, zero allocations). The secondary device's own real-time thread pulls from
+/// that ring through a PI clock-drift controller and 4-point Catmull-Rom cubic Hermite interpolator
+/// so two devices with independent hardware crystals stay phase-locked indefinitely without underruns
+/// or overflows, while supporting live independent volume and acoustic delay compensation.
+class Player::SecondaryMirror final : public RenderSource {
+public:
+    static constexpr int kMaxChannels = 8;
+    static constexpr double kBaseBufferSeconds = 0.020; // 20 ms jitter cushion
+    static constexpr double kRingCapacitySeconds = 1.5; // holds up to 300 ms delay + generous headroom
+
+    SecondaryMirror(std::unique_ptr<AudioOutput> output, int inputRate, int outputRate, int channels,
+                    const std::atomic<double>& targetVolume, const std::atomic<int>& targetDelayMs,
+                    const std::atomic_bool& silent)
+        : m_output(std::move(output))
+        , m_inputRate(std::max(8000, inputRate))
+        , m_outputRate(std::max(8000, outputRate))
+        , m_channels(std::clamp(channels, 1, kMaxChannels))
+        , m_ring(static_cast<std::size_t>(kRingCapacitySeconds * std::max(8000, inputRate)) *
+                 static_cast<std::size_t>(std::clamp(channels, 1, kMaxChannels)))
+        , m_targetVolume(targetVolume)
+        , m_targetDelayMs(targetDelayMs)
+        , m_silent(silent) {}
+
+    ~SecondaryMirror() override { stop(); }
+
+    void reset() {
+        m_ring.reset();
+        m_primed = false;
+        m_currentVolume = 0.0;
+        m_frac = 0.0;
+        m_filteredErr = 0.0;
+        m_integralErr = 0.0;
+        m_lastDelayMs = m_targetDelayMs.load(std::memory_order_relaxed);
+        m_h0.fill(0.0f);
+        m_h1.fill(0.0f);
+        m_h2.fill(0.0f);
+        m_h3.fill(0.0f);
+    }
+
+    [[nodiscard]] Result<void> start() { return m_output->start(*this); }
+    void stop() {
+        if (m_output) {
+            m_output->stop();
+        }
+    }
+    void close() {
+        if (m_output) {
+            m_output->close();
+        }
+    }
+
+    [[nodiscard]] std::string deviceName() const { return m_output ? m_output->deviceName() : std::string{}; }
+    [[nodiscard]] std::uint64_t underruns() const noexcept {
+        return m_underruns.load(std::memory_order_relaxed);
+    }
+
+    /// Wait-free push from primary's audio-rt thread. Never blocks or allocates.
+    void push(std::span<const float> interleaved) noexcept {
+        if (interleaved.empty()) {
+            return;
+        }
+        (void)m_ring.write(interleaved);
+    }
+
+    /// [thread: secondary audio-rt]
+    void render(std::span<float> out) noexcept override {
+        const auto ch = static_cast<std::size_t>(m_channels);
+        const std::size_t frames = out.size() / ch;
+        if (frames == 0) {
+            return;
+        }
+        const int delayMs = std::clamp(m_targetDelayMs.load(std::memory_order_relaxed), 0, 300);
+        const double baseFrames = std::max(64.0, kBaseBufferSeconds * static_cast<double>(m_inputRate));
+        const double targetFrames = baseFrames + (static_cast<double>(delayMs) * 0.001) * m_inputRate;
+        const bool delayChanged = (delayMs != m_lastDelayMs);
+        m_lastDelayMs = delayMs;
+
+        std::size_t readableFrames = m_ring.readable() / ch;
+
+        // Wait for initial prefill (or re-priming after underrun / large delay increase).
+        if (!m_primed) {
+            if (static_cast<double>(readableFrames) < targetFrames + 4.0) {
+                std::fill(out.begin(), out.end(), 0.0f);
+                return;
+            }
+            // Trim excess if primary ran ahead while secondary was starting.
+            const auto excess = static_cast<std::size_t>(
+                std::max(0.0, static_cast<double>(readableFrames) - targetFrames - 4.0));
+            if (excess > 0) {
+                m_ring.skip(excess * ch);
+                readableFrames -= excess;
+            }
+            if (!primeHistory()) {
+                std::fill(out.begin(), out.end(), 0.0f);
+                return;
+            }
+            m_primed = true;
+            m_currentVolume = 0.0; // smooth 10 ms fade-in
+            m_frac = 0.0;
+            m_filteredErr = 0.0;
+            m_integralErr = 0.0;
+            readableFrames = m_ring.readable() / ch;
+        }
+
+        // Large excursion guard (e.g. user moved delay slider or OS sleep/wake burst).
+        const double errFrames = static_cast<double>(readableFrames) - targetFrames;
+        const double highLimit =
+            delayChanged ? std::max(0.040 * m_inputRate, 512.0) : std::max(0.180 * m_inputRate, 4096.0);
+        if (errFrames > highLimit) {
+            const auto drop = static_cast<std::size_t>(std::max(0.0, errFrames));
+            m_ring.skip(drop * ch);
+            readableFrames = m_ring.readable() / ch;
+            (void)primeHistory();
+            m_frac = 0.0;
+            m_filteredErr = 0.0;
+            m_integralErr = 0.0;
+            m_currentVolume = 0.0;
+            readableFrames = m_ring.readable() / ch;
+        } else if (delayChanged && errFrames < -std::max(0.040 * m_inputRate, 512.0)) {
+            // User increased delay significantly: briefly re-prime to reach the new target delay.
+            m_primed = false;
+            m_currentVolume = 0.0;
+            std::fill(out.begin(), out.end(), 0.0f);
+            return;
+        }
+
+        // PI clock-drift controller: smooths packet jitter (~0.4 s time constant) and adjusts step
+        // within +/-0.4% (typically +/-50 ppm for real hardware crystals, completely inaudible).
+        m_filteredErr += 0.025 * (errFrames - m_filteredErr);
+        const double dt = static_cast<double>(frames) / static_cast<double>(m_outputRate);
+        const double errSec = m_filteredErr / static_cast<double>(m_inputRate);
+        m_integralErr = std::clamp(m_integralErr + errSec * 0.12 * dt, -0.0025, 0.0025);
+        const double prop = errSec * 0.25;
+        const double corr = std::clamp(prop + m_integralErr, -0.004, 0.004);
+        const double nominalRatio = static_cast<double>(m_inputRate) / static_cast<double>(m_outputRate);
+        const double step = nominalRatio * (1.0 + corr);
+
+        const double targetVol = std::clamp(m_targetVolume.load(std::memory_order_relaxed), 0.0, 1.0);
+        const double volStep = 1.0 / (kVolumeRampSeconds * static_cast<double>(m_outputRate));
+
+        bool starved = false;
+        std::size_t f = 0;
+        for (; f < frames; ++f) {
+            if (m_currentVolume != targetVol) {
+                m_currentVolume = m_currentVolume < targetVol
+                                      ? std::min(targetVol, m_currentVolume + volStep)
+                                      : std::max(targetVol, m_currentVolume - volStep);
+            }
+            const float gain = static_cast<float>(m_currentVolume);
+            const float t = static_cast<float>(m_frac);
+            float* dst = out.data() + f * ch;
+            for (std::size_t c = 0; c < ch; ++c) {
+                const float y0 = m_h0[c];
+                const float y1 = m_h1[c];
+                const float y2 = m_h2[c];
+                const float y3 = m_h3[c];
+                const float c0 = y1;
+                const float c1 = 0.5f * (y2 - y0);
+                const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+                const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+                dst[c] = (((c3 * t + c2) * t + c1) * t + c0) * gain;
+            }
+
+            m_frac += step;
+            while (m_frac >= 1.0) {
+                if (!advanceOneFrame()) {
+                    starved = true;
+                    break;
+                }
+                m_frac -= 1.0;
+            }
+            if (starved) {
+                ++f;
+                break;
+            }
+        }
+        if (starved) {
+            std::fill(out.begin() + static_cast<std::ptrdiff_t>(f * ch), out.end(), 0.0f);
+            m_underruns.fetch_add(1, std::memory_order_relaxed);
+            m_primed = false;
+            m_currentVolume = 0.0;
+        }
+        if (m_silent.load(std::memory_order_relaxed)) {
+            std::fill(out.begin(), out.end(), 0.0f);
+        }
+    }
+
+private:
+    bool readOneFrame(std::array<float, kMaxChannels>& dst) noexcept {
+        const auto ch = static_cast<std::size_t>(m_channels);
+        if (m_ring.readable() < ch) {
+            return false;
+        }
+        (void)m_ring.read(std::span<float>(dst.data(), ch));
+        return true;
+    }
+
+    bool primeHistory() noexcept {
+        return readOneFrame(m_h0) && readOneFrame(m_h1) && readOneFrame(m_h2) && readOneFrame(m_h3);
+    }
+
+    bool advanceOneFrame() noexcept {
+        std::array<float, kMaxChannels> next{};
+        if (!readOneFrame(next)) {
+            return false;
+        }
+        m_h0 = m_h1;
+        m_h1 = m_h2;
+        m_h2 = m_h3;
+        m_h3 = next;
+        return true;
+    }
+
+    std::unique_ptr<AudioOutput> m_output;
+    int m_inputRate = 48000;
+    int m_outputRate = 48000;
+    int m_channels = 2;
+    core::SpscRingBuffer<float> m_ring;
+    const std::atomic<double>& m_targetVolume;
+    const std::atomic<int>& m_targetDelayMs;
+    const std::atomic_bool& m_silent;
+    std::atomic<std::uint64_t> m_underruns{0};
+
+    // Secondary RT thread state only.
+    bool m_primed = false;
+    double m_currentVolume = 0.0;
+    double m_frac = 0.0;
+    double m_filteredErr = 0.0;
+    double m_integralErr = 0.0;
+    int m_lastDelayMs = 0;
+    std::array<float, kMaxChannels> m_h0{};
+    std::array<float, kMaxChannels> m_h1{};
+    std::array<float, kMaxChannels> m_h2{};
+    std::array<float, kMaxChannels> m_h3{};
+};
+
 Player::Player(std::unique_ptr<AudioOutput> output, PlayerOptions options)
     : m_output(std::move(output))
-    , m_options(options) {}
+    , m_secondaryVolume(std::clamp(options.secondaryVolume, 0.0, 1.0))
+    , m_secondaryDelayMs(std::clamp(options.secondaryDelayMs, 0, 300))
+    , m_options(std::move(options)) {}
 
 Player::~Player() {
     stop();
@@ -67,6 +308,11 @@ Player::~Player() {
 
 Result<void> Player::open(const std::filesystem::path& path) {
     stop();
+    if (m_mirror) {
+        m_mirror->close();
+        m_mirror.reset();
+    }
+    m_secondaryError.clear();
     const std::u8string u8 = path.u8string();
     const std::string utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
     auto decoder =
@@ -186,6 +432,53 @@ Result<void> Player::open(const std::filesystem::path& path) {
         return opened;
     }
 
+    // Optional simultaneous secondary output mirror (e.g. headphones + speakers).
+    // Always fail-open: if the secondary device is unavailable or rejected, primary playback continues.
+    if (!m_options.secondaryDeviceId.empty()) {
+        if (m_dsdActive) {
+            m_secondaryError = "Dual output is unavailable during DSD DoP playback";
+        } else if (!m_options.deviceId.empty() && m_options.deviceId == m_options.secondaryDeviceId) {
+            m_secondaryError = "Secondary device is the same as the primary device";
+        } else if (m_channels > SecondaryMirror::kMaxChannels) {
+            m_secondaryError = "Unsupported channel count for dual output";
+        } else {
+            auto secOut = m_secondaryFactory ? m_secondaryFactory() : AudioOutput::createDefault();
+            if (secOut) {
+                int secRate = m_outputSampleRate;
+                auto makeSecOpts = [&](int rate) {
+                    return OutputOptions{.mode = ShareMode::Shared,
+                                         .deviceId = m_options.secondaryDeviceId,
+                                         .sampleRate = rate,
+                                         .channels = format.channels,
+                                         .sourceBits = 0,
+                                         .sourceIsFloat = true,
+                                         .bufferMilliseconds = m_options.bufferMilliseconds};
+                };
+                Result<void> secOpened = secOut->open(makeSecOpts(secRate));
+                if (!secOpened && secOpened.error().code == ErrorCode::Unsupported) {
+                    for (const int fallbackRate : exclusiveFallbackRates(m_outputSampleRate, secRate)) {
+                        if (fallbackRate > 96000) {
+                            continue;
+                        }
+                        auto retry = secOut->open(makeSecOpts(fallbackRate));
+                        if (retry) {
+                            secRate = fallbackRate;
+                            secOpened = {};
+                            break;
+                        }
+                    }
+                }
+                if (secOpened) {
+                    m_mirror = std::make_unique<SecondaryMirror>(std::move(secOut), m_outputSampleRate,
+                                                                 secRate, format.channels, m_secondaryVolume,
+                                                                 m_secondaryDelayMs, m_silent);
+                } else {
+                    m_secondaryError = secOpened.error().message;
+                }
+            }
+        }
+    }
+
     m_ring = std::make_unique<core::SpscRingBuffer<float>>(
         static_cast<std::size_t>(kRingSeconds * m_outputSampleRate) * channels);
     m_markers = std::make_unique<core::SpscRingBuffer<Marker>>(kMarkerCapacity);
@@ -250,7 +543,18 @@ Result<void> Player::play() {
     while (m_ring->readable() < m_ring->capacity() / 4 && !m_decodeDone.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+    if (m_mirror) {
+        m_mirror->reset();
+        if (auto secStarted = m_mirror->start(); !secStarted) {
+            m_secondaryError = secStarted.error().message;
+            m_mirror->close();
+            m_mirror.reset();
+        }
+    }
     if (auto started = m_output->start(*this); !started) {
+        if (m_mirror) {
+            m_mirror->stop();
+        }
         m_processing.store(false);
         m_processThread.join();
         return started;
@@ -282,6 +586,9 @@ void Player::pause() {
         m_started = false;
     }
     m_output->stop();
+    if (m_mirror) {
+        m_mirror->stop();
+    }
     m_processing.store(false);
     if (m_processThread.joinable()) {
         m_processThread.join();
@@ -502,6 +809,30 @@ Player::OutputLevels Player::outputLevels() const noexcept {
     return {m_levelPeakL.load(std::memory_order_relaxed), m_levelPeakR.load(std::memory_order_relaxed),
             m_levelRmsL.load(std::memory_order_relaxed), m_levelRmsR.load(std::memory_order_relaxed),
             m_levelCorrelation.load(std::memory_order_relaxed)};
+}
+
+void Player::setSecondaryVolume(double gain) {
+    const double clamped = std::clamp(gain, 0.0, 1.0);
+    m_options.secondaryVolume = clamped;
+    m_secondaryVolume.store(clamped, std::memory_order_relaxed);
+}
+
+void Player::setSecondaryDelayMs(int delayMs) {
+    const int clamped = std::clamp(delayMs, 0, 300);
+    m_options.secondaryDelayMs = clamped;
+    m_secondaryDelayMs.store(clamped, std::memory_order_relaxed);
+}
+
+bool Player::secondaryOutputActive() const noexcept {
+    return m_mirror != nullptr;
+}
+
+std::string Player::secondaryDeviceName() const {
+    return m_mirror ? m_mirror->deviceName() : std::string{};
+}
+
+std::uint64_t Player::secondaryUnderruns() const noexcept {
+    return m_mirror ? m_mirror->underruns() : 0;
 }
 
 void Player::setVolume(double volume) {
@@ -1579,6 +1910,9 @@ void Player::render(std::span<float> out) noexcept {
         m_levelRmsL.store(std::sqrt(sumSqL * invFrames), std::memory_order_relaxed);
         m_levelRmsR.store(std::sqrt(sumSqR * invFrames), std::memory_order_relaxed);
         m_levelCorrelation.store(corr, std::memory_order_relaxed);
+    }
+    if (m_mirror && !m_dsdActive) {
+        m_mirror->push(out);
     }
     if (starved && !m_decodeDone.load(std::memory_order_acquire)) {
         m_underruns.fetch_add(1, std::memory_order_relaxed);
