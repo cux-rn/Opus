@@ -335,9 +335,9 @@ Item {
             }
         }
         onDoubleClicked: {
-            if (overlay.immersiveStage)
+            if (overlay.cinemaMode)
                 overlay.fullScreenToggled();
-            else if (PlaybackController.hasVideo || PlaybackController.hasStoryboard)
+            else if (!overlay.orbStageMode && (PlaybackController.hasVideo || PlaybackController.hasStoryboard))
                 overlay.cinemaToggled();
         }
     }
@@ -1248,8 +1248,6 @@ Item {
                                 id: squareCoverArea
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onDoubleClicked: overlay.fullScreenToggled()
                             }
                         }
 
@@ -1286,7 +1284,6 @@ Item {
                             peaksEnabled: AppSettings.orbShowPeaks
                             particlesEnabled: AppSettings.orbShowParticles
                             rippleEnabled: AppSettings.orbShowRipple
-                            onDoubleClicked: overlay.fullScreenToggled()
                         }
 
                         // Optional Hi-Fi spinning Vinyl Turntable cover presentation
@@ -1308,7 +1305,6 @@ Item {
                                 if (PlaybackController.hasTrack)
                                     PlaybackController.togglePlay();
                             }
-                            onDoubleClicked: overlay.fullScreenToggled()
                         }
 
                         // GPU GLSL Shader visual theme ("Prism Shader")
@@ -1334,7 +1330,6 @@ Item {
                                 if (PlaybackController.hasTrack)
                                     PlaybackController.togglePlay();
                             }
-                            onDoubleClicked: overlay.fullScreenToggled()
                         }
 
                         // Extension-supplied custom cover/visual theme host (loaded dynamically by qmlSource,
@@ -4284,7 +4279,6 @@ Item {
                     if (PlaybackController.hasTrack)
                         PlaybackController.togglePlay();
                 }
-                onDoubleClicked: overlay.fullScreenToggled()
 
                 Behavior on width {
                     NumberAnimation {
