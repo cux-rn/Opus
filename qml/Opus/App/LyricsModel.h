@@ -12,7 +12,11 @@
 #include <QtCore/QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
 
 namespace opus::ui {
 
@@ -118,8 +122,10 @@ private:
     QString m_source;
     bool m_instrumentalOnly = false;
     int m_offsetMs = 0;
+    std::shared_ptr<std::atomic_bool> m_alive = std::make_shared<std::atomic_bool>(true);
+    std::shared_ptr<std::atomic<std::uint64_t>> m_genAtomic = std::make_shared<std::atomic<std::uint64_t>>(0);
     std::uint64_t m_generation = 0;
-    QPointer<QThread> m_worker;
+    mutable std::vector<std::optional<QVariantMap>> m_lineCache;
 };
 
 } // namespace opus::ui

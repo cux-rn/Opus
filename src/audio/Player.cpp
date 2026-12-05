@@ -580,8 +580,12 @@ Result<void> Player::play() {
 
     m_processing.store(true);
     m_processThread = std::thread([this, start = m_resume] { processLoop(start); });
-    // Let the processing thread get ahead before the device starts pulling.
-    while (m_ring->readable() < m_ring->capacity() / 4 && !m_decodeDone.load()) {
+    // Let the processing thread get ahead before the device starts pulling (bounded so a stalled
+    // HTTP stream never deadlocks the playback/shutdown thread).
+    const auto prefillDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(600);
+    while (m_ring->readable() < m_ring->capacity() / 4 && !m_decodeDone.load(std::memory_order_acquire) &&
+           m_processing.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < prefillDeadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if (m_mirror) {
@@ -650,16 +654,29 @@ void Player::seek(double seconds) {
 }
 
 void Player::seekTrack(int track, double seconds) {
-    if (m_isLiveStream) {
+    if (m_isLiveStream || !std::isfinite(seconds)) {
         return;
     }
     if (track < 0 || track >= trackCount()) {
         return;
     }
-    requestSeek({track, std::llround(std::max(0.0, seconds) * trackSampleRate(track))});
+    std::int64_t targetFrame = std::llround(std::max(0.0, seconds) * trackSampleRate(track));
+    {
+        const std::lock_guard lock(m_tracksMutex);
+        if (track < static_cast<int>(m_tracks.size())) {
+            const std::int64_t dur = m_tracks[static_cast<std::size_t>(track)].durationFrames;
+            if (dur > 1 && targetFrame >= dur) {
+                targetFrame = dur - 1;
+            }
+        }
+    }
+    requestSeek({track, targetFrame});
 }
 
 void Player::requestSeek(Point target) {
+    if (m_isLiveStream) {
+        return;
+    }
     if (!m_started) {
         m_resume = target;
         publishClock(m_resume, m_speed.load(std::memory_order_relaxed), PlaybackClock::monotonicHostSeconds(),
@@ -667,8 +684,11 @@ void Player::requestSeek(Point target) {
         return;
     }
     m_requested = target;
-    m_seekTrack.store(target.track, std::memory_order_relaxed);
-    m_seekFrame.store(target.frame, std::memory_order_relaxed);
+    {
+        const std::lock_guard lock(m_seekMutex);
+        m_seekTrack = target.track;
+        m_seekFrame = target.frame;
+    }
     m_seekGeneration.store(++m_requestedGeneration, std::memory_order_release);
     publishClock(target, m_speed.load(std::memory_order_relaxed), PlaybackClock::monotonicHostSeconds(), true,
                  true);
@@ -733,8 +753,12 @@ void Player::setEqualizer(const EqSettings& settings) {
     const bool nextActive = settings.isActive();
     const bool prevActive = m_eqRequestedActive.exchange(nextActive, std::memory_order_relaxed);
     const bool otherActive = m_speed.load(std::memory_order_relaxed) != 1.0 ||
+                             std::abs(m_pitchSemitones.load(std::memory_order_relaxed)) > 1e-4 ||
                              std::abs(m_replayGainDb.load(std::memory_order_relaxed)) > 1e-4 ||
-                             m_spatialRequestedActive.load(std::memory_order_relaxed);
+                             m_spatialRequestedActive.load(std::memory_order_relaxed) ||
+                             m_convolverActuallyActive.load(std::memory_order_relaxed) ||
+                             (m_hitsoundEnabled.load(std::memory_order_relaxed) &&
+                              m_hitsoundHasEvents.load(std::memory_order_relaxed));
     {
         const std::lock_guard lock(m_eqMutex);
         m_eqSettings = settings;
@@ -754,8 +778,12 @@ void Player::setReplayGainDb(double gainDb) {
     const bool nextActive = gainDb != 0.0;
     const bool prevActive = std::abs(m_replayGainDb.exchange(gainDb, std::memory_order_relaxed)) > 1e-4;
     const bool otherActive = m_speed.load(std::memory_order_relaxed) != 1.0 ||
+                             std::abs(m_pitchSemitones.load(std::memory_order_relaxed)) > 1e-4 ||
                              m_eqRequestedActive.load(std::memory_order_relaxed) ||
-                             m_spatialRequestedActive.load(std::memory_order_relaxed);
+                             m_spatialRequestedActive.load(std::memory_order_relaxed) ||
+                             m_convolverActuallyActive.load(std::memory_order_relaxed) ||
+                             (m_hitsoundEnabled.load(std::memory_order_relaxed) &&
+                              m_hitsoundHasEvents.load(std::memory_order_relaxed));
     if (m_started && !otherActive && prevActive != nextActive) {
         requestSeek(heardPoint());
     }
@@ -765,9 +793,12 @@ void Player::setSpatial(const SpatialSettings& settings) {
     const bool nextActive = settings.isActive();
     const bool prevActive = m_spatialRequestedActive.exchange(nextActive, std::memory_order_relaxed);
     const bool otherActive = m_speed.load(std::memory_order_relaxed) != 1.0 ||
+                             std::abs(m_pitchSemitones.load(std::memory_order_relaxed)) > 1e-4 ||
                              m_eqRequestedActive.load(std::memory_order_relaxed) ||
-                             m_convolverRequestedActive.load(std::memory_order_relaxed) ||
-                             std::abs(m_replayGainDb.load(std::memory_order_relaxed)) > 1e-4;
+                             m_convolverActuallyActive.load(std::memory_order_relaxed) ||
+                             std::abs(m_replayGainDb.load(std::memory_order_relaxed)) > 1e-4 ||
+                             (m_hitsoundEnabled.load(std::memory_order_relaxed) &&
+                              m_hitsoundHasEvents.load(std::memory_order_relaxed));
     {
         const std::lock_guard lock(m_spatialMutex);
         m_spatialSettings = settings;
@@ -1234,6 +1265,7 @@ void Player::jumpTo(Point target, std::uint32_t seekGeneration) {
         }
         m_convolverActive = m_convolver->loaded();
     }
+    m_convolverActuallyActive.store(m_convolverActive, std::memory_order_relaxed);
     m_spatialActive = spatialSettings.isActive();
     m_upsampleActive = !m_dsdActive && (m_outputSampleRate != m_sampleRate);
     m_rgActive = std::abs(rgDb) > 1e-4;
@@ -1340,7 +1372,7 @@ void Player::jumpTo(Point target, std::uint32_t seekGeneration) {
         m_decodeDone.store(true, std::memory_order_release);
         return;
     }
-    if (target.frame != m_decodePosition) {
+    if (target.frame != m_decodePosition || m_decodeDone.load(std::memory_order_relaxed)) {
         if (!m_decoder->seek(target.frame)) {
             writeMarker(marker); // past the end, or a broken file: carry on with the next track
             if (!advanceToNextTrack()) {
@@ -1566,8 +1598,12 @@ void Player::processLoop(Point start) {
         const std::uint32_t generation = m_seekGeneration.load(std::memory_order_acquire);
         if (generation != m_seekGenerationDone) {
             m_seekGenerationDone = generation;
-            jumpTo({m_seekTrack.load(std::memory_order_relaxed), m_seekFrame.load(std::memory_order_relaxed)},
-                   generation);
+            Point seekTarget;
+            {
+                const std::lock_guard lock(m_seekMutex);
+                seekTarget = {m_seekTrack, m_seekFrame};
+            }
+            jumpTo(seekTarget, generation);
             m_seekHandled.store(generation, std::memory_order_release);
             continue;
         }
@@ -1848,8 +1884,9 @@ void Player::render(std::span<float> out) noexcept {
                 continue;
             }
             const bool afterSeek = next.seekGeneration != 0;
-            if (readable == 0 ||
-                (afterSeek && readable < frames - pos && !m_decodeDone.load(std::memory_order_acquire))) {
+            const bool decodeDone = m_decodeDone.load(std::memory_order_acquire);
+            if ((readable == 0 && !(afterSeek && decodeDone)) ||
+                (afterSeek && readable < frames - pos && !decodeDone)) {
                 // The audio after this point has not arrived yet. Wait in silence and place the point
                 // on the device timeline only when it starts, so positions stay exact. Waiting for
                 // a seek to fill the ring is expected, not an underrun.

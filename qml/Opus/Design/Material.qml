@@ -32,6 +32,7 @@ Item {
     onYChanged: updateCaptureRect()
     onWidthChanged: updateCaptureRect()
     onHeightChanged: updateCaptureRect()
+    onBackdropChanged: updateCaptureRect()
     Component.onCompleted: updateCaptureRect()
 
     Connections {

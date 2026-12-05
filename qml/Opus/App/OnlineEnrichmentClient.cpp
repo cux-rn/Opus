@@ -548,7 +548,9 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
     //   Stage 1: free-text q = "title artist"
     //   Stage 2: title-only track_name to catch covers / alternate artist credits.
     auto runStage = std::make_shared<std::function<void(int)>>();
-    *runStage = [this, gen, cleanedTitle, cleanedArtist, durationSec, accum, publish, runStage](int stage) {
+    std::weak_ptr<std::function<void(int)>> weakRunStage = runStage;
+    *runStage = [this, gen, cleanedTitle, cleanedArtist, durationSec, accum, publish,
+                 weakRunStage](int stage) {
         QUrl reqUrl(m_lrclibBase + QStringLiteral("/api/search"));
         QUrlQuery q;
         if (stage == 0) {
@@ -567,57 +569,58 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
         }
         reqUrl.setQuery(q);
 
+        auto stageKeepAlive = weakRunStage.lock();
         QNetworkReply* reply = m_nam->get(makeJsonRequest(reqUrl));
         m_lyricsReplies.push_back(reply);
-        connect(
-            reply, &QNetworkReply::finished, this,
-            [this, reply, gen, cleanedTitle, cleanedArtist, durationSec, accum, publish, stage, runStage] {
-                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
-                const QByteArray payload = reply->readAll();
-                const QString netErr = reply->errorString();
-                reply->deleteLater();
-                if (gen != m_lyricsGen) {
-                    return;
-                }
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, gen, cleanedTitle, cleanedArtist, durationSec, accum, publish, stage,
+                 stageKeepAlive = std::move(stageKeepAlive)] {
+                    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                    const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+                    const QByteArray payload = reply->readAll();
+                    const QString netErr = reply->errorString();
+                    reply->deleteLater();
+                    if (gen != m_lyricsGen) {
+                        return;
+                    }
 
-                QVariantList hits = ok ? parseLrclibArray(payload, durationSec) : QVariantList{};
-                if (stage == 2 && !cleanedArtist.isEmpty() && !hits.isEmpty()) {
-                    const QString normA = normalizeCompare(cleanedArtist);
-                    for (QVariant& item : hits) {
-                        QVariantMap m = item.toMap();
-                        const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
-                        const bool artistOverlap =
-                            !normA.isEmpty() && !ca.isEmpty() && (ca.contains(normA) || normA.contains(ca));
-                        if (!artistOverlap) {
-                            m.insert(QStringLiteral("artistMismatch"), true);
+                    QVariantList hits = ok ? parseLrclibArray(payload, durationSec) : QVariantList{};
+                    if (stage == 2 && !cleanedArtist.isEmpty() && !hits.isEmpty()) {
+                        const QString normA = normalizeCompare(cleanedArtist);
+                        for (QVariant& item : hits) {
+                            QVariantMap m = item.toMap();
+                            const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
+                            const bool artistOverlap = !normA.isEmpty() && !ca.isEmpty() &&
+                                                       (ca.contains(normA) || normA.contains(ca));
+                            if (!artistOverlap) {
+                                m.insert(QStringLiteral("artistMismatch"), true);
+                            }
+                            item = std::move(m);
                         }
-                        item = std::move(m);
                     }
-                }
 
-                if (hits.isEmpty() && ok) {
-                    if (stage == 0 && !cleanedTitle.isEmpty()) {
-                        (*runStage)(1);
-                        return;
+                    if (hits.isEmpty() && ok && stageKeepAlive) {
+                        if (stage == 0 && !cleanedTitle.isEmpty()) {
+                            (*stageKeepAlive)(1);
+                            return;
+                        }
+                        if (stage == 1 && !cleanedTitle.isEmpty() && !cleanedArtist.isEmpty()) {
+                            (*stageKeepAlive)(2);
+                            return;
+                        }
                     }
-                    if (stage == 1 && !cleanedTitle.isEmpty() && !cleanedArtist.isEmpty()) {
-                        (*runStage)(2);
-                        return;
-                    }
-                }
 
-                if (!ok) {
-                    accum->lrclibFailed = true;
-                    accum->lrclibError =
-                        status > 0 ? tr("LRCLIB request failed (HTTP %1)").arg(status) : netErr;
-                }
-                for (const QVariant& h : hits) {
-                    accum->results.append(h);
-                }
-                --accum->pending;
-                publish();
-            });
+                    if (!ok) {
+                        accum->lrclibFailed = true;
+                        accum->lrclibError =
+                            status > 0 ? tr("LRCLIB request failed (HTTP %1)").arg(status) : netErr;
+                    }
+                    for (const QVariant& h : hits) {
+                        accum->results.append(h);
+                    }
+                    --accum->pending;
+                    publish();
+                });
     };
 
     (*runStage)(0);
@@ -1169,8 +1172,9 @@ void OnlineEnrichmentClient::fetchArtistInfo(const QString& artistName, const QS
         ++accum->pending;
         const QString prefLang = wikipediaLangFromUi(uiLanguage);
         auto fetchWiki = std::make_shared<std::function<void(const QString&, bool)>>();
-        *fetchWiki = [this, gen, primary, accum, finishIfReady, fetchWiki](const QString& lang,
-                                                                           bool allowEnFallback) {
+        std::weak_ptr<std::function<void(const QString&, bool)>> weakFetchWiki = fetchWiki;
+        *fetchWiki = [this, gen, primary, accum, finishIfReady, weakFetchWiki](const QString& lang,
+                                                                               bool allowEnFallback) {
             const QString base = m_wikipediaBase.isEmpty()
                                      ? (QStringLiteral("https://") + lang + QStringLiteral(".wikipedia.org"))
                                      : m_wikipediaBase;
@@ -1178,10 +1182,12 @@ void OnlineEnrichmentClient::fetchArtistInfo(const QString& artistName, const QS
             encoded.replace(QLatin1Char(' '), QLatin1Char('_'));
             const QUrl url(base + QStringLiteral("/api/rest_v1/page/summary/") +
                            QString::fromLatin1(QUrl::toPercentEncoding(encoded)));
+            auto wikiKeepAlive = weakFetchWiki.lock();
             QNetworkReply* reply = m_nam->get(makeJsonRequest(url));
             m_artistReplies.push_back(reply);
             connect(reply, &QNetworkReply::finished, this,
-                    [this, reply, gen, lang, allowEnFallback, accum, finishIfReady, fetchWiki] {
+                    [this, reply, gen, lang, allowEnFallback, accum, finishIfReady,
+                     wikiKeepAlive = std::move(wikiKeepAlive)] {
                         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
                         const bool ok =
                             reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
@@ -1224,8 +1230,8 @@ void OnlineEnrichmentClient::fetchArtistInfo(const QString& artistName, const QS
                             }
                         }
                         if (!usable && allowEnFallback && lang != QLatin1String("en") &&
-                            m_wikipediaBase.isEmpty()) {
-                            (*fetchWiki)(QStringLiteral("en"), false);
+                            m_wikipediaBase.isEmpty() && wikiKeepAlive) {
+                            (*wikiKeepAlive)(QStringLiteral("en"), false);
                             return;
                         }
                         --accum->pending;

@@ -63,7 +63,9 @@ Item {
         target: vinyl.playing ? 1.0 : 0.0
     }
 
-    // Feathered radial ambient glow breathing softly beneath the vinyl platter (zero hard ring edge!)
+    // Feathered radial ambient glow breathing softly beneath the vinyl platter (zero hard ring edge!).
+    // Geometry stays static so Shape.CurveRenderer never re-tessellates on beat frames; beat pulse
+    // drives cheap GPU scale & opacity transforms instead.
     Shape {
         id: vinylAura
         readonly property real pulseAmt: Motion.reduceMotion ? 0.0 : (vinyl.beatPulse * Math.min(1.5, vinyl.beatIntensity))
@@ -72,11 +74,13 @@ Item {
             Math.min(1.0, Math.max(0.20, vinyl.accentColor.hslSaturation * vinyl.colorSaturation)),
             Math.min(0.70, Math.max(0.46, vinyl.accentColor.hslLightness)),
             1.0)
-        readonly property real peakAlpha: Math.min(0.46, 0.16 + playSpring.value * 0.10 + pulseAmt * 0.16)
 
         anchors.centerIn: platterRoot
-        width: Math.round(vinyl.discDiameter * (1.36 + pulseAmt * 0.08))
+        width: Math.round(vinyl.discDiameter * 1.38)
         height: width
+        transformOrigin: Item.Center
+        scale: 1.0 + pulseAmt * 0.058
+        opacity: Math.min(1.0, 0.35 + playSpring.value * 0.22 + pulseAmt * 0.36)
         preferredRendererType: Shape.CurveRenderer
         visible: !Motion.reduceMotion || playSpring.value > 0.01
 
@@ -88,8 +92,8 @@ Item {
                 centerRadius: vinylAura.width * 0.5
                 focalX: vinylAura.width * 0.5
                 focalY: vinylAura.height * 0.5
-                GradientStop { position: 0.62; color: Qt.rgba(vinylAura.glowTint.r, vinylAura.glowTint.g, vinylAura.glowTint.b, vinylAura.peakAlpha) }
-                GradientStop { position: 0.80; color: Qt.rgba(vinylAura.glowTint.r, vinylAura.glowTint.g, vinylAura.glowTint.b, vinylAura.peakAlpha * 0.42) }
+                GradientStop { position: 0.62; color: Qt.rgba(vinylAura.glowTint.r, vinylAura.glowTint.g, vinylAura.glowTint.b, 0.46) }
+                GradientStop { position: 0.80; color: Qt.rgba(vinylAura.glowTint.r, vinylAura.glowTint.g, vinylAura.glowTint.b, 0.19) }
                 GradientStop { position: 1.00; color: Qt.rgba(vinylAura.glowTint.r, vinylAura.glowTint.g, vinylAura.glowTint.b, 0.0) }
             }
             PathAngleArc {

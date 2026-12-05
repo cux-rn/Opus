@@ -170,6 +170,19 @@ Item {
     // Exact 1:1 aspect-ratio half-height for each 2048x320 (6.4:1) hemisphere wrapping pi*R arc length.
     readonly property real ringHalfHeight: (Math.PI * liveRingRadius) / (2.0 * 6.4)
 
+    // Effective real-time duration of the active line (accounts for playbackRate so rapid-fire
+    // sections like 0.35-0.8s chants or Nightcore 2x speed accelerate orbital spin & fades and
+    // give the active lyric generous readable dwell time dead-front-center).
+    readonly property real activeLineRealDurSec: {
+        let effEnd = currentLineEndSec;
+        if (effEnd <= currentLineStartSec + 0.05 && nextLineStartSec > currentLineStartSec + 0.05)
+            effEnd = nextLineStartSec;
+        const rawDur = (effEnd > currentLineStartSec + 0.05) ? (effEnd - currentLineStartSec) : 3.5;
+        return Math.max(0.18, rawDur / Math.max(0.25, playbackRate));
+    }
+    // 0.0 = normal ballad/pop (>= 1.8 s), 1.0 = ultra-rapid fire (<= 0.35 s).
+    readonly property real paceUrgency: Math.max(0.0, Math.min(1.0, (1.80 - activeLineRealDurSec) / 1.45))
+
     // Floating zero-gravity pitch & roll (centered symmetrically around user-tuned pitchDeg / rollDeg)
     readonly property real liveSwayTime: isHost ? swayTime : Number(hostRing.swayTime)
     readonly property real livePitch: (effPitchDeg * Math.PI / 180.0) + Math.sin(liveSwayTime * 0.42) * 0.045 * effFloatAmp
@@ -205,13 +218,13 @@ Item {
                     ? nextLineStartSec
                     : (currentLineStartSec + 4.5);
             }
-            const dur = Math.max(0.8, Math.min(14.0, effEnd - currentLineStartSec));
+            const dur = Math.max(0.25, Math.min(14.0, effEnd - currentLineStartSec));
             const rawP = (lyricPositionSec - currentLineStartSec) / dur;
             const p = Math.max(0.0, Math.min(1.0, rawP));
 
             // Half-sweep angle: normal lines glide +/-34 deg (68 deg arc) at 100% speed;
-            // capped at +/-59 deg (0.165 turns) so 2*span = 0.33 < 0.50 never reverses on line cut.
-            const baseSpan = Math.min(0.095, Math.max(0.050, 0.032 * dur));
+            // rapid-fire short lines shrink drift span so punchlines stay centered and legible.
+            const baseSpan = Math.min(0.095, Math.max(0.014, 0.032 * dur));
             const span = Math.min(0.165, baseSpan * speedMul);
             let offset = -dirSign * (1.0 - 2.0 * p) * span;
 
@@ -290,7 +303,7 @@ Item {
     }
 
     function syncLyrics(): void {
-        if (!isHost || !initialized)
+        if (!isHost || !initialized || !active)
             return;
         const cTxt = currentText.trim();
         const cTr = currentTrans.trim();
@@ -300,13 +313,18 @@ Item {
         const frontSlot = activeSlot;
         const backSlot = 1 - activeSlot;
 
-        // Track reset / empty lyrics
+        // Track reset / empty lyrics: clear cached slot strings too so Repeat One or lyric reloads
+        // cannot match stale text with targetAlpha still stuck at 0.0.
         if (cTxt === "" && nTxt === "") {
             lastLineIndex = -999;
             backSwapPending = false;
             backSwapStage = 0;
             backSwapTimer.stop();
             backSwapCommitTimer.stop();
+            slotAText = "";
+            slotATrans = "";
+            slotBText = "";
+            slotBTrans = "";
             targetAlphaA = 0.0;
             targetAlphaB = 0.0;
             return;
@@ -327,8 +345,9 @@ Item {
             return;
         }
 
-        // Already showing this exact current line on the front slot -> only keep back slot fresh!
+        // Already showing this exact current line on the front slot -> ensure front visible & keep back fresh!
         if (cTxt === getSlotText(frontSlot) && cTr === getSlotTrans(frontSlot)) {
+            setSlotTargetAlpha(frontSlot, cTxt !== "" ? 1.0 : 0.0);
             if (nTxt !== getSlotText(backSlot) || nTr !== getSlotTrans(backSlot)) {
                 scheduleBackSlotUpdate(80);
             } else {
@@ -339,34 +358,48 @@ Item {
         }
 
         // Orbital 180-deg step matches the continuous glide direction (-0.5 rightward, +0.5 leftward);
-        // seeking backward smoothly rewinds in the opposite direction.
-        const isBackwardSeek = (lastLineIndex >= 0 && currentLineIndex >= 0 && currentLineIndex < lastLineIndex);
+        // seeking backward (including back into an instrumental intro where currentLineIndex < 0)
+        // smoothly rewinds in the opposite direction.
+        const isBackwardSeek = (lastLineIndex >= 0 && (currentLineIndex < 0 || currentLineIndex < lastLineIndex));
         const forwardStep = orbitalDirSign() * 0.5;
         const stepTurns = isBackwardSeek ? -forwardStep : forwardStep;
+
+        // Bound accumulated pending rotation to <= 0.75 turns so rapid scrubbing/seeking never
+        // winds the cylinder into a multi-revolution centrifuge.
+        function advanceSlotBase(step: real): void {
+            const proposed = slotBaseTurns + step;
+            if (Math.abs(proposed - currentTurns) > 0.75) {
+                const nearestBase = Math.round(currentTurns - 0.25) + 0.25;
+                slotBaseTurns = nearestBase + (activeSlot === 1 ? 0.5 : 0.0);
+            } else {
+                slotBaseTurns = proposed;
+            }
+        }
 
         // GOLDEN PATH: The new active lyric is ALREADY waiting on the back hemisphere!
         // Accelerate smoothly in the SAME direction by 180 deg so it emerges seamlessly to front-left
         // and continues gliding rightward across the Beat Orb!
+        const adaptiveSwapDelay = Math.round(Math.max(35, Math.min(380, activeLineRealDurSec * 210)));
         if (cTxt !== "" && cTxt === getSlotText(backSlot) && cTr === getSlotTrans(backSlot)) {
             activeSlot = backSlot;
-            slotBaseTurns += stepTurns;
+            advanceSlotBase(stepTurns);
             setSlotTargetAlpha(activeSlot, 1.0);
             lastLineIndex = currentLineIndex;
-            scheduleBackSlotUpdate(380);
+            scheduleBackSlotUpdate(adaptiveSwapDelay);
             return;
         }
 
         // INTERLUDE / VOCAL END: Current line became empty while an upcoming line exists.
-        // Sweep the finished line away behind the Beat Orb in the same orbital direction.
+        // Sweep the finished line away behind the Beat Orb in the appropriate orbital direction.
         if (cTxt === "") {
             backSwapTimer.stop();
             backSwapCommitTimer.stop();
             setSlotContent(backSlot, "", "", Theme.fontFamily, Theme.fontFamily);
             setSlotTargetAlpha(backSlot, 0.0);
             activeSlot = backSlot;
-            slotBaseTurns += forwardStep;
+            advanceSlotBase(stepTurns);
             lastLineIndex = currentLineIndex;
-            scheduleBackSlotUpdate(400);
+            scheduleBackSlotUpdate(isBackwardSeek ? 100 : adaptiveSwapDelay);
             return;
         }
 
@@ -376,9 +409,9 @@ Item {
         setSlotContent(backSlot, cTxt, cTr, currentFontFamily, currentTransFontFamily);
         setSlotTargetAlpha(backSlot, 1.0);
         activeSlot = backSlot;
-        slotBaseTurns += stepTurns;
+        advanceSlotBase(stepTurns);
         lastLineIndex = currentLineIndex;
-        scheduleBackSlotUpdate(380);
+        scheduleBackSlotUpdate(adaptiveSwapDelay);
     }
 
     property bool syncQueued: false
@@ -424,7 +457,7 @@ Item {
 
     Timer {
         id: backSwapCommitTimer
-        interval: Motion.reduceMotion ? 10 : 180
+        interval: Motion.reduceMotion ? 10 : Math.round(Math.max(20, Math.min(180, root.activeLineRealDurSec * 95)))
         repeat: false
         onTriggered: {
             const backSlot = 1 - root.activeSlot;
@@ -438,8 +471,15 @@ Item {
     }
 
     // Critically damped continuous 3D orbital glide physics + zero-gravity sway + organic presence fade.
+    readonly property bool physicsSettled: !root.playing && !root.backSwapPending
+        && Math.abs(root.turnVelocity) < 0.0005
+        && Math.abs(root.currentTurns - (root.slotBaseTurns + root.computeDriftOffset())) < 0.0005
+        && Math.abs(root.presence - (root.wantsVisible ? 1.0 : 0.0)) < 0.005
+        && Math.abs(root.slotAlphaA - ((root.activeSlot === 0 && root.currentLineExpired) ? 0.0 : root.targetAlphaA)) < 0.005
+        && Math.abs(root.slotAlphaB - ((root.activeSlot === 1 && root.currentLineExpired) ? 0.0 : root.targetAlphaB)) < 0.005
+
     FrameAnimation {
-        running: root.isHost && (root.active || root.presence > 0.005)
+        running: root.isHost && (root.active || root.presence > 0.005) && !root.physicsSettled
         onTriggered: {
             const dt = Math.min(0.05, Math.max(0.001, frameTime));
             const rate = Math.max(0.25, root.playbackRate);
@@ -450,9 +490,10 @@ Item {
                 root.currentTurns = desiredTurns;
                 root.turnVelocity = 0.0;
             } else {
-                // Critically damped spring: tracks the steady reading cruise with silky lag and
-                // accelerates effortlessly in the same direction across every 180-deg line transition.
-                const omega = 6.2;
+                // Critically damped spring: tracks normal lines at silky omega=6.2 and smoothly
+                // tightens up to omega=18.0 during rapid-fire lyric bursts so each line settles
+                // dead-front-center with generous dwell time.
+                const omega = 6.2 + root.paceUrgency * 11.8;
                 const x = root.currentTurns - desiredTurns;
                 const exp = Math.exp(-omega * dt);
                 const newX = (x + (root.turnVelocity + omega * x) * dt) * exp;
@@ -466,8 +507,9 @@ Item {
             }
 
             // 3. Smooth per-slot fades & whole-ring entrance/exit presence
-            const kIn = 1.0 - Math.exp(-dt * 4.2);
-            const kOut = 1.0 - Math.exp(-dt * 6.5);
+            const fadeBoost = 1.0 + root.paceUrgency * 2.2;
+            const kIn = 1.0 - Math.exp(-dt * 4.2 * fadeBoost);
+            const kOut = 1.0 - Math.exp(-dt * 6.5 * fadeBoost);
             const kExpire = 1.0 - Math.exp(-dt * 2.2);
             const expA = (root.activeSlot === 0 && root.currentLineExpired);
             const expB = (root.activeSlot === 1 && root.currentLineExpired);

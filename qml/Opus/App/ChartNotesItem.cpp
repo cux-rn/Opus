@@ -531,7 +531,7 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
 
     // Find visible note window via binary search (start slightly earlier for Long Notes whose tails extend
     // past nowMs).
-    const double searchStartMs = nowMs - 15000.0;
+    const double searchStartMs = nowMs - 60000.0;
     const auto itFirst = std::lower_bound(tl.notes.begin(), tl.notes.end(), searchStartMs,
                                           [](const sources::ChartNote& n, double t) { return n.timeMs < t; });
 

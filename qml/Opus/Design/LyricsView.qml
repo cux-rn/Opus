@@ -26,6 +26,10 @@ Item {
     /// Sign of the latest activeIndex jump (+1 moving forward/up, -1 moving backward/down).
     property int scrollDirection: 1
     property int lastJumpSpan: 1
+    property real lastSwitchClockMs: 0
+    property real activeLinePaceMs: 3000
+    readonly property bool ultraRapidPace: view.activeLinePaceMs < 750
+    readonly property bool fastPace: view.activeLinePaceMs < 1350
     property bool awaitingClickSeek: false
     property int pendingClickIndex: -1
     property bool seekBlurHold: false
@@ -97,7 +101,28 @@ Item {
         return Math.max(minOff, Math.min(maxOff, offset));
     }
 
-    onWidthChanged: scheduleLayout()
+    function resetTrackState() {
+        view.manualScroll = false;
+        view.manualOffset = 0;
+        view.awaitingClickSeek = false;
+        view.pendingClickIndex = -1;
+        view.seekBlurHold = false;
+        seekBlurHoldTimer.stop();
+        clickSeekFallbackTimer.stop();
+        resumeTimer.stop();
+        view.lastActiveIndex = -1;
+        view.scrollDirection = 1;
+        view.lastJumpSpan = 1;
+        view.lastSwitchClockMs = 0;
+        view.activeLinePaceMs = 3000;
+        view.snapNext = true;
+        scheduleLayout();
+    }
+
+    onWidthChanged: {
+        view.snapNext = true;
+        scheduleLayout();
+    }
     onStyleModeChanged: {
         view.snapNext = true;
         scheduleLayout();
@@ -106,28 +131,38 @@ Item {
         view.snapNext = true;
         scheduleLayout();
     }
-    onModelChanged: {
-        view.manualScroll = false;
-        view.manualOffset = 0;
-        view.awaitingClickSeek = false;
-        view.pendingClickIndex = -1;
-        view.seekBlurHold = false;
-        seekBlurHoldTimer.stop();
-        view.lastActiveIndex = -1;
-        view.scrollDirection = 1;
-        view.lastJumpSpan = 1;
-        view.snapNext = true;
-        scheduleLayout();
+    onModelChanged: resetTrackState()
+    Connections {
+        target: view.model && typeof view.model === "object" ? view.model : null
+        ignoreUnknownSignals: true
+        function onModelReset(): void { view.resetTrackState(); }
     }
     onActiveIndexChanged: {
-        if (view.lastActiveIndex >= 0 && view.activeIndex >= 0 && view.activeIndex !== view.lastActiveIndex) {
-            const delta = view.activeIndex - view.lastActiveIndex;
+        const nowMs = Date.now();
+        let lineDurMs = 3000;
+        if (view.activeIndex >= 0 && view.activeIndex < syncedRepeater.count) {
+            const curItem = syncedRepeater.itemAt(view.activeIndex);
+            if (curItem && curItem.endSeconds > curItem.startSeconds + 0.05) {
+                lineDurMs = (curItem.endSeconds - curItem.startSeconds) * 1000.0;
+            } else if (view.activeIndex + 1 < syncedRepeater.count) {
+                const nextItem = syncedRepeater.itemAt(view.activeIndex + 1);
+                if (curItem && nextItem && nextItem.startSeconds > curItem.startSeconds + 0.05)
+                    lineDurMs = (nextItem.startSeconds - curItem.startSeconds) * 1000.0;
+            }
+        }
+        const elapsedMs = view.lastSwitchClockMs > 0 ? (nowMs - view.lastSwitchClockMs) : 3000;
+        view.lastSwitchClockMs = nowMs;
+        // Blend upcoming line duration with actual cadence so rapid-fire sections (e.g. 0.35-0.8s
+        // lines) immediately accelerate transitions and leave maximum dwell time on the active line.
+        view.activeLinePaceMs = (elapsedMs < 1500 && !view.awaitingClickSeek)
+            ? Math.min(lineDurMs, elapsedMs)
+            : lineDurMs;
+
+        if (view.lastActiveIndex >= 0 && view.activeIndex !== view.lastActiveIndex) {
+            const targetIdx = view.activeIndex >= 0 ? view.activeIndex : 0;
+            const delta = targetIdx - view.lastActiveIndex;
             view.scrollDirection = delta >= 0 ? 1 : -1;
             view.lastJumpSpan = Math.abs(delta);
-            if (view.lastJumpSpan > 2) {
-                view.seekBlurHold = true;
-                seekBlurHoldTimer.restart();
-            }
         } else {
             view.scrollDirection = 1;
             view.lastJumpSpan = 1;
@@ -258,7 +293,11 @@ Item {
 
                 Behavior on blurAmount {
                     enabled: lineItem.visible && !Motion.reduceMotion
-                    NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+                    NumberAnimation {
+                        duration: view.ultraRapidPace ? 75 : (view.fastPace ? 120 : Motion.durationMedium)
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
                 }
 
                 // Gentle 1.6 s breathing cycle, only ticking while this interlude is active.
@@ -313,8 +352,8 @@ Item {
                     // independent): moving UP delays lines below; moving DOWN delays lines above so
                     // leading lines always clear space first and trailing lines never collide.
                     const movingUp = lineItem.wantY < ySpring.value;
-                    const stepMs = view.lastJumpSpan > 2 ? 22 : 45;
-                    const maxSteps = view.lastJumpSpan > 2 ? 5 : 8;
+                    const stepMs = view.ultraRapidPace ? 8 : (view.fastPace || view.lastJumpSpan > 2 ? 18 : 45);
+                    const maxSteps = view.ultraRapidPace ? 2 : (view.fastPace || view.lastJumpSpan > 2 ? 4 : 8);
                     const trailingDist = movingUp ? lineItem.distance : -lineItem.distance;
                     if (!view.effectiveManualScroll && trailingDist > 0) {
                         staggerTimer.interval = stepMs * Math.min(trailingDist, maxSteps);
@@ -327,17 +366,23 @@ Item {
 
                 Behavior on opacity {
                     enabled: lineItem.visible && !Motion.reduceMotion
-                    NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+                    NumberAnimation {
+                        duration: view.ultraRapidPace ? 75 : (view.fastPace ? 120 : Motion.durationMedium)
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
                 }
 
                 Spring {
                     id: ySpring
-                    spec: view.effectiveManualScroll ? Motion.interactive : Motion.lyric
+                    spec: (view.effectiveManualScroll || view.ultraRapidPace)
+                        ? Motion.interactive
+                        : (view.fastPace ? Motion.snappy : Motion.lyric)
                 }
 
                 Spring {
                     id: scaleSpring
-                    spec: Motion.lyric
+                    spec: view.ultraRapidPace ? Motion.interactive : (view.fastPace ? Motion.snappy : Motion.lyric)
                     animated: !Motion.reduceMotion && lineItem.nearViewport
                     target: lineItem.targetScale
                 }
@@ -394,13 +439,15 @@ Item {
                     visible: !lineItem.isInterlude
                     spacing: Theme.spacing.s4
                     // Single-pass lightweight blur (blurMax: 8 -> blurLevel 1, no extra mip FBOs)
-                    // with static scaled layer texture and fixed padding (no dynamic FBO resize).
-                    layer.enabled: lineItem.visible && !lineItem.isInterlude && !view.seekBlurHold
-                        && lineItem.absDistance <= 6 && lineItem.blurAmount > 0.05
+                    // capped to absDistance <= 4 with 32 px quantized FBO sizing to eliminate
+                    // multi-FBO teardown/allocation hitches during click-to-seek and window resize.
+                    layer.enabled: lineItem.visible && !lineItem.isInterlude && !view.compactStyle
+                        && !Motion.reduceMotion && lineItem.absDistance <= 4 && !lineItem.isActive
+                        && lineItem.blurAmount > 0.05
                     layer.smooth: true
                     layer.textureSize: Qt.size(
-                        Math.max(1, Math.round(textColumn.width * 0.65)),
-                        Math.max(1, Math.round(textColumn.height * 0.65)))
+                        Math.max(32, Math.ceil((textColumn.width * 0.65) / 32) * 32),
+                        Math.max(32, Math.ceil((textColumn.height * 0.65) / 32) * 32))
                     layer.effect: MultiEffect {
                         blurEnabled: true
                         blurMax: 8
@@ -431,7 +478,8 @@ Item {
                         spacing: Math.max(4, Math.round(view.lyricSize * 0.14))
 
                         Repeater {
-                            model: lineItem.useAlignedRuby ? lineItem.lineRomajiSegments : []
+                            model: (view.showRomaji && view.romajiAligned && lineItem.nearViewport)
+                                ? lineItem.lineRomajiSegments : []
 
                             delegate: Column {
                                 id: rubyUnit
@@ -477,7 +525,7 @@ Item {
                         visible: lineItem.isActive && lineItem.hasWords
 
                         Repeater {
-                            model: lineItem.isActive && lineItem.hasWords ? lineItem.lineWords : []
+                            model: (lineItem.hasWords && lineItem.absDistance <= 1) ? lineItem.lineWords : []
 
                             delegate: Item {
                                 id: wordItem
@@ -575,8 +623,6 @@ Item {
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: {
                         resumeTimer.stop();
-                        view.seekBlurHold = true;
-                        seekBlurHoldTimer.restart();
                         if (view.manualScroll && lineItem.index !== view.activeIndex) {
                             // Keep the scrolled viewport pinned until the async audio seek updates
                             // activeIndex so the list glides once directly to the clicked line.

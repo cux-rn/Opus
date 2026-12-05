@@ -215,9 +215,11 @@ Window {
                 if (PlaybackController.hasStoryboard)
                     PlaybackController.storyboardEnabled = true;
             }
+            root.cinemaMode = true;
             root.nowPlayingOpen = true;
+        } else {
+            root.cinemaMode = false;
         }
-        root.cinemaMode = next;
     }
 
     function toggleOrbStageMode() {
@@ -225,9 +227,11 @@ Window {
         if (next) {
             closeFloatingPanels();
             root.cinemaMode = false;
+            root.orbStageMode = true;
             root.nowPlayingOpen = true;
+        } else {
+            root.orbStageMode = false;
         }
-        root.orbStageMode = next;
     }
 
     Connections {
@@ -795,6 +799,7 @@ Window {
             anchors.bottomMargin: Theme.spacing.s16
             width: Math.min(parent.width - Theme.spacing.s48, 880)
             opacity: Math.max(0.0, 1.0 - stageDepth.value * 1.4)
+            visible: opacity > 0.01
             enabled: !root.nowPlayingOpen
             transform: Translate { y: Motion.reduceMotion ? 0 : stageDepth.value * 20 }
         }
@@ -921,12 +926,18 @@ Window {
         }
 
         function launch(opening: bool): void {
-            if (Motion.reduceMotion || AppSettings.reducedEffects || !PlaybackController.hasTrack) {
+            if (Motion.reduceMotion || AppSettings.reducedEffects || !PlaybackController.hasTrack
+                || (opening && (root.cinemaMode || root.orbStageMode))) {
                 coverFlightAnim.stop();
                 active = false;
                 return;
             }
             const startFlight = function() {
+                if (opening !== root.nowPlayingOpen || (opening && (root.cinemaMode || root.orbStageMode))) {
+                    coverFlightAnim.stop();
+                    active = false;
+                    return;
+                }
                 if (!nowPlayingLoader.item || !playerBar.coverTarget)
                     return;
                 const wasActive = active;
@@ -939,8 +950,13 @@ Window {
                 openingMode = opening;
                 const barRect = measureBarRect();
                 const npRect = nowPlayingLoader.item.coverStageRect(sharedCoverFlight);
-                if (!barRect || !npRect || npRect.width < 60)
+                if (!barRect || !npRect || npRect.width < 60) {
+                    if (wasActive) {
+                        coverFlightAnim.stop();
+                        active = false;
+                    }
                     return;
+                }
 
                 if (wasActive) {
                     // Seamless mid-air reversal if toggled again before the previous flight finished.
@@ -1602,16 +1618,19 @@ Window {
 
     Shortcut {
         sequence: String(AppSettings.shortcuts.commandPalette ?? "Ctrl+K")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: root.paletteOpen = !root.paletteOpen
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.nextTrack ?? "Ctrl+Right")
+        autoRepeat: false
         enabled: !root.shortcutsOpen && PlaybackController.hasTrack
         onActivated: PlaybackController.next()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.previousTrack ?? "Ctrl+Left")
+        autoRepeat: false
         enabled: !root.shortcutsOpen && PlaybackController.hasTrack
         onActivated: PlaybackController.previous()
     }
@@ -1637,6 +1656,7 @@ Window {
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.toggleMute ?? "Ctrl+M")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: {
             if (PlaybackController.volume > 0) {
@@ -1659,12 +1679,14 @@ Window {
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.speedReset ?? "Ctrl+0")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: PlaybackController.speed = 1.0
     }
 
     Shortcut {
         sequence: String(AppSettings.shortcuts.desktopLyrics ?? "Ctrl+Shift+L")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: {
             if (AppSettings.desktopLyricsOpen && AppSettings.desktopLyricsLocked) {
@@ -1676,74 +1698,88 @@ Window {
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.miniPlayer ?? "Ctrl+Shift+M")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: AppSettings.miniPlayerOpen = !AppSettings.miniPlayerOpen
     }
     Shortcut {
         sequence: "Ctrl+Shift+G"
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: root.showGallery = !root.showGallery
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.openSettings ?? "Ctrl+,")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: sidebar.select("settings")
     }
     // DESIGN_SYSTEM §11: Space plays and pauses (text fields keep their own Space).
     Shortcut {
         sequence: String(AppSettings.shortcuts.playPause ?? "Space")
+        autoRepeat: false
         enabled: !root.shortcutsOpen && PlaybackController.hasTrack
         onActivated: PlaybackController.togglePlay()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.focusSearch ?? "Ctrl+F")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: sidebar.focusSearch()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.queue ?? "Ctrl+Q")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: root.toggleQueue()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.nowPlaying ?? "Ctrl+L")
+        autoRepeat: false
         enabled: !root.shortcutsOpen && (PlaybackController.hasTrack || root.nowPlayingOpen)
         onActivated: root.nowPlayingOpen = !root.nowPlayingOpen
     }
     Shortcut {
         sequence: "Ctrl+B"
+        autoRepeat: false
         enabled: !root.shortcutsOpen && PlaybackController.hasTrack
         onActivated: UserLibrary.addTrackBookmark(PlaybackController.currentPath, PlaybackController.position)
     }
     Shortcut {
         sequence: "Ctrl+J"
+        autoRepeat: false
         enabled: !root.shortcutsOpen && PlaybackController.hasTrack && PlaybackController.duration > 0
         onActivated: PlaybackController.jumpToChorusPreview()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.toggleFullScreen ?? "F11")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: root.toggleFullScreen()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.shortcuts ?? "Ctrl+/")
+        autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: root.shortcutsOpen = !root.shortcutsOpen
     }
     Shortcut {
         sequence: "C"
+        autoRepeat: false
         enabled: root.nowPlayingOpen && !root.paletteOpen && !root.shortcutsOpen
             && (PlaybackController.hasVideo || PlaybackController.hasStoryboard || root.cinemaMode)
         onActivated: root.toggleCinemaMode()
     }
     Shortcut {
         sequence: "O"
+        autoRepeat: false
         enabled: root.nowPlayingOpen && !root.paletteOpen && !root.shortcutsOpen
             && (PlaybackController.hasTrack || root.orbStageMode)
         onActivated: root.toggleOrbStageMode()
     }
     Shortcut {
         sequence: "Escape"
+        autoRepeat: false
         enabled: root.addToPlaylistOpen || root.immersiveFullScreen || root.cinemaMode || root.orbStageMode || root.shortcutsOpen || root.paletteOpen || root.trackInfoOpen || root.eqOpen || root.speedOpen || root.signalPathOpen || root.queueOpen || root.nowPlayingOpen
         onActivated: {
             if (root.addToPlaylistOpen)
@@ -1762,6 +1798,8 @@ Window {
                 root.signalPathOpen = false;
             else if (root.queueOpen)
                 root.queueOpen = false;
+            else if (root.nowPlayingOpen && nowPlayingLoader.item && nowPlayingLoader.item.closeOpenPopover())
+                return;
             else if (root.immersiveFullScreen)
                 root.exitFullScreen();
             else if (root.cinemaMode)

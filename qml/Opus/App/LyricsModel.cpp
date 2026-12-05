@@ -15,6 +15,7 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QThreadPool>
 #include <QtCore/QVariantMap>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -38,10 +39,8 @@ LyricsModel::LyricsModel(QObject* parent)
     : QAbstractListModel(parent) {}
 
 LyricsModel::~LyricsModel() {
-    ++m_generation;
-    if (m_worker) {
-        m_worker->wait();
-    }
+    m_alive->store(false, std::memory_order_release);
+    m_genAtomic->store(++m_generation, std::memory_order_release);
 }
 
 int LyricsModel::rowCount(const QModelIndex& parent) const {
@@ -123,7 +122,7 @@ void LyricsModel::setTrackPath(const QString& path) {
 
     applyLyrics({}, {});
     if (path.isEmpty()) {
-        ++m_generation;
+        m_genAtomic->store(++m_generation, std::memory_order_release);
         return;
     }
     loadFromDisk(path, UserLibrary::trackCustomLyricPath(path));
@@ -131,13 +130,20 @@ void LyricsModel::setTrackPath(const QString& path) {
 
 void LyricsModel::loadFromDisk(const QString& trackPath, const QString& customLrcPath) {
     const std::uint64_t generation = ++m_generation;
+    m_genAtomic->store(generation, std::memory_order_release);
     const std::filesystem::path fsPath(trackPath.toStdWString());
     const std::filesystem::path customPath = customLrcPath.isEmpty()
                                                  ? std::filesystem::path()
                                                  : std::filesystem::path(customLrcPath.toStdWString());
 
-    const QPointer<LyricsModel> self(this);
-    auto* thread = QThread::create([self, fsPath, customPath, generation] {
+    auto alive = m_alive;
+    auto genAtomic = m_genAtomic;
+    LyricsModel* rawSelf = this;
+    QThreadPool::globalInstance()->start([rawSelf, alive, genAtomic, fsPath, customPath, generation] {
+        if (!alive->load(std::memory_order_acquire) ||
+            genAtomic->load(std::memory_order_acquire) != generation) {
+            return;
+        }
         lyrics::Lyrics parsed;
         QString source;
         if (!customPath.empty()) {
@@ -157,27 +163,29 @@ void LyricsModel::loadFromDisk(const QString& trackPath, const QString& customLr
                 }
             }
         }
+        if (!alive->load(std::memory_order_acquire) ||
+            genAtomic->load(std::memory_order_acquire) != generation) {
+            return;
+        }
         if (!parsed.empty()) {
             lyrics::populateJapaneseRomaji(parsed);
         }
-        if (!self) {
+        if (!alive->load(std::memory_order_acquire) ||
+            genAtomic->load(std::memory_order_acquire) != generation) {
             return;
         }
         QMetaObject::invokeMethod(
-            self.data(),
-            [self, generation, parsed = std::move(parsed), source]() mutable {
-                if (!self || generation != self->m_generation) {
+            rawSelf,
+            [rawSelf, alive, generation, parsed = std::move(parsed), source]() mutable {
+                if (!alive->load(std::memory_order_acquire) || generation != rawSelf->m_generation) {
                     return;
                 }
                 const bool found = !parsed.empty();
-                self->applyLyrics(std::move(parsed), source);
-                emit self->diskLoadFinished(found);
+                rawSelf->applyLyrics(std::move(parsed), source);
+                emit rawSelf->diskLoadFinished(found);
             },
             Qt::QueuedConnection);
     });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    m_worker = thread;
-    thread->start(QThread::LowPriority);
 }
 
 void LyricsModel::setOffsetMs(int offsetMs) {
@@ -238,6 +246,7 @@ bool LyricsModel::saveAndBindLyricsText(const QString& lrcText) {
     f.write(trimmed.toUtf8());
     f.close();
 
+    m_genAtomic->store(++m_generation, std::memory_order_release);
     UserLibrary::setTrackCustomLyricPath(m_trackPath, filePath);
     const QByteArray utf8 = trimmed.toUtf8();
     lyrics::Lyrics parsed =
@@ -310,7 +319,11 @@ QVariantMap LyricsModel::lineAt(int row) const {
     if (row < 0 || row >= count()) {
         return {};
     }
-    const lyrics::LyricLine& line = m_lyrics.lines[static_cast<std::size_t>(row)];
+    const auto idx = static_cast<std::size_t>(row);
+    if (idx < m_lineCache.size() && m_lineCache[idx].has_value()) {
+        return *m_lineCache[idx];
+    }
+    const lyrics::LyricLine& line = m_lyrics.lines[idx];
     const QString text = fromUtf8(line.text);
     const QString translation = fromUtf8(line.translation);
     QVariantList words;
@@ -326,16 +339,20 @@ QVariantMap LyricsModel::lineAt(int row) const {
         segs.append(QVariantMap{{QStringLiteral("text"), fromUtf8(s.text)},
                                 {QStringLiteral("romaji"), fromUtf8(s.romaji)}});
     }
-    return QVariantMap{{QStringLiteral("text"), text},
-                       {QStringLiteral("translation"), translation},
-                       {QStringLiteral("romaji"), fromUtf8(line.romaji)},
-                       {QStringLiteral("romajiSegments"), segs},
-                       {QStringLiteral("textFont"), design::Fonts::familyForText(text)},
-                       {QStringLiteral("translationFont"), design::Fonts::familyForText(translation)},
-                       {QStringLiteral("startSeconds"), static_cast<double>(line.startMs) / 1000.0},
-                       {QStringLiteral("endSeconds"), static_cast<double>(line.endMs) / 1000.0},
-                       {QStringLiteral("isInterlude"), line.isInterlude},
-                       {QStringLiteral("words"), words}};
+    QVariantMap built{{QStringLiteral("text"), text},
+                      {QStringLiteral("translation"), translation},
+                      {QStringLiteral("romaji"), fromUtf8(line.romaji)},
+                      {QStringLiteral("romajiSegments"), segs},
+                      {QStringLiteral("textFont"), design::Fonts::familyForText(text)},
+                      {QStringLiteral("translationFont"), design::Fonts::familyForText(translation)},
+                      {QStringLiteral("startSeconds"), static_cast<double>(line.startMs) / 1000.0},
+                      {QStringLiteral("endSeconds"), static_cast<double>(line.endMs) / 1000.0},
+                      {QStringLiteral("isInterlude"), line.isInterlude},
+                      {QStringLiteral("words"), words}};
+    if (idx < m_lineCache.size()) {
+        m_lineCache[idx] = built;
+    }
+    return built;
 }
 
 double LyricsModel::lineStartSeconds(int row) const {
@@ -347,7 +364,7 @@ double LyricsModel::lineStartSeconds(int row) const {
 }
 
 void LyricsModel::loadLrcText(const QString& lrcText) {
-    ++m_generation;
+    m_genAtomic->store(++m_generation, std::memory_order_release);
     const QByteArray utf8 = lrcText.toUtf8();
     lyrics::Lyrics parsed =
         lyrics::parseLyrics(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
@@ -440,6 +457,7 @@ bool detectInstrumentalOnly(const lyrics::Lyrics& lyr) {
 void LyricsModel::applyLyrics(lyrics::Lyrics parsed, const QString& source) {
     beginResetModel();
     m_lyrics = std::move(parsed);
+    m_lineCache.assign(m_lyrics.lines.size(), std::nullopt);
     m_source = m_lyrics.empty() ? QString() : source;
     m_instrumentalOnly = detectInstrumentalOnly(m_lyrics);
     endResetModel();

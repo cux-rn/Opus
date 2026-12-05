@@ -305,10 +305,40 @@ Item {
         }
     }
 
+    function closeOpenPopover(): bool {
+        if (overlay.onlineLyricsOpen) {
+            overlay.onlineLyricsOpen = false;
+            return true;
+        }
+        if (overlay.lyricsStudioOpen) {
+            overlay.lyricsStudioOpen = false;
+            return true;
+        }
+        if (overlay.visualMenuOpen) {
+            overlay.visualMenuOpen = false;
+            return true;
+        }
+        if (overlay.lyricsMenuOpen) {
+            overlay.lyricsMenuOpen = false;
+            return true;
+        }
+        if (overlay.sleepMenuOpen) {
+            overlay.sleepMenuOpen = false;
+            return true;
+        }
+        if (overlay.chartPickerOpen) {
+            overlay.chartPickerOpen = false;
+            return true;
+        }
+        return false;
+    }
+
     Connections {
         target: PlaybackController
         function onTrackChanged() {
             overlay.chartPickerOpen = false;
+            overlay.onlineLyricsOpen = false;
+            OnlineEnrichmentClient.clearLyrics();
             if (AppSettings.onlineAutoFetchLyrics || AppSettings.onlineAutoFetchCover)
                 optInAutoFetchTimer.restart();
         }
@@ -1389,7 +1419,7 @@ Item {
                             playbackRate: PlaybackController.speed
                             rotationSpeed: AppSettings.vinylRotationSpeed
                             rotationDirection: AppSettings.vinylRotationDirection
-                            beatPulse: stage.squareBeatPulse
+                            beatPulse: vinylCoverItem.active ? stage.squareBeatPulse : 0.0
                             beatIntensity: AppSettings.orbBeatIntensity
                             colorSaturation: AppSettings.visualSaturation
                             onClicked: {
@@ -1408,9 +1438,10 @@ Item {
                             accentColor: overlay.stageAccent
                             playing: PlaybackController.playing
                             playbackRate: PlaybackController.speed
-                            bands: PlaybackController.spectrum
-                            rmsLevel: (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5
-                            beatPulse: stage.squareBeatPulse
+                            bands: prismCoverItem.active ? PlaybackController.spectrum : []
+                            rmsLevel: prismCoverItem.active
+                                ? (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5 : 0.0
+                            beatPulse: prismCoverItem.active ? stage.squareBeatPulse : 0.0
                             beatIntensity: AppSettings.orbBeatIntensity
                             colorSaturation: AppSettings.visualSaturation
                             outerRotationSpeed: AppSettings.orbOuterRingSpeed
@@ -1708,20 +1739,23 @@ Item {
 
                     // Live quad-mode audio visualizer (Spectrum / Mirrored / Oscilloscope / Studio VU)
                     SpectrumVisualizer {
+                        id: splitSpectrumViz
+                        readonly property bool liveData: overlay.visible && !overlay.immersiveStage
+                            && PlaybackController.spectrumEnabled && !Motion.reduceMotion
                         visible: PlaybackController.spectrumEnabled && !Motion.reduceMotion
                         width: parent.width
                         height: 30
-                        bands: PlaybackController.spectrum
-                        oscilloscope: PlaybackController.oscilloscope
-                        leftPeak: PlaybackController.meterLeftPeak
-                        rightPeak: PlaybackController.meterRightPeak
-                        leftRms: PlaybackController.meterLeftRms
-                        rightRms: PlaybackController.meterRightRms
-                        peakDb: PlaybackController.meterPeakDb
-                        correlation: PlaybackController.meterCorrelation
+                        bands: liveData ? PlaybackController.spectrum : []
+                        oscilloscope: liveData ? PlaybackController.oscilloscope : []
+                        leftPeak: liveData ? PlaybackController.meterLeftPeak : 0.0
+                        rightPeak: liveData ? PlaybackController.meterRightPeak : 0.0
+                        leftRms: liveData ? PlaybackController.meterLeftRms : 0.0
+                        rightRms: liveData ? PlaybackController.meterRightRms : 0.0
+                        peakDb: liveData ? PlaybackController.meterPeakDb : -60.0
+                        correlation: liveData ? PlaybackController.meterCorrelation : 0.0
                         accentColor: overlay.stageAccent
-                        active: overlay.visible && PlaybackController.spectrumEnabled
-                        kiaiBoost: PlaybackController.kiaiActive
+                        active: liveData
+                        kiaiBoost: liveData && PlaybackController.kiaiActive
                     }
 
                     // Seek bar + times (96-bar waveform scrubber when extracted, Slider fallback otherwise)
@@ -5618,7 +5652,9 @@ Item {
 
                             Label {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: overlay.formatTime(orbWaveScrub.hovering ? orbWaveScrub.hoverSec : stage.smoothPosition)
+                                text: orbWaveScrub.dockLive
+                                    ? overlay.formatTime(orbWaveScrub.hovering ? orbWaveScrub.hoverSec : stage.smoothPosition)
+                                    : "0:00"
                                 textStyle: Theme.typography.captionStrong
                                 tabularNumbers: true
                                 color: orbWaveScrub.hovering ? overlay.stageAccent : Theme.darkPalette.labelPrimary
@@ -5675,20 +5711,25 @@ Item {
                     }
                 }
 
-                // Lower ribbon: Hi-Fi interactive micro-waveform scrubber (48 fine needles + glowing needle playhead)
+                // Lower ribbon: Hi-Fi interactive micro-waveform scrubber (56 fine needles + glowing needle playhead)
                 Item {
                     id: orbWaveScrub
                     width: parent.width
                     height: 22
 
-                    readonly property real progress: PlaybackController.duration > 0
-                        ? Math.max(0.0, Math.min(1.0, stage.smoothPosition / PlaybackController.duration))
-                        : 0.0
+                    readonly property bool dockLive: overlay.visible && overlay.immersiveStage && overlay.chromeVisible
+                    readonly property real progress: !dockLive ? 0.0
+                        : orbScrubArea.pressed ? hoverFrac
+                        : (PlaybackController.duration > 0
+                            ? Math.max(0.0, Math.min(1.0, stage.smoothPosition / PlaybackController.duration))
+                            : 0.0)
                     readonly property bool hasWave: PlaybackController.duration > 0 && PlaybackController.trackWaveform.length > 0
                     readonly property bool hovering: orbScrubArea.containsMouse || orbScrubArea.pressed
                     readonly property real hoverFrac: width > 0 ? Math.max(0.0, Math.min(1.0, orbScrubArea.mouseX / width)) : 0.0
                     readonly property real hoverSec: hoverFrac * Math.max(0.0, PlaybackController.duration)
                     readonly property int needleCount: 56
+                    readonly property color previewTint: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.52)
+                    readonly property color unplayedTint: Qt.rgba(1, 1, 1, 0.20)
 
                     // 56 crisp audio micro-waveform needles downsampled cleanly from 96-bar trackWaveform
                     Row {
@@ -5725,8 +5766,8 @@ Item {
                                     color: orbNeedle.played
                                         ? (Math.abs(orbNeedle.frac - orbWaveScrub.progress) < 0.025 ? "#FFFFFF" : overlay.stageAccent)
                                         : orbNeedle.inPreview
-                                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.52)
-                                            : Qt.rgba(1, 1, 1, 0.20)
+                                            ? orbWaveScrub.previewTint
+                                            : orbWaveScrub.unplayedTint
                                     opacity: orbNeedle.played ? 0.95 : 0.85
                                 }
                             }
@@ -5790,19 +5831,25 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        function seekAt(mx: real): void {
+                        function commitSeekAt(mx: real): void {
                             if (PlaybackController.duration <= 0)
                                 return;
-                            const frac = Math.max(0.0, Math.min(1.0, mx / width));
+                            const frac = Math.max(0.0, Math.min(1.0, mx / Math.max(1, width)));
                             PlaybackController.seek(frac * PlaybackController.duration);
                             overlay.chromeVisible = true;
                             chromeIdleTimer.restart();
                         }
-                        onPressed: mouse => seekAt(mouse.x)
-                        onPositionChanged: mouse => {
-                            if (pressed)
-                                seekAt(mouse.x);
+                        onPressed: {
+                            overlay.chromeVisible = true;
+                            chromeIdleTimer.restart();
                         }
+                        onPositionChanged: {
+                            if (pressed) {
+                                overlay.chromeVisible = true;
+                                chromeIdleTimer.restart();
+                            }
+                        }
+                        onReleased: mouse => commitSeekAt(mouse.x)
                     }
                 }
             }

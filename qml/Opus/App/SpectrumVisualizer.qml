@@ -190,16 +190,14 @@ Item {
             spacing: Theme.spacing.s4
 
             Repeater {
-                model: [
-                    { ch: "L", rms: viz.leftRms, peak: viz.leftPeak },
-                    { ch: "R", rms: viz.rightRms, peak: viz.rightPeak }
-                ]
+                model: 2
 
                 delegate: Item {
                     id: vuRow
-                    required property var modelData
-                    readonly property real rmsClamped: Math.max(0.0, Math.min(1.0, Number(vuRow.modelData.rms)))
-                    readonly property real peakClamped: Math.max(0.0, Math.min(1.0, Number(vuRow.modelData.peak)))
+                    required property int index
+                    readonly property string chLabel: vuRow.index === 0 ? "L" : "R"
+                    readonly property real rmsClamped: Math.max(0.0, Math.min(1.0, vuRow.index === 0 ? viz.leftRms : viz.rightRms))
+                    readonly property real peakClamped: Math.max(0.0, Math.min(1.0, vuRow.index === 0 ? viz.leftPeak : viz.rightPeak))
 
                     width: parent.width
                     height: 11
@@ -209,7 +207,7 @@ Item {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         width: 12
-                        text: vuRow.modelData.ch
+                        text: vuRow.chLabel
                         textStyle: Theme.typography.micro
                         color: Theme.darkPalette.labelSecondary
                     }

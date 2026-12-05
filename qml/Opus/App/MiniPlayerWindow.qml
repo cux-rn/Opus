@@ -28,12 +28,29 @@ Window {
     visible: AppSettings.miniPlayerOpen
     title: qsTr("Opus Mini Player")
 
+    function isPointOnAnyScreen(px: real, py: real): bool {
+        const screens = Qt.application.screens;
+        if (screens && screens.length > 0) {
+            for (let i = 0; i < screens.length; ++i) {
+                const s = screens[i];
+                if (px >= s.virtualX - 160 && px < s.virtualX + s.width - 60
+                    && py >= s.virtualY - 20 && py < s.virtualY + s.height - 32) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        const availW = Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920;
+        const availH = Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 1080;
+        return px >= 0 && py >= 0 && px < availW - 80 && py < availH - 40;
+    }
+
     function positionInitial() {
         const availW = Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920;
         const availH = Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 1080;
         const savedX = AppSettings.miniPlayerX;
         const savedY = AppSettings.miniPlayerY;
-        if (savedX >= 0 && savedY >= 0 && savedX < availW - 80 && savedY < availH - 40) {
+        if (savedX !== -1 && savedY !== -1 && isPointOnAnyScreen(savedX, savedY)) {
             mini.x = savedX;
             mini.y = savedY;
         } else {
@@ -332,10 +349,6 @@ Window {
                 hoverEnabled: true
                 enabled: PlaybackController.hasTrack && PlaybackController.duration > 0
                 cursorShape: Qt.PointingHandCursor
-                onClicked: mouse => {
-                    const ratio = Math.max(0, Math.min(1, mouse.x / Math.max(1, width)));
-                    PlaybackController.seek(ratio * PlaybackController.duration);
-                }
                 onReleased: mouse => {
                     const ratio = Math.max(0, Math.min(1, mouse.x / Math.max(1, width)));
                     PlaybackController.seek(ratio * PlaybackController.duration);

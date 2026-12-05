@@ -388,10 +388,11 @@ private:
     mutable std::uint64_t m_clockGeneration = 0;
     mutable PlaybackClock m_clock;
 
-    // Seek requests: track and frame first, then the generation (release).
+    // Seek requests: guarded by m_seekMutex (ui/engine <-> audio-proc only, never touched in render()).
     std::atomic<std::uint32_t> m_seekGeneration{0};
-    std::atomic<int> m_seekTrack{0};
-    std::atomic<std::int64_t> m_seekFrame{0};
+    mutable std::mutex m_seekMutex;
+    int m_seekTrack = 0;
+    std::int64_t m_seekFrame = 0;
     std::atomic<std::uint32_t> m_seekHandled{0}; ///< Latest generation the processing thread acted on.
 
     std::atomic_bool m_processing{false};
@@ -414,6 +415,7 @@ private:
     mutable std::mutex m_spatialMutex; ///< Guards m_spatialSettings (never in render()).
     SpatialSettings m_spatialSettings;
     std::atomic_bool m_convolverRequestedActive{false};
+    std::atomic_bool m_convolverActuallyActive{false};
     std::atomic<std::uint32_t> m_convolverGeneration{0};
     mutable std::mutex m_convolverMutex; ///< Guards m_convolverSettings (never in render()).
     ConvolverSettings m_convolverSettings;

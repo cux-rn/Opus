@@ -767,7 +767,12 @@ public:
             publish();
             return;
         }
-        m_entries.clear();
+        if (entry >= 0 && entry < static_cast<int>(m_items.size())) {
+            // Preserve the failed queue position so Next/Previous can still navigate away cleanly.
+            m_entries = {entry};
+        } else {
+            m_entries.clear();
+        }
         m_playing = false;
         m_timer->stop();
         publish();
@@ -813,10 +818,18 @@ public:
         }
     }
 
-    void seek(double seconds) {
+    void seek(double seconds, int generation, std::uint64_t seekSeq) {
+        if (generation != m_generation) {
+            return; // Ignore seeks targeting a replaced queue / previous track load.
+        }
+        m_appliedSeekSeq = std::max(m_appliedSeekSeq, seekSeq);
         if (const auto at = current()) {
             const QueueItem& item = m_items[static_cast<std::size_t>(*at)];
-            m_player->seek(item.cueStart + std::max(0.0, seconds));
+            double localSec = std::max(0.0, seconds);
+            if (item.cueEnd > item.cueStart + 0.05) {
+                localSec = std::min(localSec, (item.cueEnd - item.cueStart) - 0.05);
+            }
+            m_player->seek(item.cueStart + localSec);
             publish();
         }
     }
@@ -1364,7 +1377,13 @@ private:
             std::vector<int> upcoming;
             std::vector<std::filesystem::path> paths;
             if (!m_items[static_cast<std::size_t>(anchorEntry)].isCueSegment()) {
-                for (const int entry : m_order.upcoming(anchorEntry, kGaplessAhead)) {
+                auto nextList = m_order.upcoming(anchorEntry, kGaplessAhead);
+                if (nextList.empty() && keep > 1) {
+                    if (const auto curEntry = current()) {
+                        nextList = m_order.upcoming(*curEntry, kGaplessAhead);
+                    }
+                }
+                for (const int entry : nextList) {
                     if (m_items[static_cast<std::size_t>(entry)].isCueSegment()) {
                         break;
                     }
@@ -1546,7 +1565,12 @@ private:
                     playEntry(*following, true);
                     return;
                 }
+                const auto lastEntry = current();
                 m_player->stop();
+                if (lastEntry) {
+                    // Keep the finished track selected instead of resetting back to m_entries[0].
+                    m_entries = {*lastEntry};
+                }
                 m_playing = false;
                 m_queueEndedPending = true;
                 m_timer->stop();
@@ -1561,6 +1585,7 @@ private:
     void publish() {
         PlaybackController::State state;
         state.generation = m_generation;
+        state.seekSeq = m_appliedSeekSeq;
         state.queueEnded = m_queueEndedPending;
         m_queueEndedPending = false;
         if (const auto at = current()) {
@@ -1644,6 +1669,7 @@ private:
     std::vector<int> m_entries; ///< Player track -> queue entry.
     QTimer* m_timer = nullptr;
     int m_generation = 0;
+    std::uint64_t m_appliedSeekSeq = 0;
     double m_gain = 1.0;
     double m_speed = 1.0;
     double m_pitchSemitones = 0.0;
@@ -3915,12 +3941,14 @@ int PlaybackController::playDroppedUrls(const QList<QUrl>& urls, LibraryModel* l
 
     const int count = static_cast<int>(tracks.size());
     if (enqueueOnly && hasTrack()) {
-        for (std::size_t i = 0; i < tracks.size(); ++i) {
-            m_queue.push_back(std::move(tracks[i]));
-            const PlaybackEngine::QueueItem item = items[i];
-            QMetaObject::invokeMethod(
-                m_engine, [e = m_engine, item] { e->appendTrack(item); }, Qt::QueuedConnection);
+        m_queue.reserve(m_queue.size() + tracks.size());
+        for (auto& track : tracks) {
+            m_queue.push_back(std::move(track));
         }
+        QMetaObject::invokeMethod(
+            m_engine,
+            [e = m_engine, items = std::move(items)]() mutable { e->appendTracks(std::move(items)); },
+            Qt::QueuedConnection);
         return count;
     }
 
@@ -4203,6 +4231,12 @@ void PlaybackController::applyManualBeatGrid(double bpm, double offsetMs) {
                       QStringLiteral("%1,%2").arg(bpm, 0, 'f', 3).arg(wrappedOffset, 0, 'f', 2));
     settings.sync();
 
+    // Cancel any in-flight automatic beat-grid worker so it cannot overwrite the manual calibration.
+    ++m_kiaiGeneration;
+    if (m_beatTimingCancel) {
+        m_beatTimingCancel->store(true, std::memory_order_relaxed);
+        m_beatTimingCancel.reset();
+    }
     const QVariantList pts{QVariantMap{{QStringLiteral("timeMs"), wrappedOffset},
                                        {QStringLiteral("beatLengthMs"), beatLen},
                                        {QStringLiteral("meter"), 4}}};
@@ -4225,10 +4259,14 @@ void PlaybackController::clearManualBeatGrid() {
     settings.remove(QStringLiteral("beatOverrides/") + beatOverrideKey(path));
     settings.sync();
 
-    const double cueStart = cur != nullptr ? cur->cueStart : 0.0;
-    const QString timingCacheKey =
-        path + QLatin1Char('#') + QString::number(static_cast<qint64>(std::llround(cueStart * 1000.0)));
-    m_beatTimingCache.remove(timingCacheKey);
+    const QString prefix = path + QLatin1Char('#');
+    for (auto it = m_beatTimingCache.begin(); it != m_beatTimingCache.end();) {
+        if (it.key().startsWith(prefix)) {
+            it = m_beatTimingCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
     m_hasManualBeatOverride = false;
     updateKiaiIntervalsAsync();
 }
@@ -4246,16 +4284,27 @@ void PlaybackController::previous() {
 }
 
 void PlaybackController::seek(double seconds) {
-    m_state.position = seconds; // the bar follows the pointer at once
+    if (!hasTrack() || m_state.liveStream || !std::isfinite(seconds)) {
+        return;
+    }
+    double clamped = std::max(0.0, seconds);
+    if (m_state.duration > 0.05) {
+        clamped = std::min(clamped, m_state.duration);
+    }
+    const int gen = m_generation;
+    const std::uint64_t seq = ++m_pendingSeekSeq;
+    m_state.position = clamped; // the bar & lyrics follow immediately without waiting on engine round-trip
     if (m_clock) {
         audio::ClockSnapshot snap = m_clock->snapshot();
-        snap.sourceSeconds = seconds;
+        snap.sourceSeconds = clamped;
         snap.hostTimeSeconds = audio::PlaybackClock::monotonicHostSeconds();
-        ++snap.generation;
+        // Bit 63 marks UI-initiated seek snapshots so they can never collide with engine generations.
+        snap.generation = (1ULL << 63) | (++m_uiClockSeq);
         m_clock->publish(snap);
     }
     emit positionChanged();
-    QMetaObject::invokeMethod(m_engine, [e = m_engine, seconds] { e->seek(seconds); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(
+        m_engine, [e = m_engine, clamped, gen, seq] { e->seek(clamped, gen, seq); }, Qt::QueuedConnection);
 }
 
 double PlaybackController::extrapolatedPosition() const {
@@ -5355,6 +5404,8 @@ void PlaybackController::apply(const State& state) {
     const bool hadTrack = m_state.index >= 0;
     const bool newTrack = state.index != m_state.index || state.generation != m_state.generation ||
                           state.liveStreamTitle != m_state.liveStreamTitle;
+    const bool staleSeekSnapshot = !newTrack && (state.seekSeq < m_pendingSeekSeq);
+    const double effectivePosition = staleSeekSnapshot ? m_state.position : state.position;
     const bool newState = state.playing != m_state.playing || state.duration != m_state.duration ||
                           state.formatText != m_state.formatText ||
                           state.outputDevice != m_state.outputDevice ||
@@ -5362,11 +5413,14 @@ void PlaybackController::apply(const State& state) {
                           state.secondaryOutputError != m_state.secondaryOutputError ||
                           state.bitPerfect != m_state.bitPerfect || state.signalPath != m_state.signalPath ||
                           state.error != m_state.error;
-    const bool moved = state.position != m_state.position;
+    const bool moved = !staleSeekSnapshot && (state.position != m_state.position);
     const bool newModes = state.shuffle != m_state.shuffle || state.repeat != m_state.repeat;
     const bool newUpNext = state.upNext != m_state.upNext;
     m_state = state;
-    if (m_clock) {
+    if (staleSeekSnapshot) {
+        m_state.position = effectivePosition;
+    }
+    if (m_clock && !staleSeekSnapshot) {
         audio::ClockSnapshot snap;
         snap.trackIndex = state.index;
         snap.sourceSeconds = state.position;
@@ -5375,11 +5429,14 @@ void PlaybackController::apply(const State& state) {
                                                             : audio::PlaybackClock::monotonicHostSeconds();
         snap.rate = state.clockRate > 0.0 ? state.clockRate : m_speed;
         snap.playing = state.playing;
-        snap.generation = (static_cast<std::uint64_t>(state.generation) << 32) ^ state.clockGeneration;
+        // Clear bit 63 so engine generations can never collide with UI seek generations.
+        snap.generation =
+            ((static_cast<std::uint64_t>(state.generation) << 32) ^ state.clockGeneration) & ~(1ULL << 63);
         m_clock->publish(snap);
     }
 
     if (newTrack) {
+        m_pendingSeekSeq = std::max(m_pendingSeekSeq, state.seekSeq);
         clearLoop();
         updateCoverAccentAsync();
         updateKiaiIntervalsAsync();
@@ -5406,7 +5463,8 @@ void PlaybackController::apply(const State& state) {
     if (moved) {
         emit positionChanged();
         if (m_loopA >= 0.0 && m_loopB > m_loopA + 0.25 && state.playing) {
-            if (state.position < m_loopB - 0.15) {
+            const double resetMargin = std::min(0.15, (m_loopB - m_loopA) * 0.35);
+            if (state.position < m_loopB - resetMargin) {
                 m_loopWrapping = false;
             } else if (state.position >= m_loopB && !m_loopWrapping) {
                 m_loopWrapping = true;

@@ -253,8 +253,9 @@ public:
         int previewTimeMs = -1;
     };
     struct State {
-        int generation = 0; ///< Which queue the snapshot belongs to.
-        int index = -1;     ///< Queue entry being heard.
+        int generation = 0;        ///< Which queue the snapshot belongs to.
+        std::uint64_t seekSeq = 0; ///< Latest UI seek sequence applied by PlaybackEngine.
+        int index = -1;            ///< Queue entry being heard.
         bool playing = false;
         bool queueEnded = false;
         double position = 0.0;
@@ -805,7 +806,9 @@ private:
     QString m_abxMode = QStringLiteral("stretch");
     QString m_abxChoice = QStringLiteral("X");
     bool m_abxOverrideActive = false;
-    int m_generation = 0; ///< Bumped for every new queue; stale snapshots are dropped.
+    int m_generation = 0;               ///< Bumped for every new queue; stale snapshots are dropped.
+    std::uint64_t m_pendingSeekSeq = 0; ///< Latest UI seek request; suppresses stale pre-seek snapshots.
+    std::uint64_t m_uiClockSeq = 0; ///< Monotonic UI-side clock tag (bit 63 set, never collides with engine).
 };
 
 } // namespace opus::ui

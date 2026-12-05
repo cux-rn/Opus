@@ -536,6 +536,7 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
         node = new QSGGeometryNode();
         auto* geom = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
         geom->setDrawingMode(QSGGeometry::DrawTriangles);
+        geom->setVertexDataPattern(QSGGeometry::StreamPattern);
         node->setGeometry(geom);
         node->setFlag(QSGNode::OwnsGeometry);
 
@@ -565,9 +566,13 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     const int totalVerts = auraVerts + arcVerts + barVerts + peakVerts + rippleVerts + streakVerts;
 
     QSGGeometry* geom = node->geometry();
-    if (geom->vertexCount() != totalVerts) {
-        geom->allocate(totalVerts);
+    // Monotonically grow GPU vertex buffer capacity and pad unused slots with degenerate zero-area
+    // vertices so beat shockwaves never trigger twice-per-beat GPU buffer reallocations.
+    if (geom->vertexCount() < totalVerts) {
+        const int cap = std::max(totalVerts, totalVerts + kRippleSegments * 12);
+        geom->allocate(cap);
     }
+    const int geomCap = geom->vertexCount();
 
     auto* verts = geom->vertexDataAsColoredPoint2D();
     const float cx = static_cast<float>(width() * 0.5);
@@ -860,6 +865,10 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
             setAdditive(verts[vIdx++], hx + px * 0.35f, hy + py * 0.35f, tipR, tipG, tipB, headI);
             setAdditive(verts[vIdx++], hx - px * 0.35f, hy - py * 0.35f, tipR, tipG, tipB, headI);
         }
+    }
+
+    while (vIdx < geomCap) {
+        verts[vIdx++].set(0.0f, 0.0f, 0, 0, 0, 0);
     }
 
     node->markDirty(QSGNode::DirtyGeometry);
