@@ -3,6 +3,9 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+
 namespace opus::sources {
 namespace {
 
@@ -143,6 +146,73 @@ HitObjects:
     EXPECT_NEAR(sm.notes[1].timeMs, 500.0, 0.5);
     EXPECT_NEAR(sm.notes[1].endTimeMs, 1000.0, 0.5);
     EXPECT_NEAR(sm.notes[2].timeMs, 1500.0, 0.5);
+}
+
+TEST(ChartNotesParserTest, ReturnsAllDifficultiesForMultiChartSongs) {
+    constexpr std::string_view kMultiSm = R"(#OFFSET:0.000;
+#BPMS:0.000=120.000;
+#NOTES:
+     dance-single:
+     :
+     Easy:
+     4:
+     0,0,0,0,0:
+1000
+0000
+0000
+0000
+;
+#NOTES:
+     dance-single:
+     :
+     Challenge:
+     12:
+     0,0,0,0,0:
+1000
+0100
+0010
+0001
+;
+)";
+    const auto smCharts = parseAllStepManiaChartNotes(kMultiSm);
+    ASSERT_EQ(smCharts.size(), 2u);
+    EXPECT_EQ(smCharts[0].difficultyName, "Challenge");
+    EXPECT_EQ(smCharts[0].notes.size(), 4u);
+    EXPECT_EQ(smCharts[1].difficultyName, "Easy");
+    EXPECT_EQ(smCharts[1].notes.size(), 1u);
+
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "opus_multi_chart_notes_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+
+    {
+        std::ofstream audio(tmpDir / "song.mp3", std::ios::binary);
+        audio << "dummy";
+    }
+    {
+        std::ofstream easy(tmpDir / "song [Normal].osu");
+        easy << "osu file format v14\n[General]\nAudioFilename: song.mp3\nMode: 3\n"
+             << "[Metadata]\nVersion: Normal\n[Difficulty]\nCircleSize:4\n"
+             << "[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n";
+    }
+    {
+        std::ofstream hard(tmpDir / "song [MX].osu");
+        hard << "osu file format v14\n[General]\nAudioFilename: song.mp3\nMode: 3\n"
+             << "[Metadata]\nVersion: MX\n[Difficulty]\nCircleSize:4\n"
+             << "[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n192,192,1200,1,0,0:0:0:0:\n"
+             << "320,192,1400,1,0,0:0:0:0:\n";
+    }
+
+    const auto osuCharts = findAllChartNotesForAudio(tmpDir / "song.mp3");
+    std::filesystem::remove_all(tmpDir, ec);
+
+    ASSERT_EQ(osuCharts.size(), 2u);
+    EXPECT_EQ(osuCharts[0].difficultyName, "MX");
+    EXPECT_EQ(osuCharts[0].notes.size(), 3u);
+    EXPECT_EQ(osuCharts[1].difficultyName, "Normal");
+    EXPECT_EQ(osuCharts[1].notes.size(), 1u);
 }
 
 } // namespace

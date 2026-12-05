@@ -176,7 +176,7 @@ void ChartNotesItem::setTrackPositionMs(double ms) {
     }
     m_trackPositionMs = ms;
     emit positionChanged();
-    if (m_active && !m_timeline.empty()) {
+    if (m_active && hasNotes()) {
         update();
     }
 }
@@ -249,10 +249,62 @@ void ChartNotesItem::setActive(bool active) {
     }
 }
 
+const sources::ChartNotesTimeline& ChartNotesItem::activeTimeline() const {
+    static const sources::ChartNotesTimeline kEmpty{};
+    if (m_charts.empty()) {
+        return kEmpty;
+    }
+    const int idx = std::clamp(m_selectedChartIndex, 0, static_cast<int>(m_charts.size()) - 1);
+    return m_charts[static_cast<std::size_t>(idx)];
+}
+
+void ChartNotesItem::setSelectedChartIndex(int index) {
+    if (m_charts.empty()) {
+        return;
+    }
+    const int clamped = std::clamp(index, 0, static_cast<int>(m_charts.size()) - 1);
+    if (clamped == m_selectedChartIndex) {
+        return;
+    }
+    m_selectedChartIndex = clamped;
+    emit chartChanged();
+    update();
+}
+
+void ChartNotesItem::cycleChart(int delta) {
+    const int count = static_cast<int>(m_charts.size());
+    if (count <= 1) {
+        return;
+    }
+    const int next = ((m_selectedChartIndex + delta) % count + count) % count;
+    setSelectedChartIndex(next);
+}
+
+QVariantList ChartNotesItem::availableCharts() const {
+    QVariantList out;
+    out.reserve(static_cast<qsizetype>(m_charts.size()));
+    for (std::size_t i = 0; i < m_charts.size(); ++i) {
+        const auto& tl = m_charts[i];
+        const QString mode = QString::fromStdString(tl.modeLabel);
+        const QString diff = QString::fromStdString(tl.difficultyName);
+        const QString label = !diff.isEmpty() ? (mode + QStringLiteral(" · ") + diff) : mode;
+        out.append(QVariantMap{
+            {QStringLiteral("index"), static_cast<int>(i)},
+            {QStringLiteral("modeLabel"), mode},
+            {QStringLiteral("difficultyName"), diff},
+            {QStringLiteral("laneCount"), tl.laneCount},
+            {QStringLiteral("noteCount"), static_cast<int>(tl.notes.size())},
+            {QStringLiteral("label"), label},
+        });
+    }
+    return out;
+}
+
 void ChartNotesItem::reloadChartAsync() {
     const std::uint64_t gen = ++m_loadGeneration;
-    if (!m_timeline.empty()) {
-        m_timeline = {};
+    if (!m_charts.empty()) {
+        m_charts.clear();
+        m_selectedChartIndex = 0;
         emit chartChanged();
         update();
     }
@@ -268,23 +320,24 @@ void ChartNotesItem::reloadChartAsync() {
     const QPointer<ChartNotesItem> self(this);
 
     QThreadPool::globalInstance()->start([self, gen, primaryPath, companionPath] {
-        sources::ChartNotesTimeline tl;
+        std::vector<sources::ChartNotesTimeline> charts;
         if (!primaryPath.empty()) {
-            tl = sources::findChartNotesForAudio(primaryPath);
+            charts = sources::findAllChartNotesForAudio(primaryPath);
         }
-        if (tl.empty() && !companionPath.empty()) {
-            tl = sources::findChartNotesForAudio(companionPath);
+        if (charts.empty() && !companionPath.empty()) {
+            charts = sources::findAllChartNotesForAudio(companionPath);
         }
         if (!self) {
             return;
         }
         QMetaObject::invokeMethod(
             self.data(),
-            [self, gen, timeline = std::move(tl)]() mutable {
+            [self, gen, charts = std::move(charts)]() mutable {
                 if (!self || gen != self->m_loadGeneration) {
                     return;
                 }
-                self->m_timeline = std::move(timeline);
+                self->m_charts = std::move(charts);
+                self->m_selectedChartIndex = 0;
                 emit self->chartChanged();
                 self->update();
             },
@@ -317,7 +370,9 @@ void ChartNotesItem::loadDemoNotes(int lanes) {
     for (int m = 0; m < 16; ++m) {
         demo.barlineTimesMs.push_back(400.0 + static_cast<double>(m) * 560.0);
     }
-    m_timeline = std::move(demo);
+    m_charts.clear();
+    m_charts.push_back(std::move(demo));
+    m_selectedChartIndex = 0;
     emit chartChanged();
     update();
 }
@@ -337,9 +392,10 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         node->setFlag(QSGNode::OwnsMaterial);
     }
 
+    const sources::ChartNotesTimeline& tl = activeTimeline();
     const float w = static_cast<float>(width());
     const float h = static_cast<float>(height());
-    if (!m_active || m_timeline.empty() || w < 32.0f || h < 80.0f) {
+    if (!m_active || tl.empty() || w < 32.0f || h < 80.0f) {
         QSGGeometry* geom = node->geometry();
         if (geom->vertexCount() != 0) {
             geom->allocate(0);
@@ -348,7 +404,7 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         return node;
     }
 
-    const int lanes = std::clamp(m_timeline.laneCount, 1, 9);
+    const int lanes = std::clamp(tl.laneCount, 1, 9);
     const float masterAlpha = static_cast<float>(std::clamp(m_visualOpacity, 0.20, 0.95));
     const float judgeY = h * kJudgeLineFrac;
     const float laneW = w / static_cast<float>(lanes);
@@ -402,12 +458,11 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     // -------------------------------------------------------------------------
     // Layer 2: Scrolling Measure Barlines (delicate rhythmic tempo grid)
     // -------------------------------------------------------------------------
-    if (!m_timeline.barlineTimesMs.empty()) {
-        const auto itStart = std::lower_bound(m_timeline.barlineTimesMs.begin(),
-                                              m_timeline.barlineTimesMs.end(), nowMs - pastGraceMs);
+    if (!tl.barlineTimesMs.empty()) {
+        const auto itStart =
+            std::lower_bound(tl.barlineTimesMs.begin(), tl.barlineTimesMs.end(), nowMs - pastGraceMs);
         int drawnBars = 0;
-        for (auto it = itStart; it != m_timeline.barlineTimesMs.end() && drawnBars < kMaxRenderBarlines;
-             ++it) {
+        for (auto it = itStart; it != tl.barlineTimesMs.end() && drawnBars < kMaxRenderBarlines; ++it) {
             const double dt = *it - nowMs;
             if (dt > approachMs + 40.0) {
                 break;
@@ -431,13 +486,13 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     // Find visible note window via binary search (start slightly earlier for Long Notes whose tails extend
     // past nowMs).
     const double searchStartMs = nowMs - 15000.0;
-    const auto itFirst = std::lower_bound(m_timeline.notes.begin(), m_timeline.notes.end(), searchStartMs,
+    const auto itFirst = std::lower_bound(tl.notes.begin(), tl.notes.end(), searchStartMs,
                                           [](const sources::ChartNote& n, double t) { return n.timeMs < t; });
 
     // Collect visible notes once so we draw LN ribbons beneath crisp note heads.
     std::vector<const sources::ChartNote*> visibleNotes;
     visibleNotes.reserve(128);
-    for (auto it = itFirst; it != m_timeline.notes.end(); ++it) {
+    for (auto it = itFirst; it != tl.notes.end(); ++it) {
         const sources::ChartNote& n = *it;
         if (n.timeMs > nowMs + approachMs + 40.0) {
             break;
@@ -476,8 +531,8 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         float cr = 1.0f;
         float cg = 1.0f;
         float cb = 1.0f;
-        laneColor(c, lanes, m_timeline.isTaiko, (m_timeline.isTaiko && (c == 0 || c == 3)) ? 1 : 0,
-                  m_accentColor, cr, cg, cb);
+        laneColor(c, lanes, tl.isTaiko, (tl.isTaiko && (c == 0 || c == 3)) ? 1 : 0, m_accentColor, cr, cg,
+                  cb);
         const float x0 = static_cast<float>(c) * laneW + 1.5f;
         const float x1 = static_cast<float>(c + 1) * laneW - 1.5f;
         const float beamH = h * (colHolding[static_cast<std::size_t>(c)] ? 0.30f : 0.24f);
@@ -501,7 +556,7 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         float cr = 1.0f;
         float cg = 1.0f;
         float cb = 1.0f;
-        laneColor(col, lanes, m_timeline.isTaiko, n.kind, m_accentColor, cr, cg, cb);
+        laneColor(col, lanes, tl.isTaiko, n.kind, m_accentColor, cr, cg, cb);
 
         const float yHeadRaw = judgeY - static_cast<float>((n.timeMs - nowMs) * pxPerMs);
         const float yTailRaw = judgeY - static_cast<float>((n.endTimeMs - nowMs) * pxPerMs);
@@ -560,7 +615,7 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         float cr = 1.0f;
         float cg = 1.0f;
         float cb = 1.0f;
-        laneColor(col, lanes, m_timeline.isTaiko, n.kind, m_accentColor, cr, cg, cb);
+        laneColor(col, lanes, tl.isTaiko, n.kind, m_accentColor, cr, cg, cb);
 
         const float x0 = static_cast<float>(col) * laneW + notePad;
         const float x1 = static_cast<float>(col + 1) * laneW - notePad;
@@ -602,8 +657,8 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
             float cr = 1.0f;
             float cg = 1.0f;
             float cb = 1.0f;
-            laneColor(c, lanes, m_timeline.isTaiko, (m_timeline.isTaiko && (c == 0 || c == 3)) ? 1 : 0,
-                      m_accentColor, cr, cg, cb);
+            laneColor(c, lanes, tl.isTaiko, (tl.isTaiko && (c == 0 || c == 3)) ? 1 : 0, m_accentColor, cr, cg,
+                      cb);
             const float x0 = static_cast<float>(c) * laneW + notePad;
             const float x1 = static_cast<float>(c + 1) * laneW - notePad;
             const float padA = (0.16f + 0.56f * flash) * masterAlpha;

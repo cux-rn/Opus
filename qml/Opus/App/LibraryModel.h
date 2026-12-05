@@ -296,6 +296,15 @@ public:
     /// loaded local library, preferring lossless / highest-quality copies. Returns empty if no match.
     [[nodiscard]] QString matchTrackHint(const QString& title, const QString& artist,
                                          double durationSec = 0.0, bool allowSwappedOrder = false) const;
+    /// Searches other local library tracks matching `title` (ignoring rhythm-game version suffixes,
+    /// spacing, and punctuation) for existing bound, sidecar (.ttml/.yrc/.lrc), or embedded lyrics.
+    /// Strictly read-only & 100% offline.
+    Q_INVOKABLE [[nodiscard]] QVariantList findLocalLyricsMatches(const QString& title,
+                                                                  const QString& artist = {},
+                                                                  const QString& excludePath = {},
+                                                                  double targetDurationSec = 0.0) const;
+    /// Test hook: populates in-memory entries directly without disk/SQLite scanning.
+    void setEntriesForTests(std::vector<Entry> entries);
     /// Whether `entry` matches the search text (the scope is not considered).
     [[nodiscard]] bool matchesFilter(const Entry& entry) const;
 

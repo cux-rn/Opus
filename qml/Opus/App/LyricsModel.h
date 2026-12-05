@@ -105,6 +105,7 @@ signals:
     void trackPathChanged();
     void lyricsChanged();
     void offsetChanged();
+    void diskLoadFinished(bool found);
 
 private:
     void loadFromDisk(const QString& trackPath, const QString& customLrcPath);

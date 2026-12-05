@@ -2,6 +2,7 @@
 #include "OnlineEnrichmentClient.h"
 
 #include "AppSettings.h"
+#include "LibraryModel.h"
 #include "UserLibrary.h"
 
 #include <gtest/gtest.h>
@@ -10,6 +11,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QEventLoop>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
@@ -348,6 +350,82 @@ TEST(OnlineEnrichmentClientTest, FetchesMergesAndPersistsWikipediaAndMusicBrainz
     const QVariantMap reloaded = UserLibrary::artistInfoRecord(QStringLiteral("camellia"));
     EXPECT_TRUE(reloaded.value(QStringLiteral("hasInfo")).toBool());
     EXPECT_EQ(reloaded.value(QStringLiteral("country")).toString(), QStringLiteral("Japan"));
+}
+
+TEST(OnlineEnrichmentClientTest, FindsAndPrioritizesLocalLibrarySiblingLyricsOffline) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    AppSettings::setFilePathForTests(tmp.filePath(QStringLiteral("settings.ini")));
+    UserLibrary::setFilePathForTests(tmp.filePath(QStringLiteral("user.db")));
+
+    // Disable all online sources to prove local library sharing works 100% offline.
+    AppSettings settings;
+    settings.setOnlineSourceLrclib(false);
+    settings.setOnlineSourcePlugins(false);
+
+    const QString flacPath = tmp.filePath(QStringLiteral("Saikoro - far in the blue sky.flac"));
+    const QString lrcPath = tmp.filePath(QStringLiteral("Saikoro - far in the blue sky.lrc"));
+    {
+        QFile f(flacPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("dummy");
+    }
+    {
+        QFile lrc(lrcPath);
+        ASSERT_TRUE(lrc.open(QIODevice::WriteOnly));
+        lrc.write("[00:10.00]Far in the blue sky\n[00:15.50]Shining through the clouds\n");
+    }
+
+    const QString coverPath = tmp.filePath(QStringLiteral("Himawari - Euthanasia.flac"));
+    const QString coverLrc = tmp.filePath(QStringLiteral("Himawari - Euthanasia.lrc"));
+    {
+        QFile f(coverPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("dummy");
+    }
+    {
+        QFile lrc(coverLrc);
+        ASSERT_TRUE(lrc.open(QIODevice::WriteOnly));
+        lrc.write("[00:05.00]Euthanasia cover lyrics\n");
+    }
+
+    LibraryModel lib;
+    LibraryModel::Entry e1;
+    e1.title = QStringLiteral("far in the blue sky...");
+    e1.artist = QStringLiteral("Saikoro");
+    e1.path = flacPath;
+    e1.duration = 185.6;
+
+    LibraryModel::Entry e2;
+    e2.title = QStringLiteral("Euthanasia");
+    e2.artist = QStringLiteral("Himawari");
+    e2.path = coverPath;
+    e2.duration = 210.0;
+
+    lib.setEntriesForTests({e1, e2});
+
+    const QString lazerCopy = tmp.filePath(QStringLiteral("lazer_hash_copy.mp3"));
+    OnlineEnrichmentClient client;
+    client.searchLyrics(QStringLiteral("far in the blue  sky… (cut)"), QStringLiteral("saikoro"), {}, 185.0,
+                        nullptr, &lib, lazerCopy);
+
+    EXPECT_FALSE(client.lyricsSearching());
+    EXPECT_TRUE(client.lyricsError().isEmpty());
+    ASSERT_EQ(client.lyricsResults().size(), 1);
+    const QVariantMap hit = client.lyricsResults().first().toMap();
+    EXPECT_EQ(hit.value(QStringLiteral("sourceId")).toString(), QStringLiteral("local"));
+    EXPECT_TRUE(hit.value(QStringLiteral("synced")).toBool());
+    EXPECT_FALSE(hit.value(QStringLiteral("artistMismatch")).toBool());
+    EXPECT_TRUE(
+        hit.value(QStringLiteral("lyrics")).toString().contains(QStringLiteral("Far in the blue sky")));
+
+    // Different-artist local cover should still surface with artistMismatch flagged.
+    const QVariantList coverHits =
+        lib.findLocalLyricsMatches(QStringLiteral("Euthanasia"), QStringLiteral("samfree"),
+                                   tmp.filePath(QStringLiteral("other.mp3")), 210.0);
+    ASSERT_EQ(coverHits.size(), 1);
+    EXPECT_TRUE(coverHits.first().toMap().value(QStringLiteral("artistMismatch")).toBool());
 }
 
 } // namespace

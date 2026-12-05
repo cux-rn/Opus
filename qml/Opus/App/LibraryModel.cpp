@@ -12,6 +12,7 @@
 #include "opus/library/LibraryDatabase.h"
 #include "opus/library/SearchText.h"
 #include "opus/library/SmartQuery.h"
+#include "opus/lyrics/LrcParser.h"
 #include "opus/sources/OsuCollectionParser.h"
 #include "opus/sources/OsuDbParser.h"
 #include "opus/sources/OsuLazerScanner.h"
@@ -3357,6 +3358,190 @@ QString LibraryModel::matchTrackHint(const QString& title, const QString& artist
         }
     }
     return best.first >= 80 ? best.second : QString();
+}
+
+void LibraryModel::setEntriesForTests(std::vector<Entry> entries) {
+    applyEntries(std::move(entries));
+}
+
+QVariantList LibraryModel::findLocalLyricsMatches(const QString& title, const QString& artist,
+                                                  const QString& excludePath,
+                                                  double targetDurationSec) const {
+    if (m_entries.empty() || title.trimmed().isEmpty()) {
+        return {};
+    }
+
+    auto normalizeLyricTitle = [](QString text) -> QString {
+        text = text.trimmed().toCaseFolded();
+        static const QRegularExpression kSuffixRe(
+            QStringLiteral(
+                R"(\s*[\(\[\{]\s*(?:tv\s*size|short\s*ver\.?|full\s*ver\.?|game\s*ver\.?|cut(?:\s*ver\.?)?|nightcore|sped\s*up|slowed|official\s*(?:music\s*)?video|mv|pv|hd|hq|flac|lossless|\d+(?:\.\d+)?x|(?:feat\.?|ft\.?|featuring|with)\b[^\)\]\}]*)\s*[\)\]\}]|\s+(?:feat\.?|ft\.?|featuring)\s+.+$)"),
+            QRegularExpression::CaseInsensitiveOption);
+        text.remove(kSuffixRe);
+        QString out;
+        out.reserve(text.size());
+        for (const QChar ch : text) {
+            if (ch.isLetterOrNumber()) {
+                out.append(ch);
+            }
+        }
+        return out;
+    };
+
+    const QString nt = normalizeLyricTitle(title);
+    if (nt.size() < 2) {
+        return {};
+    }
+
+    const QString cleanExclude = excludePath.trimmed().isEmpty() ? QString() : QDir::cleanPath(excludePath);
+    const QString na = normalizeCompanionMeta(artist, false);
+    static const QRegularExpression kArtistSep(
+        QStringLiteral(R"((?:[,&/、×x]+|\s+(?:feat\.?|ft\.?|featuring|vs\.?|with)\s+))"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QStringList qaParts = artist.toCaseFolded().split(kArtistSep, Qt::SkipEmptyParts);
+
+    QVariantList out;
+    QSet<QString> seenPayloads;
+
+    for (const Entry& e : m_entries) {
+        if (!cleanExclude.isEmpty() &&
+            QDir::cleanPath(e.path).compare(cleanExclude, Qt::CaseInsensitive) == 0) {
+            continue;
+        }
+        const QString et = normalizeLyricTitle(e.title);
+        if (et.size() < 2) {
+            continue;
+        }
+        bool titleMatched = (et == nt);
+        if (!titleMatched && nt.size() >= 6 && et.size() >= 6 && (et.contains(nt) || nt.contains(et))) {
+            const qsizetype shorter = std::min(et.size(), nt.size());
+            const qsizetype longer = std::max(et.size(), nt.size());
+            titleMatched = (shorter * 2 >= longer);
+        }
+        if (!titleMatched) {
+            continue;
+        }
+
+        std::string rawText;
+        const QString customPath = UserLibrary::trackCustomLyricPath(e.path);
+        if (!customPath.isEmpty()) {
+            if (auto txt = lyrics::readLyricsFileText(std::filesystem::path(customPath.toStdWString()));
+                txt && !txt->empty()) {
+                rawText = std::move(*txt);
+            }
+        }
+        const std::filesystem::path fsPath(e.path.toStdWString());
+        if (rawText.empty()) {
+            if (auto txt = lyrics::readSidecarLyricsText(fsPath); txt && !txt->empty()) {
+                rawText = std::move(*txt);
+            }
+        }
+        if (rawText.empty()) {
+            if (auto embedded = audio::readEmbeddedLyrics(fsPath); embedded && !embedded->empty()) {
+                rawText = std::move(*embedded);
+            }
+        }
+        if (rawText.empty()) {
+            continue;
+        }
+
+        const lyrics::Lyrics parsed = lyrics::parseLyrics(rawText);
+        if (parsed.empty()) {
+            continue;
+        }
+
+        const QString lyr =
+            QString::fromUtf8(rawText.data(), static_cast<qsizetype>(rawText.size())).trimmed();
+        const QString payloadKey = QString::number(lyr.size()) + QLatin1Char('|') + lyr.left(128);
+        if (seenPayloads.contains(payloadKey)) {
+            continue;
+        }
+        seenPayloads.insert(payloadKey);
+
+        bool artistMatched = na.isEmpty();
+        if (!artistMatched) {
+            const QString ea = normalizeCompanionMeta(e.artist, false);
+            if (!ea.isEmpty()) {
+                if (ea == na || ea.contains(na) || na.contains(ea)) {
+                    artistMatched = true;
+                } else {
+                    const QStringList eaParts = e.artist.toCaseFolded().split(kArtistSep, Qt::SkipEmptyParts);
+                    for (const QString& p : qaParts) {
+                        const QString np = normalizeCompanionMeta(p, false);
+                        if (np.size() < 2) {
+                            continue;
+                        }
+                        for (const QString& q : eaParts) {
+                            const QString nq = normalizeCompanionMeta(q, false);
+                            if (nq.size() >= 2 && (np == nq || np.contains(nq) || nq.contains(np))) {
+                                artistMatched = true;
+                                break;
+                            }
+                        }
+                        if (artistMatched) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        QStringList previewLines;
+        for (const lyrics::LyricLine& line : parsed.lines) {
+            if (line.isInterlude || line.text.empty()) {
+                continue;
+            }
+            const QString t =
+                QString::fromUtf8(line.text.data(), static_cast<qsizetype>(line.text.size())).trimmed();
+            if (!t.isEmpty()) {
+                previewLines.append(t);
+                if (previewLines.size() >= 3) {
+                    break;
+                }
+            }
+        }
+
+        const double delta =
+            (targetDurationSec > 1.0 && e.duration > 1.0) ? std::abs(e.duration - targetDurationSec) : -1.0;
+
+        out.append(QVariantMap{
+            {QStringLiteral("title"), e.title},
+            {QStringLiteral("artist"), e.artist},
+            {QStringLiteral("album"), e.album},
+            {QStringLiteral("source"), tr("Local Library")},
+            {QStringLiteral("sourceId"), QStringLiteral("local")},
+            {QStringLiteral("synced"), parsed.synced},
+            {QStringLiteral("instrumental"), false},
+            {QStringLiteral("artistMismatch"), !artistMatched},
+            {QStringLiteral("durationSec"), e.duration},
+            {QStringLiteral("durationDeltaSec"), delta},
+            {QStringLiteral("preview"), previewLines.join(QStringLiteral(" / "))},
+            {QStringLiteral("lyrics"), lyr},
+            {QStringLiteral("trackPath"), e.path},
+        });
+        if (out.size() >= 8) {
+            break;
+        }
+    }
+
+    std::stable_sort(out.begin(), out.end(), [](const QVariant& a, const QVariant& b) {
+        const QVariantMap ma = a.toMap();
+        const QVariantMap mb = b.toMap();
+        const bool misA = ma.value(QStringLiteral("artistMismatch")).toBool();
+        const bool misB = mb.value(QStringLiteral("artistMismatch")).toBool();
+        if (misA != misB) {
+            return !misA;
+        }
+        const bool syncA = ma.value(QStringLiteral("synced")).toBool();
+        const bool syncB = mb.value(QStringLiteral("synced")).toBool();
+        if (syncA != syncB) {
+            return syncA;
+        }
+        const double dA = ma.value(QStringLiteral("durationDeltaSec"), 1e9).toDouble();
+        const double dB = mb.value(QStringLiteral("durationDeltaSec"), 1e9).toDouble();
+        return (dA < 0.0 ? 1e9 : dA) < (dB < 0.0 ? 1e9 : dB);
+    });
+    return out;
 }
 
 } // namespace opus::ui

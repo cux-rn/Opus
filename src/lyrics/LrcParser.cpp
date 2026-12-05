@@ -1084,7 +1084,7 @@ Lyrics parseLyrics(std::string_view text) {
     return parseLrc(text);
 }
 
-Result<Lyrics> loadLyricsFile(const std::filesystem::path& lyricPath) {
+Result<std::string> readLyricsFileText(const std::filesystem::path& lyricPath) {
     if (lyricPath.empty()) {
         return makeError(ErrorCode::NotFound, "empty lyric path");
     }
@@ -1109,7 +1109,31 @@ Result<Lyrics> loadLyricsFile(const std::filesystem::path& lyricPath) {
     if (!hasUtf16Bom && bytes.find('\0') != std::string::npos) {
         return makeError(ErrorCode::Corrupt, "binary NUL bytes detected in lyric file");
     }
-    Lyrics parsed = parseLyrics(decodeTextBytes(bytes));
+    return decodeTextBytes(bytes);
+}
+
+Result<std::string> readSidecarLyricsText(const std::filesystem::path& audioPath) {
+    if (audioPath.empty()) {
+        return makeError(ErrorCode::NotFound, "empty audio path");
+    }
+    // Prefer richer word-synced formats (.ttml, .yrc) before falling back to .lrc.
+    static constexpr const char* kExtensions[] = {".ttml", ".yrc", ".lrc"};
+    for (const char* ext : kExtensions) {
+        std::filesystem::path candidate = audioPath;
+        candidate.replace_extension(ext);
+        if (auto text = readLyricsFileText(candidate); text && !parseLyrics(*text).empty()) {
+            return text;
+        }
+    }
+    return makeError(ErrorCode::NotFound, "no sidecar lyric file found");
+}
+
+Result<Lyrics> loadLyricsFile(const std::filesystem::path& lyricPath) {
+    auto text = readLyricsFileText(lyricPath);
+    if (!text) {
+        return makeError(text.error().code, text.error().message);
+    }
+    Lyrics parsed = parseLyrics(*text);
     if (parsed.empty()) {
         return makeError(ErrorCode::NotFound, "lyric file has no lyrics");
     }

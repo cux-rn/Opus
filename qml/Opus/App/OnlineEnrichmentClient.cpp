@@ -212,6 +212,9 @@ void sortLyricsCandidates(QVariantList& list, const QString& queryTitle, const Q
     auto rank = [&](const QVariant& item) -> double {
         const QVariantMap m = item.toMap();
         double score = 0.0;
+        if (m.value(QStringLiteral("sourceId")).toString() == QLatin1String("local")) {
+            score += m.value(QStringLiteral("artistMismatch")).toBool() ? 25.0 : 65.0;
+        }
         if (m.value(QStringLiteral("synced")).toBool()) {
             score += 40.0;
         }
@@ -374,7 +377,8 @@ void OnlineEnrichmentClient::clearLyrics() {
 }
 
 void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& artist, const QString& album,
-                                          double durationSec, PluginManager* pluginManager) {
+                                          double durationSec, PluginManager* pluginManager,
+                                          LibraryModel* libraryModel, const QString& currentTrackPath) {
     const QString trimmedTitle = title.trimmed();
     const QString trimmedArtist = artist.trimmed();
     if (trimmedTitle.isEmpty() && trimmedArtist.isEmpty()) {
@@ -393,7 +397,24 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
     m_lyricsError.clear();
     m_lyricsNotice.clear();
 
+    QVariantList initial;
+    if (libraryModel != nullptr && !trimmedTitle.isEmpty()) {
+        const QVariantList localHits =
+            libraryModel->findLocalLyricsMatches(trimmedTitle, trimmedArtist, currentTrackPath, durationSec);
+        for (const QVariant& hit : localHits) {
+            initial.append(hit);
+        }
+    }
+
     if (!useLrclib && !usePlugins) {
+        if (!initial.isEmpty()) {
+            sortLyricsCandidates(initial, trimmedTitle, trimmedArtist, album);
+            m_lyricsResults = deduplicateLyrics(initial);
+            m_lyricsSearching = false;
+            emit lyricsStateChanged();
+            emit lyricsSearchFinished(true);
+            return;
+        }
         m_lyricsSearching = false;
         m_lyricsError = tr("All online lyrics sources are disabled in Settings.");
         emit lyricsStateChanged();
@@ -401,7 +422,6 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
         return;
     }
 
-    QVariantList initial;
     if (usePlugins && pluginManager->enabledCount() > 0) {
         const QVariantList pluginHits = pluginManager->queryPluginLyrics(trimmedTitle, trimmedArtist);
         for (const QVariant& item : pluginHits) {
@@ -520,7 +540,12 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
                     sortLyricsCandidates(merged, trimmedTitle, trimmedArtist, album);
                     m_lyricsResults = deduplicateLyrics(merged);
                     m_lyricsSearching = false;
-                    if (hasArtistMismatch && !m_lyricsResults.isEmpty()) {
+                    const bool allMismatch =
+                        !m_lyricsResults.isEmpty() &&
+                        std::all_of(m_lyricsResults.cbegin(), m_lyricsResults.cend(), [](const QVariant& v) {
+                            return v.toMap().value(QStringLiteral("artistMismatch")).toBool();
+                        });
+                    if ((hasArtistMismatch || allMismatch) && allMismatch) {
                         m_lyricsNotice = tr("No exact artist match — showing same-title candidates (covers / "
                                             "originals). Please verify the artist and lyrics preview before "
                                             "applying.");

@@ -1942,6 +1942,10 @@
         <translation>レーン不透明度</translation>
     </message>
     <message>
+        <source>Chart Difficulty</source>
+        <translation>譜面難易度</translation>
+    </message>
+    <message>
         <source>3D Orbital Lyrics</source>
         <translation>3Dオービタル歌詞</translation>
     </message>
@@ -5379,6 +5383,10 @@ Title - Artist
     <message>
         <source>This playlist contains no osu! beatmaps to export.</source>
         <translation>このプレイリストにはエクスポート可能な osu! ビートマップがありません。</translation>
+    </message>
+    <message>
+        <source>Local Library</source>
+        <translation>ローカルライブラリ</translation>
     </message>
 </context>
 <context>

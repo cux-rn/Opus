@@ -647,8 +647,8 @@ ChartNotesTimeline parseQuaverChartNotes(std::string_view quaText) {
     return out;
 }
 
-ChartNotesTimeline parseStepManiaChartNotes(std::string_view smText) {
-    ChartNotesTimeline out;
+std::vector<ChartNotesTimeline> parseAllStepManiaChartNotes(std::string_view smText) {
+    std::vector<ChartNotesTimeline> all;
     const std::string_view body = text::stripUtf8Bom(smText);
 
     double offsetSec = 0.0;
@@ -711,11 +711,7 @@ ChartNotesTimeline parseStepManiaChartNotes(std::string_view smText) {
         return bpms[idx].startMs + (beat - bpms[idx].beat) * (60000.0 / bpms[idx].bpm);
     };
 
-    // Parse first suitable #NOTES: block (prefer dance-single 4K).
     std::size_t searchPos = 0;
-    ChartNotesTimeline best;
-    double bestScore = -1.0;
-
     while (true) {
         const std::size_t notesPos = body.find("#NOTES:", searchPos);
         if (notesPos == std::string_view::npos) {
@@ -803,29 +799,40 @@ ChartNotesTimeline parseStepManiaChartNotes(std::string_view smText) {
             }
         }
         sortAndFinalize(cand);
-        const double sc = scoreCandidate(cand, true) + (cols == 4 ? 120.0 : 0.0);
-        if (sc > bestScore) {
-            bestScore = sc;
-            best = std::move(cand);
+        if (!cand.empty()) {
+            all.push_back(std::move(cand));
         }
     }
 
-    return best;
+    std::stable_sort(all.begin(), all.end(), [](const ChartNotesTimeline& a, const ChartNotesTimeline& b) {
+        const double sa = scoreCandidate(a, true) + (a.laneCount == 4 ? 120.0 : 0.0);
+        const double sb = scoreCandidate(b, true) + (b.laneCount == 4 ? 120.0 : 0.0);
+        return sa > sb;
+    });
+    return all;
 }
 
-ChartNotesTimeline findChartNotesForAudio(const std::filesystem::path& audioPath) {
-    ChartNotesTimeline best;
-    double bestScore = -1.0;
+ChartNotesTimeline parseStepManiaChartNotes(std::string_view smText) {
+    auto all = parseAllStepManiaChartNotes(smText);
+    return all.empty() ? ChartNotesTimeline{} : std::move(all.front());
+}
+
+std::vector<ChartNotesTimeline> findAllChartNotesForAudio(const std::filesystem::path& audioPath) {
+    struct ScoredChart {
+        double score = 0.0;
+        ChartNotesTimeline tl;
+    };
+    std::vector<ScoredChart> collected;
     if (audioPath.empty()) {
-        return best;
+        return {};
     }
 
     auto consider = [&](ChartNotesTimeline&& cand, bool isKeyMode) {
-        const double sc = scoreCandidate(cand, isKeyMode);
-        if (sc > bestScore) {
-            bestScore = sc;
-            best = std::move(cand);
+        if (cand.empty()) {
+            return;
         }
+        const double sc = scoreCandidate(cand, isKeyMode);
+        collected.push_back({sc, std::move(cand)});
     };
 
     // 1. Check osu! lazer content-addressed layout: <lazerRoot>/files/<h[0]>/<h[0..1]>/<sha256>
@@ -886,7 +893,7 @@ ChartNotesTimeline findChartNotesForAudio(const std::filesystem::path& audioPath
                                 }
                                 consider(parseOsuChartNotes(*data), header->mode == 3);
                             }
-                            return best;
+                            break;
                         }
                     }
                 }
@@ -895,52 +902,73 @@ ChartNotesTimeline findChartNotesForAudio(const std::filesystem::path& audioPath
     }
 
     // 2. Sibling chart files in the same folder (.osu, .mc, .qua, .sm, .ssc)
-    std::error_code ec;
-    const std::filesystem::path dir = audioPath.parent_path();
-    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) {
-        return best;
-    }
-    const std::string targetFile = lowerAscii(text::toUtf8(audioPath.filename()));
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (ec || !entry.is_regular_file(ec)) {
-            continue;
-        }
-        const std::string ext = lowerAscii(text::toUtf8(entry.path().extension()));
-        if (ext == ".osu") {
-            auto data = text::readFile(entry.path(), kMaxChartFileBytes);
-            if (!data) {
-                continue;
-            }
-            auto header = parseOsuText(*data);
-            if (!header) {
-                continue;
-            }
-            const std::filesystem::path afPath(std::u8string(
-                reinterpret_cast<const char8_t*>(header->audioFile.data()), header->audioFile.size()));
-            const std::string afName = lowerAscii(text::toUtf8(afPath.filename()));
-            if (!targetFile.empty() && !afName.empty() && afName != targetFile) {
-                continue;
-            }
-            consider(parseOsuChartNotes(*data), header->mode == 3);
-        } else if (ext == ".mc") {
-            auto data = text::readFile(entry.path(), kMaxChartFileBytes);
-            if (data) {
-                consider(parseMalodyChartNotes(*data), true);
-            }
-        } else if (ext == ".qua") {
-            auto data = text::readFile(entry.path(), kMaxChartFileBytes);
-            if (data) {
-                consider(parseQuaverChartNotes(*data), true);
-            }
-        } else if (ext == ".sm" || ext == ".ssc") {
-            auto data = text::readFile(entry.path(), kMaxChartFileBytes);
-            if (data) {
-                consider(parseStepManiaChartNotes(*data), true);
+    if (collected.empty()) {
+        std::error_code ec;
+        const std::filesystem::path dir = audioPath.parent_path();
+        if (!dir.empty() && std::filesystem::is_directory(dir, ec)) {
+            const std::string targetFile = lowerAscii(text::toUtf8(audioPath.filename()));
+            for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+                if (ec || !entry.is_regular_file(ec)) {
+                    continue;
+                }
+                const std::string ext = lowerAscii(text::toUtf8(entry.path().extension()));
+                if (ext == ".osu") {
+                    auto data = text::readFile(entry.path(), kMaxChartFileBytes);
+                    if (!data) {
+                        continue;
+                    }
+                    auto header = parseOsuText(*data);
+                    if (!header) {
+                        continue;
+                    }
+                    const std::filesystem::path afPath(
+                        std::u8string(reinterpret_cast<const char8_t*>(header->audioFile.data()),
+                                      header->audioFile.size()));
+                    const std::string afName = lowerAscii(text::toUtf8(afPath.filename()));
+                    if (!targetFile.empty() && !afName.empty() && afName != targetFile) {
+                        continue;
+                    }
+                    consider(parseOsuChartNotes(*data), header->mode == 3);
+                } else if (ext == ".mc") {
+                    auto data = text::readFile(entry.path(), kMaxChartFileBytes);
+                    if (data) {
+                        consider(parseMalodyChartNotes(*data), true);
+                    }
+                } else if (ext == ".qua") {
+                    auto data = text::readFile(entry.path(), kMaxChartFileBytes);
+                    if (data) {
+                        consider(parseQuaverChartNotes(*data), true);
+                    }
+                } else if (ext == ".sm" || ext == ".ssc") {
+                    auto data = text::readFile(entry.path(), kMaxChartFileBytes);
+                    if (data) {
+                        for (auto& smCand : parseAllStepManiaChartNotes(*data)) {
+                            consider(std::move(smCand), true);
+                        }
+                    }
+                }
             }
         }
     }
 
-    return best;
+    std::stable_sort(collected.begin(), collected.end(), [](const ScoredChart& a, const ScoredChart& b) {
+        if (std::abs(a.score - b.score) > 0.5) {
+            return a.score > b.score;
+        }
+        return a.tl.notes.size() > b.tl.notes.size();
+    });
+
+    std::vector<ChartNotesTimeline> out;
+    out.reserve(collected.size());
+    for (auto& sc : collected) {
+        out.push_back(std::move(sc.tl));
+    }
+    return out;
+}
+
+ChartNotesTimeline findChartNotesForAudio(const std::filesystem::path& audioPath) {
+    auto all = findAllChartNotesForAudio(audioPath);
+    return all.empty() ? ChartNotesTimeline{} : std::move(all.front());
 }
 
 } // namespace opus::sources

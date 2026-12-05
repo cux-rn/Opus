@@ -152,7 +152,9 @@ void LyricsModel::loadFromDisk(const QString& trackPath, const QString& customLr
                 if (!self || generation != self->m_generation) {
                     return;
                 }
+                const bool found = !parsed.empty();
                 self->applyLyrics(std::move(parsed), source);
+                emit self->diskLoadFinished(found);
             },
             Qt::QueuedConnection);
     });

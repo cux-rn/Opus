@@ -135,6 +135,7 @@ Item {
     property bool lyricsMenuOpen: false
     property bool onlineLyricsOpen: false
     property bool lyricsStudioOpen: false
+    property bool chartPickerOpen: false
     property bool titleCopied: false
     property real tapDetectedBpm: 0.0
     property int tapCount: 0
@@ -239,6 +240,8 @@ Item {
             chromeIdleTimer.restart();
     }
     onOrbStageModeChanged: {
+        if (!overlay.orbStageMode)
+            overlay.chartPickerOpen = false;
         overlay.chromeVisible = true;
         if (overlay.immersiveStage || overlay.fullScreen)
             chromeIdleTimer.restart();
@@ -248,6 +251,7 @@ Item {
         overlay.sleepMenuOpen = false;
         overlay.visualMenuOpen = false;
         overlay.lyricsMenuOpen = false;
+        overlay.chartPickerOpen = false;
         overlay.onlineLyricsOpen = true;
         onlineLyricsTitleInput.text = PlaybackController.title;
         onlineLyricsArtistInput.text = PlaybackController.artist;
@@ -257,7 +261,9 @@ Item {
             PlaybackController.artist,
             String(meta.album ?? ""),
             PlaybackController.duration,
-            PluginManager);
+            PluginManager,
+            LibraryModel,
+            PlaybackController.currentPath);
     }
 
     function runCustomOnlineLyricsSearch(): void {
@@ -267,7 +273,9 @@ Item {
             onlineLyricsArtistInput.text,
             String(meta.album ?? ""),
             PlaybackController.duration,
-            PluginManager);
+            PluginManager,
+            LibraryModel,
+            PlaybackController.currentPath);
     }
 
     Timer {
@@ -300,6 +308,7 @@ Item {
     Connections {
         target: PlaybackController
         function onTrackChanged() {
+            overlay.chartPickerOpen = false;
             if (AppSettings.onlineAutoFetchLyrics || AppSettings.onlineAutoFetchCover)
                 optInAutoFetchTimer.restart();
         }
@@ -310,7 +319,7 @@ Item {
         interval: overlay.immersiveStage ? 2500 : 3200
         running: overlay.open && (overlay.fullScreen || overlay.immersiveStage) && overlay.chromeVisible
             && !overlay.sleepMenuOpen && !overlay.visualMenuOpen && !overlay.lyricsMenuOpen
-            && !overlay.queueOpen && !overlay.signalPathOpen
+            && !overlay.queueOpen && !overlay.signalPathOpen && !overlay.chartPickerOpen
             && !overlay.speedOpen && !overlay.eqOpen && !overlay.onlineLyricsOpen && !overlay.lyricsStudioOpen
         onTriggered: overlay.chromeVisible = false
     }
@@ -3779,6 +3788,75 @@ Item {
                                 onMoved: v => AppSettings.orbChartOpacity = 0.20 + v * 0.75
                             }
                         }
+
+                        // Chart Difficulty selector (shown when multiple difficulties exist for the track)
+                        Column {
+                            width: parent.width
+                            visible: orbChartNotes.chartCount > 1
+                            spacing: Theme.spacing.s4
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Chart Difficulty")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: (orbChartNotes.selectedChartIndex + 1) + "/" + orbChartNotes.chartCount
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spacing.s4
+
+                                Repeater {
+                                    model: orbChartNotes.availableCharts
+
+                                    delegate: Rectangle {
+                                        id: diffChip
+                                        required property int index
+                                        required property var modelData
+                                        readonly property bool active: orbChartNotes.selectedChartIndex === diffChip.index
+                                        width: Math.min(parent.width, diffChipLbl.implicitWidth + Theme.spacing.s12)
+                                        height: 24
+                                        radius: Theme.radius.r8
+                                        color: diffChip.active
+                                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.26)
+                                            : diffChipArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                                        border.width: diffChip.active ? 1 : 0
+                                        border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.55)
+
+                                        Label {
+                                            id: diffChipLbl
+                                            anchors.centerIn: parent
+                                            width: Math.min(implicitWidth, parent.width - Theme.spacing.s8)
+                                            text: String(diffChip.modelData.label ?? "")
+                                            textStyle: diffChip.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                            color: diffChip.active ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                            elide: Text.ElideRight
+                                        }
+                                        MouseArea {
+                                            id: diffChipArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: orbChartNotes.selectedChartIndex = diffChip.index
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Full-width 3D Orbital Lyrics toggle for fullscreen Beat Orb stage
@@ -4567,12 +4645,15 @@ Item {
                             delegate: Rectangle {
                                 id: candCard
                                 required property var modelData
+                                readonly property bool isLocalHit: String(candCard.modelData.sourceId ?? "") === "local"
                                 width: parent.width
                                 height: candTextCol.implicitHeight + Theme.spacing.s16
                                 radius: Theme.radius.r12
                                 color: candArea.containsMouse
                                     ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.22)
-                                    : Theme.darkPalette.surfaceSunken
+                                    : (candCard.isLocalHit ? Qt.rgba(0.24, 0.78, 0.52, 0.12) : Theme.darkPalette.surfaceSunken)
+                                border.width: candCard.isLocalHit ? 1 : 0
+                                border.color: Qt.rgba(0.37, 0.84, 0.61, 0.38)
 
                                 Column {
                                     id: candTextCol
@@ -4612,7 +4693,9 @@ Item {
                                         textStyle: Theme.typography.captionStrong
                                         color: Boolean(candCard.modelData.artistMismatch)
                                             ? "#F5C469"
-                                            : (candCard.modelData.synced ? overlay.stageAccent : Theme.darkPalette.labelSecondary)
+                                            : (candCard.isLocalHit
+                                                ? "#5FD69B"
+                                                : (candCard.modelData.synced ? overlay.stageAccent : Theme.darkPalette.labelSecondary))
                                         elide: Text.ElideRight
                                     }
                                     Label {
@@ -4689,10 +4772,17 @@ Item {
                 }
             }
 
+            MouseArea {
+                anchors.fill: parent
+                z: 11
+                visible: overlay.chartPickerOpen
+                onClicked: overlay.chartPickerOpen = false
+            }
+
             // Left-side translucent scrolling rhythm-game Chart Note Highway (osu!/lazer/Malody/Quaver/SM)
             Item {
                 id: orbChartLaneHost
-                z: 1
+                z: overlay.chartPickerOpen ? 12 : 1
                 readonly property real maxAvailW: Math.max(0, orbStage.width * 0.5 - giantBeatOrb.width * 0.52 - 56)
                 readonly property bool shown: AppSettings.orbShowChartNotes && orbChartNotes.hasNotes
                     && maxAvailW >= 120 && !Motion.reduceMotion
@@ -4730,19 +4820,182 @@ Item {
                     kiai: PlaybackController.kiaiActive
                 }
 
-                Label {
+                // Sleek translucent difficulty selector pill under the chart highway
+                Rectangle {
+                    id: chartDiffPill
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
-                    anchors.bottomMargin: -22
-                    width: parent.width + 24
-                    horizontalAlignment: Text.AlignHCenter
-                    opacity: Math.max(0.32, AppSettings.orbChartOpacity * 0.72)
-                    text: orbChartNotes.modeLabel
-                        + (orbChartNotes.difficultyName !== "" ? (" · " + orbChartNotes.difficultyName) : "")
-                        + " · " + Math.round(AppSettings.orbChartScrollSpeed)
-                    textStyle: Theme.typography.caption
-                    color: Theme.darkPalette.labelSecondary
-                    elide: Text.ElideRight
+                    anchors.bottomMargin: -28
+                    height: 24
+                    width: Math.min(parent.width + 36, chartDiffRow.implicitWidth + Theme.spacing.s12)
+                    radius: Theme.radius.r12
+                    opacity: (orbChartNotes.chartCount > 1 && (chartDiffHover.hovered || overlay.chartPickerOpen))
+                        ? 0.96 : Math.max(0.45, AppSettings.orbChartOpacity * 0.85)
+                    color: overlay.chartPickerOpen
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                        : Qt.rgba(0.08, 0.09, 0.13, orbChartNotes.chartCount > 1 ? 0.62 : 0.36)
+                    border.width: orbChartNotes.chartCount > 1 ? 1 : 0
+                    border.color: overlay.chartPickerOpen
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.60)
+                        : Qt.rgba(1, 1, 1, 0.14)
+
+                    HoverHandler {
+                        id: chartDiffHover
+                    }
+
+                    Row {
+                        id: chartDiffRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacing.s4
+
+                        Item {
+                            visible: orbChartNotes.chartCount > 1
+                            width: 18
+                            height: 20
+                            Label {
+                                anchors.centerIn: parent
+                                text: "‹"
+                                textStyle: Theme.typography.captionStrong
+                                color: prevChartArea.containsMouse ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                            MouseArea {
+                                id: prevChartArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: orbChartNotes.cycleChart(-1)
+                            }
+                        }
+
+                        Item {
+                            width: Math.min(orbChartLaneHost.width - (orbChartNotes.chartCount > 1 ? 26 : 0),
+                                            chartDiffText.implicitWidth)
+                            height: 20
+                            Label {
+                                id: chartDiffText
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: {
+                                    const base = orbChartNotes.modeLabel
+                                        + (orbChartNotes.difficultyName !== "" ? (" · " + orbChartNotes.difficultyName) : "");
+                                    if (orbChartNotes.chartCount > 1) {
+                                        return base + " (" + (orbChartNotes.selectedChartIndex + 1) + "/" + orbChartNotes.chartCount + ") ▾";
+                                    }
+                                    return base + " · " + Math.round(AppSettings.orbChartScrollSpeed);
+                                }
+                                textStyle: Theme.typography.caption
+                                color: overlay.chartPickerOpen ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                                elide: Text.ElideRight
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: orbChartNotes.chartCount > 1
+                                cursorShape: orbChartNotes.chartCount > 1 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: overlay.chartPickerOpen = !overlay.chartPickerOpen
+                            }
+                        }
+
+                        Item {
+                            visible: orbChartNotes.chartCount > 1
+                            width: 18
+                            height: 20
+                            Label {
+                                anchors.centerIn: parent
+                                text: "›"
+                                textStyle: Theme.typography.captionStrong
+                                color: nextChartArea.containsMouse ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                            MouseArea {
+                                id: nextChartArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: orbChartNotes.cycleChart(1)
+                            }
+                        }
+                    }
+                }
+
+                // Compact floating chart difficulty picker list above the pill
+                Rectangle {
+                    visible: overlay.chartPickerOpen && orbChartNotes.chartCount > 1
+                    anchors.left: parent.left
+                    anchors.bottom: chartDiffPill.top
+                    anchors.bottomMargin: Theme.spacing.s8
+                    width: Math.max(parent.width + 24, 224)
+                    height: Math.min(260, chartPickerList.implicitHeight + Theme.spacing.s16)
+                    radius: Theme.radius.r12
+                    color: Qt.rgba(0.08, 0.09, 0.13, 0.94)
+                    border.width: 1
+                    border.color: Theme.darkPalette.hairline
+
+                    Flickable {
+                        anchors.fill: parent
+                        anchors.margins: Theme.spacing.s8
+                        contentWidth: width
+                        contentHeight: chartPickerList.implicitHeight
+                        clip: true
+
+                        Column {
+                            id: chartPickerList
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Repeater {
+                                model: orbChartNotes.availableCharts
+
+                                delegate: Rectangle {
+                                    id: chartRow
+                                    required property int index
+                                    required property var modelData
+                                    readonly property bool active: orbChartNotes.selectedChartIndex === chartRow.index
+                                    width: parent.width
+                                    height: 30
+                                    radius: Theme.radius.r8
+                                    color: chartRow.active
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                                        : chartRowArea.containsMouse ? Theme.darkPalette.fillHover : "transparent"
+                                    border.width: chartRow.active ? 1 : 0
+                                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
+
+                                    Label {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Theme.spacing.s8
+                                        anchors.right: chartRowCount.left
+                                        anchors.rightMargin: Theme.spacing.s8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: String(chartRow.modelData.label ?? "")
+                                        textStyle: chartRow.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                        color: chartRow.active ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Label {
+                                        id: chartRowCount
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: Theme.spacing.s8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: String(chartRow.modelData.noteCount ?? 0)
+                                        textStyle: Theme.typography.caption
+                                        tabularNumbers: true
+                                        color: Theme.darkPalette.labelTertiary
+                                    }
+
+                                    MouseArea {
+                                        id: chartRowArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            orbChartNotes.selectedChartIndex = chartRow.index;
+                                            overlay.chartPickerOpen = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

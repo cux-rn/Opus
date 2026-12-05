@@ -85,9 +85,12 @@ public:
     /// Cleans collaboration suffixes (`feat.`, `ft.`, `vs.`, `x`) down to primary artist for fallback search.
     Q_INVOKABLE [[nodiscard]] static QString cleanPrimaryArtist(const QString& artist);
 
-    /// Searches enabled online lyrics sources (LRCLIB + optional enabled JS plugins) asynchronously.
+    /// Searches local library sibling tracks (100% offline) plus enabled online lyrics sources
+    /// (LRCLIB + optional enabled JS plugins) asynchronously.
     Q_INVOKABLE void searchLyrics(const QString& title, const QString& artist = {}, const QString& album = {},
-                                  double durationSec = 0.0, opus::ui::PluginManager* pluginManager = nullptr);
+                                  double durationSec = 0.0, opus::ui::PluginManager* pluginManager = nullptr,
+                                  opus::ui::LibraryModel* libraryModel = nullptr,
+                                  const QString& currentTrackPath = {});
     Q_INVOKABLE void clearLyrics();
 
     /// Searches enabled metadata & cover art sources (iTunes + MusicBrainz/CAA + optional JS plugins).

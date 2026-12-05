@@ -121,11 +121,43 @@ Window {
         }
     }
 
+    function tryShareLocalLibraryLyrics(): void {
+        if (!AppSettings.crossSourceCompanion || !PlaybackController.hasTrack
+            || LyricsModel.hasLyrics || LibraryModel.totalCount <= 0)
+            return;
+        const hits = LibraryModel.findLocalLyricsMatches(
+            PlaybackController.title,
+            PlaybackController.artist,
+            PlaybackController.currentPath,
+            PlaybackController.duration);
+        for (let i = 0; i < hits.length; ++i) {
+            const hit = hits[i];
+            const delta = Number(hit.durationDeltaSec ?? -1);
+            if (!Boolean(hit.artistMismatch) && (delta < 0 || delta <= 12.0)) {
+                const text = String(hit.lyrics ?? "");
+                if (text !== "") {
+                    LyricsModel.loadLrcText(text);
+                    return;
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: LyricsModel
+        function onDiskLoadFinished(found: bool) {
+            if (!found)
+                root.tryShareLocalLibraryLyrics();
+        }
+    }
+
     Connections {
         target: LibraryModel
         function onReadyChanged() {
-            if (LibraryModel.ready && LibraryModel.totalCount > 0)
+            if (LibraryModel.ready && LibraryModel.totalCount > 0) {
                 PlaybackController.restoreLastSession(LibraryModel);
+                root.tryShareLocalLibraryLyrics();
+            }
         }
         function onCountChanged() {
             if (LibraryModel.ready && LibraryModel.totalCount > 0)

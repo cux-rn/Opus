@@ -1942,6 +1942,10 @@
         <translation>谱面透明度</translation>
     </message>
     <message>
+        <source>Chart Difficulty</source>
+        <translation>谱面难度</translation>
+    </message>
+    <message>
         <source>3D Orbital Lyrics</source>
         <translation>3D 环绕歌词</translation>
     </message>
@@ -5379,6 +5383,10 @@ Title - Artist
     <message>
         <source>This playlist contains no osu! beatmaps to export.</source>
         <translation>该歌单中不包含可导出的 osu! 谱面。</translation>
+    </message>
+    <message>
+        <source>Local Library</source>
+        <translation>本地曲库</translation>
     </message>
 </context>
 <context>

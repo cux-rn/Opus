@@ -5,6 +5,7 @@
 #include "opus/lyrics/Lyrics.h"
 
 #include <filesystem>
+#include <string>
 #include <string_view>
 
 namespace opus::lyrics {
@@ -28,6 +29,15 @@ namespace opus::lyrics {
 /// Auto-detects TTML, YRC, or LRC/plain-text format and parses accordingly.
 /// [thread: any]
 [[nodiscard]] Lyrics parseLyrics(std::string_view text);
+
+/// Reads a `.ttml` / `.yrc` / `.lrc` / plain-text lyric file and returns its decoded UTF-8 text.
+/// [thread: worker]
+[[nodiscard]] Result<std::string> readLyricsFileText(const std::filesystem::path& lyricPath);
+
+/// Reads a sidecar `<stem>.ttml`, `<stem>.yrc`, or `<stem>.lrc` file next to `audioPath` and returns
+/// its decoded UTF-8 text (preferring richer word-synced formats first).
+/// [thread: worker]
+[[nodiscard]] Result<std::string> readSidecarLyricsText(const std::filesystem::path& audioPath);
 
 /// Reads and parses a `.ttml` / `.yrc` / `.lrc` / plain-text lyric file directly
 /// (UTF-8, UTF-8 BOM, UTF-16LE/BE).

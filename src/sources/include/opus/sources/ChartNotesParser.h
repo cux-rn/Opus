@@ -41,12 +41,22 @@ struct ChartNotesTimeline {
 /// Pure C++, no Qt. [thread: any]
 [[nodiscard]] ChartNotesTimeline parseQuaverChartNotes(std::string_view quaText);
 
-/// Parses notes & barlines from StepMania `.sm` / `.ssc` text (4K/6K/8K + holds).
+/// Parses all `#NOTES:` difficulties from StepMania `.sm` / `.ssc` text (4K/6K/8K + holds).
+/// Pure C++, no Qt. [thread: any]
+[[nodiscard]] std::vector<ChartNotesTimeline> parseAllStepManiaChartNotes(std::string_view smText);
+
+/// Parses the best single `#NOTES:` difficulty from StepMania `.sm` / `.ssc` text.
 /// Pure C++, no Qt. [thread: any]
 [[nodiscard]] ChartNotesTimeline parseStepManiaChartNotes(std::string_view smText);
 
-/// Locates and parses the best matching chart for `audioPath` across osu! lazer (`client.realm`),
-/// osu! stable sibling `.osu`, Malody `.mc`, Quaver `.qua`, and StepMania `.sm`/`.ssc` files.
+/// Locates and parses ALL matching chart difficulties for `audioPath` across osu! lazer
+/// (`client.realm`), osu! stable sibling `.osu`, Malody `.mc`, Quaver `.qua`, and StepMania
+/// `.sm`/`.ssc` files, sorted best-first so index 0 is a strong default and users can switch freely.
+/// Strictly read-only. [thread: worker]
+[[nodiscard]] std::vector<ChartNotesTimeline>
+findAllChartNotesForAudio(const std::filesystem::path& audioPath);
+
+/// Convenience wrapper returning the top-ranked chart difficulty for `audioPath`.
 /// Strictly read-only. [thread: worker]
 [[nodiscard]] ChartNotesTimeline findChartNotesForAudio(const std::filesystem::path& audioPath);
 

@@ -3,6 +3,7 @@
 
 #include "opus/sources/ChartNotesParser.h"
 
+#include <QtCore/QVariantList>
 #include <QtGui/QColor>
 #include <QtQml/qqmlregistration.h>
 #include <QtQuick/QQuickItem>
@@ -47,6 +48,9 @@ class ChartNotesItem : public QQuickItem {
     Q_PROPERTY(int laneCount READ laneCount NOTIFY chartChanged)
     Q_PROPERTY(QString modeLabel READ modeLabel NOTIFY chartChanged)
     Q_PROPERTY(QString difficultyName READ difficultyName NOTIFY chartChanged)
+    Q_PROPERTY(int chartCount READ chartCount NOTIFY chartChanged)
+    Q_PROPERTY(int selectedChartIndex READ selectedChartIndex WRITE setSelectedChartIndex NOTIFY chartChanged)
+    Q_PROPERTY(QVariantList availableCharts READ availableCharts NOTIFY chartChanged)
 
 public:
     explicit ChartNotesItem(QQuickItem* parent = nullptr);
@@ -85,10 +89,19 @@ public:
     [[nodiscard]] bool active() const { return m_active; }
     void setActive(bool active);
 
-    [[nodiscard]] bool hasNotes() const { return !m_timeline.empty(); }
-    [[nodiscard]] int laneCount() const { return m_timeline.laneCount; }
-    [[nodiscard]] QString modeLabel() const { return QString::fromStdString(m_timeline.modeLabel); }
-    [[nodiscard]] QString difficultyName() const { return QString::fromStdString(m_timeline.difficultyName); }
+    [[nodiscard]] bool hasNotes() const { return !activeTimeline().empty(); }
+    [[nodiscard]] int laneCount() const { return activeTimeline().laneCount; }
+    [[nodiscard]] QString modeLabel() const { return QString::fromStdString(activeTimeline().modeLabel); }
+    [[nodiscard]] QString difficultyName() const {
+        return QString::fromStdString(activeTimeline().difficultyName);
+    }
+    [[nodiscard]] int chartCount() const { return static_cast<int>(m_charts.size()); }
+    [[nodiscard]] int selectedChartIndex() const { return m_selectedChartIndex; }
+    void setSelectedChartIndex(int index);
+    [[nodiscard]] QVariantList availableCharts() const;
+
+    /// Steps to the next (`+1`) or previous (`-1`) chart difficulty when multiple charts exist.
+    Q_INVOKABLE void cycleChart(int delta = 1);
 
     /// Loads a synthetic 4K rhythm pattern (taps + long notes + barlines) for visual tests/previews.
     Q_INVOKABLE void loadDemoNotes(int lanes = 4);
@@ -104,6 +117,7 @@ protected:
 
 private:
     void reloadChartAsync();
+    [[nodiscard]] const sources::ChartNotesTimeline& activeTimeline() const;
 
     QString m_audioPath;
     QString m_companionAudioPath;
@@ -118,7 +132,8 @@ private:
     bool m_active = true;
 
     std::uint64_t m_loadGeneration = 0;
-    sources::ChartNotesTimeline m_timeline;
+    std::vector<sources::ChartNotesTimeline> m_charts;
+    int m_selectedChartIndex = 0;
 };
 
 } // namespace opus::ui
