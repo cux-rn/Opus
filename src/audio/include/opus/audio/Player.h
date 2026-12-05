@@ -39,7 +39,7 @@ struct PlayerOptions {
     std::string secondaryDeviceId;
     /// Independent relative volume for the secondary output in [0.0, 1.0].
     double secondaryVolume = 1.0;
-    /// Acoustic/Bluetooth delay compensation on the secondary output in [0, 300] ms.
+    /// Acoustic/Bluetooth delay compensation on the secondary output in [-50, +300] ms (0 = auto-aligned).
     int secondaryDelayMs = 0;
     int bufferMilliseconds = 40;
     /// Output sample rate target: 0 = native (bit-perfect bypass), -2 = 2x integer oversampling,
@@ -234,7 +234,7 @@ public:
     [[nodiscard]] double secondaryVolume() const noexcept {
         return m_secondaryVolume.load(std::memory_order_relaxed);
     }
-    /// Secondary output acoustic delay compensation in [0, 300] ms (applies live without reopening).
+    /// Secondary output acoustic delay compensation in [-50, +300] ms (0 = auto-aligned, applies live).
     void setSecondaryDelayMs(int delayMs);
     [[nodiscard]] int secondaryDelayMs() const noexcept {
         return m_secondaryDelayMs.load(std::memory_order_relaxed);

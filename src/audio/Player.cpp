@@ -65,21 +65,29 @@ std::vector<int> exclusiveFallbackRates(int sourceRate, int triedRate) {
 class Player::SecondaryMirror final : public RenderSource {
 public:
     static constexpr int kMaxChannels = 8;
-    static constexpr double kBaseBufferSeconds = 0.020; // 20 ms jitter cushion
-    static constexpr double kRingCapacitySeconds = 1.5; // holds up to 300 ms delay + generous headroom
+    static constexpr double kMinFloorSeconds = 0.008;   // 8 ms minimum floor above empty
+    static constexpr double kRingCapacitySeconds = 1.5; // holds up to 300 ms delay + large Exclusive bursts
 
     SecondaryMirror(std::unique_ptr<AudioOutput> output, int inputRate, int outputRate, int channels,
+                    double primaryBufSec, double secondaryBufSec, bool exclusivePrimary,
                     const std::atomic<double>& targetVolume, const std::atomic<int>& targetDelayMs,
                     const std::atomic_bool& silent)
         : m_output(std::move(output))
         , m_inputRate(std::max(8000, inputRate))
         , m_outputRate(std::max(8000, outputRate))
         , m_channels(std::clamp(channels, 1, kMaxChannels))
+        , m_primaryBufSec(std::max(0.0, primaryBufSec))
+        , m_secondaryBufSec(std::max(0.0, secondaryBufSec))
         , m_ring(static_cast<std::size_t>(kRingCapacitySeconds * std::max(8000, inputRate)) *
                  static_cast<std::size_t>(std::clamp(channels, 1, kMaxChannels)))
         , m_targetVolume(targetVolume)
         , m_targetDelayMs(targetDelayMs)
-        , m_silent(silent) {}
+        , m_silent(silent) {
+        const double initBurstSec = exclusivePrimary ? std::max(0.020, m_primaryBufSec) : 0.010;
+        m_primaryBurstFrames.store(
+            static_cast<std::size_t>(std::max(64.0, initBurstSec * static_cast<double>(m_inputRate))),
+            std::memory_order_relaxed);
+    }
 
     ~SecondaryMirror() override { stop(); }
 
@@ -119,6 +127,12 @@ public:
         if (interleaved.empty()) {
             return;
         }
+        const std::size_t pushedFrames = interleaved.size() / static_cast<std::size_t>(m_channels);
+        if (pushedFrames >= 64) {
+            // Track primary's actual callback burst size (e.g. ~10 ms in Shared mode vs
+            // 40/80/160 ms in Exclusive mode) so the mirror cushion adapts automatically.
+            m_primaryBurstFrames.store(pushedFrames, std::memory_order_relaxed);
+        }
         (void)m_ring.write(interleaved);
     }
 
@@ -129,26 +143,42 @@ public:
         if (frames == 0) {
             return;
         }
-        const int delayMs = std::clamp(m_targetDelayMs.load(std::memory_order_relaxed), 0, 300);
-        const double baseFrames = std::max(64.0, kBaseBufferSeconds * static_cast<double>(m_inputRate));
-        const double targetFrames = baseFrames + (static_cast<double>(delayMs) * 0.001) * m_inputRate;
+        const double inRate = static_cast<double>(m_inputRate);
+        const double burst =
+            std::max<double>(64.0, static_cast<double>(m_primaryBurstFrames.load(std::memory_order_relaxed)));
+        // Safe sawtooth floor: guarantees the trough just before primary's next burst never hits 0,
+        // even when primary runs in 40-160 ms WASAPI Exclusive event mode.
+        const double minFloor = std::max(kMinFloorSeconds * inRate, 0.25 * burst);
+        const double safeAvg = minFloor + 0.5 * burst;
+        // Exact acoustic auto-alignment: W - S_write = primaryBuf - secondaryBuf puts both devices
+        // at 0.0 ms relative offset when primaryBuf >= secondaryBuf + safeAvg.
+        const double autoAlignAvg = std::max(0.0, (m_primaryBufSec - m_secondaryBufSec) * inRate);
+        const double baseAvg = std::max(safeAvg, autoAlignAvg);
+
+        const int delayMs = std::clamp(m_targetDelayMs.load(std::memory_order_relaxed), -50, 300);
+        const double targetAvg = std::max(safeAvg, baseAvg + (static_cast<double>(delayMs) * 0.001) * inRate);
+        const double peakTarget = targetAvg + 0.5 * burst;
         const bool delayChanged = (delayMs != m_lastDelayMs);
         m_lastDelayMs = delayMs;
 
         std::size_t readableFrames = m_ring.readable() / ch;
 
-        // Wait for initial prefill (or re-priming after underrun / large delay increase).
+        // Wait for initial prefill up to the sawtooth peak so the very first burst interval is covered.
         if (!m_primed) {
-            if (static_cast<double>(readableFrames) < targetFrames + 4.0) {
+            if (static_cast<double>(readableFrames) < peakTarget + 4.0) {
                 std::fill(out.begin(), out.end(), 0.0f);
                 return;
             }
-            // Trim excess if primary ran ahead while secondary was starting.
-            const auto excess = static_cast<std::size_t>(
-                std::max(0.0, static_cast<double>(readableFrames) - targetFrames - 4.0));
-            if (excess > 0) {
-                m_ring.skip(excess * ch);
-                readableFrames -= excess;
+            // Only trim genuinely stale backlog (e.g. primary ran ahead during startup), keeping a full
+            // burst of headroom so Exclusive mode never starves on its first cycle.
+            const double trimThreshold = peakTarget + std::max(0.020 * inRate, 0.5 * burst);
+            if (static_cast<double>(readableFrames) > trimThreshold) {
+                const auto excess = static_cast<std::size_t>(
+                    std::max(0.0, static_cast<double>(readableFrames) - peakTarget - 4.0));
+                if (excess > 0) {
+                    m_ring.skip(excess * ch);
+                    readableFrames -= excess;
+                }
             }
             if (!primeHistory()) {
                 std::fill(out.begin(), out.end(), 0.0f);
@@ -162,21 +192,23 @@ public:
             readableFrames = m_ring.readable() / ch;
         }
 
-        // Large excursion guard (e.g. user moved delay slider or OS sleep/wake burst).
-        const double errFrames = static_cast<double>(readableFrames) - targetFrames;
-        const double highLimit =
-            delayChanged ? std::max(0.040 * m_inputRate, 512.0) : std::max(0.180 * m_inputRate, 4096.0);
+        // Large excursion guard (user moved delay slider or OS sleep/wake burst).
+        const double errFrames = static_cast<double>(readableFrames) - targetAvg;
+        const double highLimit = delayChanged ? std::max(0.040 * inRate, burst + 512.0)
+                                              : std::max(0.180 * inRate, 2.5 * burst + 4096.0);
         if (errFrames > highLimit) {
-            const auto drop = static_cast<std::size_t>(std::max(0.0, errFrames));
-            m_ring.skip(drop * ch);
-            readableFrames = m_ring.readable() / ch;
+            // Trim back to the sawtooth peak (never below one primary burst).
+            const auto drop = static_cast<std::size_t>(
+                std::max(0.0, static_cast<double>(readableFrames) - peakTarget - 4.0));
+            if (drop > 0) {
+                m_ring.skip(drop * ch);
+            }
             (void)primeHistory();
             m_frac = 0.0;
             m_filteredErr = 0.0;
             m_integralErr = 0.0;
             m_currentVolume = 0.0;
-            readableFrames = m_ring.readable() / ch;
-        } else if (delayChanged && errFrames < -std::max(0.040 * m_inputRate, 512.0)) {
+        } else if (delayChanged && errFrames < -std::max(0.040 * inRate, 0.5 * burst + 512.0)) {
             // User increased delay significantly: briefly re-prime to reach the new target delay.
             m_primed = false;
             m_currentVolume = 0.0;
@@ -184,15 +216,15 @@ public:
             return;
         }
 
-        // PI clock-drift controller: smooths packet jitter (~0.4 s time constant) and adjusts step
-        // within +/-0.4% (typically +/-50 ppm for real hardware crystals, completely inaudible).
-        m_filteredErr += 0.025 * (errFrames - m_filteredErr);
+        // PI clock-drift controller: slow low-pass averages out Exclusive burst sawtooth ripple while
+        // smoothly locking independent hardware crystals within +/-0.4% (typically +/-50 ppm).
+        m_filteredErr += 0.015 * (errFrames - m_filteredErr);
         const double dt = static_cast<double>(frames) / static_cast<double>(m_outputRate);
-        const double errSec = m_filteredErr / static_cast<double>(m_inputRate);
+        const double errSec = m_filteredErr / inRate;
         m_integralErr = std::clamp(m_integralErr + errSec * 0.12 * dt, -0.0025, 0.0025);
-        const double prop = errSec * 0.25;
+        const double prop = errSec * 0.22;
         const double corr = std::clamp(prop + m_integralErr, -0.004, 0.004);
-        const double nominalRatio = static_cast<double>(m_inputRate) / static_cast<double>(m_outputRate);
+        const double nominalRatio = inRate / static_cast<double>(m_outputRate);
         const double step = nominalRatio * (1.0 + corr);
 
         const double targetVol = std::clamp(m_targetVolume.load(std::memory_order_relaxed), 0.0, 1.0);
@@ -275,10 +307,13 @@ private:
     int m_inputRate = 48000;
     int m_outputRate = 48000;
     int m_channels = 2;
+    double m_primaryBufSec = 0.0;
+    double m_secondaryBufSec = 0.0;
     core::SpscRingBuffer<float> m_ring;
     const std::atomic<double>& m_targetVolume;
     const std::atomic<int>& m_targetDelayMs;
     const std::atomic_bool& m_silent;
+    std::atomic<std::size_t> m_primaryBurstFrames{512};
     std::atomic<std::uint64_t> m_underruns{0};
 
     // Secondary RT thread state only.
@@ -297,7 +332,7 @@ private:
 Player::Player(std::unique_ptr<AudioOutput> output, PlayerOptions options)
     : m_output(std::move(output))
     , m_secondaryVolume(std::clamp(options.secondaryVolume, 0.0, 1.0))
-    , m_secondaryDelayMs(std::clamp(options.secondaryDelayMs, 0, 300))
+    , m_secondaryDelayMs(std::clamp(options.secondaryDelayMs, -50, 300))
     , m_options(std::move(options)) {}
 
 Player::~Player() {
@@ -452,7 +487,10 @@ Result<void> Player::open(const std::filesystem::path& path) {
                                          .channels = format.channels,
                                          .sourceBits = 0,
                                          .sourceIsFloat = true,
-                                         .bufferMilliseconds = m_options.bufferMilliseconds};
+                                         // Request minimum Windows Shared engine period (~10-20 ms) so
+                                         // the secondary device stays aligned with primary without extra
+                                         // driver buffering lag.
+                                         .bufferMilliseconds = 0};
                 };
                 Result<void> secOpened = secOut->open(makeSecOpts(secRate));
                 if (!secOpened && secOpened.error().code == ErrorCode::Unsupported) {
@@ -469,9 +507,12 @@ Result<void> Player::open(const std::filesystem::path& path) {
                     }
                 }
                 if (secOpened) {
-                    m_mirror = std::make_unique<SecondaryMirror>(std::move(secOut), m_outputSampleRate,
-                                                                 secRate, format.channels, m_secondaryVolume,
-                                                                 m_secondaryDelayMs, m_silent);
+                    const double priBufSec = m_output->bufferLatencySeconds();
+                    const double secBufSec = secOut->bufferLatencySeconds();
+                    m_mirror = std::make_unique<SecondaryMirror>(
+                        std::move(secOut), m_outputSampleRate, secRate, format.channels, priBufSec, secBufSec,
+                        m_activeShareMode == ShareMode::Exclusive, m_secondaryVolume, m_secondaryDelayMs,
+                        m_silent);
                 } else {
                     m_secondaryError = secOpened.error().message;
                 }
@@ -818,7 +859,7 @@ void Player::setSecondaryVolume(double gain) {
 }
 
 void Player::setSecondaryDelayMs(int delayMs) {
-    const int clamped = std::clamp(delayMs, 0, 300);
+    const int clamped = std::clamp(delayMs, -50, 300);
     m_options.secondaryDelayMs = clamped;
     m_secondaryDelayMs.store(clamped, std::memory_order_relaxed);
 }

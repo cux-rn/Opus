@@ -101,6 +101,8 @@ public:
     [[nodiscard]] virtual std::string deviceName() const = 0;
     /// Sample format of the open device stream.
     [[nodiscard]] virtual DeviceSampleType sampleType() const { return DeviceSampleType::Float32; }
+    /// Stream buffer duration in seconds (used to auto-align dual-output mirror latency); 0 if unknown.
+    [[nodiscard]] virtual double bufferLatencySeconds() const noexcept { return 0.0; }
 };
 
 } // namespace opus::audio

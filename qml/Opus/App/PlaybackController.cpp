@@ -571,8 +571,9 @@ QVariantList buildSignalPath(const QString& formatText, bool hdcdActive, audio::
     addNode("output", outDetail, !exclusive);
     if (!secondaryDeviceName.isEmpty()) {
         QString mirrorDetail = QStringLiteral("WASAPI Shared (Mirrored) · ") + secondaryDeviceName;
-        if (secondaryDelayMs > 0) {
-            mirrorDetail += QStringLiteral(" · +%1 ms").arg(secondaryDelayMs);
+        if (secondaryDelayMs != 0) {
+            const QString sign = secondaryDelayMs > 0 ? QStringLiteral("+") : QStringLiteral("−");
+            mirrorDetail += QStringLiteral(" · %1%2 ms").arg(sign).arg(std::abs(secondaryDelayMs));
         }
         addNode("dualoutput", mirrorDetail, true);
     }
@@ -1058,7 +1059,7 @@ public:
                        bool reopen = true) {
         m_secondaryDeviceId = secondaryDeviceId;
         m_secondaryGain = std::clamp(secondaryGain, 0.0, 1.0);
-        m_secondaryDelayMs = std::clamp(secondaryDelayMs, 0, 300);
+        m_secondaryDelayMs = std::clamp(secondaryDelayMs, -50, 300);
         if (!m_player) {
             return;
         }
@@ -1078,7 +1079,7 @@ public:
     }
 
     void setSecondaryDelayMs(int secondaryDelayMs) {
-        m_secondaryDelayMs = std::clamp(secondaryDelayMs, 0, 300);
+        m_secondaryDelayMs = std::clamp(secondaryDelayMs, -50, 300);
         if (m_player) {
             m_player->setSecondaryDelayMs(m_secondaryDelayMs);
         }
@@ -1703,7 +1704,7 @@ PlaybackController::PlaybackController(QObject* parent)
         m_secondaryVolume =
             std::clamp(settings.value(QStringLiteral("playback/secondaryVolume"), 1.0).toDouble(), 0.0, 1.0);
         m_secondaryDelayMs =
-            std::clamp(settings.value(QStringLiteral("playback/secondaryDelayMs"), 0).toInt(), 0, 300);
+            std::clamp(settings.value(QStringLiteral("playback/secondaryDelayMs"), 0).toInt(), -50, 300);
         const QString rg =
             settings.value(QStringLiteral("dsp/replayGainMode"), QStringLiteral("off")).toString();
         m_replayGainMode =
@@ -3253,7 +3254,7 @@ void PlaybackController::setSecondaryVolume(double volume) {
 }
 
 void PlaybackController::setSecondaryDelayMs(int delayMs) {
-    const int clamped = std::clamp(delayMs, 0, 300);
+    const int clamped = std::clamp(delayMs, -50, 300);
     if (clamped == m_secondaryDelayMs) {
         return;
     }

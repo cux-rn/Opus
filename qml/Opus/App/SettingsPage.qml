@@ -1188,7 +1188,7 @@ Item {
                                 }
                             }
 
-                            // Acoustic / Bluetooth delay compensation (0..300 ms)
+                            // Acoustic / Bluetooth delay compensation (-50..+300 ms, 1 ms fine steps)
                             Item {
                                 width: parent.width
                                 height: 32
@@ -1204,22 +1204,24 @@ Item {
                                 Row {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    spacing: Theme.spacing.s12
+                                    spacing: Theme.spacing.s8
 
                                     Slider {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 160
-                                        value: PlaybackController.secondaryDelayMs / 300.0
+                                        value: (PlaybackController.secondaryDelayMs + 50) / 350.0
                                         accessibleName: qsTr("Secondary output delay compensation")
-                                        onMoved: v => PlaybackController.secondaryDelayMs = Math.round(v * 60) * 5
-                                        onCommitted: v => PlaybackController.secondaryDelayMs = Math.round(v * 60) * 5
+                                        onMoved: v => PlaybackController.secondaryDelayMs = Math.round(v * 350) - 50
+                                        onCommitted: v => PlaybackController.secondaryDelayMs = Math.round(v * 350) - 50
                                     }
 
                                     Label {
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: 44
+                                        width: 54
                                         horizontalAlignment: Text.AlignRight
-                                        text: qsTr("%1 ms").arg(PlaybackController.secondaryDelayMs)
+                                        text: PlaybackController.secondaryDelayMs > 0
+                                            ? "+" + qsTr("%1 ms").arg(PlaybackController.secondaryDelayMs)
+                                            : qsTr("%1 ms").arg(PlaybackController.secondaryDelayMs)
                                         textStyle: Theme.typography.captionStrong
                                         color: Theme.color.labelSecondary
                                     }

@@ -161,6 +161,11 @@ public:
     [[nodiscard]] OutputPosition position() const override;
     [[nodiscard]] std::string deviceName() const override { return m_deviceName; }
     [[nodiscard]] DeviceSampleType sampleType() const override { return m_type; }
+    [[nodiscard]] double bufferLatencySeconds() const noexcept override {
+        return (m_sampleRate > 0 && m_bufferFrames > 0)
+                   ? static_cast<double>(m_bufferFrames) / static_cast<double>(m_sampleRate)
+                   : 0.0;
+    }
 
 private:
     Result<void> activate();

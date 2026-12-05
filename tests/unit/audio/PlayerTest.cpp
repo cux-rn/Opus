@@ -964,5 +964,66 @@ TEST(PlayerTest, DualOutputFailureDoesNotBreakPrimaryPlayback) {
     player.stop();
 }
 
+TEST(PlayerTest, DualOutputSurvivesLargeExclusivePrimaryBurstsWithoutStuttering) {
+    const auto path = std::filesystem::temp_directory_path() / "opus_dual_output_exclusive_burst.wav";
+    // 2.5 seconds of stereo 44.1 kHz test signal.
+    test::writeToneWav(path, 0, kToneRate * 5 / 2, kToneRate);
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(p, ec);
+        }
+    } cleanup{path};
+
+    auto primaryOwned = std::make_unique<ManualOutput>("Exclusive DAC");
+    ManualOutput* primary = primaryOwned.get();
+    ManualOutput* secondary = nullptr;
+
+    PlayerOptions opts;
+    opts.mode = ShareMode::Exclusive;
+    opts.deviceId = "dev-exclusive-headphones";
+    opts.secondaryDeviceId = "dev-shared-speakers";
+    opts.bufferMilliseconds = 40;
+    opts.secondaryVolume = 1.0;
+    opts.secondaryDelayMs = 0;
+
+    Player player(std::move(primaryOwned), opts);
+    player.setSecondaryOutputFactory([&] {
+        auto out = std::make_unique<ManualOutput>("Shared Speakers");
+        secondary = out.get();
+        return out;
+    });
+
+    ASSERT_TRUE(player.open(path));
+    ASSERT_TRUE(player.secondaryOutputActive());
+    ASSERT_TRUE(player.play());
+
+    std::vector<float> priBuf;
+    std::vector<float> secBuf;
+    // Simulate WASAPI Exclusive 40 ms bursts (1764 frames per primary wake) paired with
+    // WASAPI Shared 10 ms callbacks (4 x 441 frames per secondary wake) for ~2.0 s.
+    for (int burst = 0; burst < 50; ++burst) {
+        primary->pull(1764, priBuf);
+        for (int sub = 0; sub < 4; ++sub) {
+            secondary->pull(441, secBuf);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    player.stop();
+
+    EXPECT_EQ(player.underruns(), 0u);
+    EXPECT_EQ(player.secondaryUnderruns(), 0u);
+
+    // Steady-state second half of secondary must carry full uninterrupted signal (no silent gaps).
+    double tailSq = 0.0;
+    const std::size_t tailStart = secBuf.size() / 2;
+    for (std::size_t i = tailStart; i < secBuf.size(); ++i) {
+        tailSq += static_cast<double>(secBuf[i]) * static_cast<double>(secBuf[i]);
+    }
+    const double tailRms = std::sqrt(tailSq / static_cast<double>(secBuf.size() - tailStart));
+    EXPECT_GT(tailRms, 0.15);
+}
+
 } // namespace
 } // namespace opus::audio
