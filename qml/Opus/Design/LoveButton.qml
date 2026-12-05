@@ -43,13 +43,24 @@ Item {
         target: 1.0
     }
 
+    Spring {
+        id: pressScale
+        spec: Motion.snappy
+        target: area.pressed ? 0.90 : 1.0
+    }
+
     Rectangle {
         anchors.fill: parent
         radius: width / 2
+        scale: pressScale.value
         color: control.hovered ? control.hoverColor : "transparent"
 
         Behavior on color {
-            ColorAnimation { duration: Motion.durationMicro; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            ColorAnimation {
+                duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
         }
 
         Icon {
@@ -58,6 +69,14 @@ Item {
             size: control.iconSize
             scale: bounce.value
             color: control.loved ? Theme.color.accent : control.iconColor
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
         }
     }
 

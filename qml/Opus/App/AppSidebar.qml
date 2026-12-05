@@ -287,13 +287,32 @@ Rectangle {
                 }
             }
 
-            // Inline new-playlist input (no modal dialog interruption)
+            // Inline new-playlist input (smooth height + opacity reveal, no modal dialog interruption)
             Rectangle {
+                id: newPlaylistBox
+                readonly property bool shown: !sidebar.compact && sidebar.creatingPlaylist
                 width: parent.width
-                height: 32
-                visible: !sidebar.compact && sidebar.creatingPlaylist
+                height: shown ? 32 : 0
+                opacity: shown ? 1.0 : 0.0
+                visible: height > 0.5
+                clip: true
                 radius: Theme.radius.r8
                 color: Theme.color.surfaceSunken
+
+                Behavior on height {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
+                }
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
+                }
 
                 TextInput {
                     id: newPlaylistInput

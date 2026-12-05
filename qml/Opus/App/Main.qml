@@ -459,7 +459,7 @@ Window {
                     && sidebar.current !== "radio" && LibraryModel.ready && LibraryModel.totalCount === 0
 
                 anchors.fill: parent
-                active: shown
+                active: shown || opacity > 0.01
                 source: "EmptyLibrary.qml"
                 opacity: shown ? 1 : 0
                 visible: opacity > 0.01
@@ -739,10 +739,17 @@ Window {
             Loader {
                 id: galleryLoader
                 anchors.fill: parent
-                active: root.showGallery
+                active: root.showGallery || opacity > 0.01
                 source: "Gallery.qml"
                 opacity: root.showGallery ? 1 : 0
                 visible: opacity > 0.01
+                transform: Translate { y: Motion.reduceMotion ? 0 : galleryRise.value * 10 }
+
+                Spring {
+                    id: galleryRise
+                    spec: Motion.smooth
+                    target: root.showGallery ? 0 : 1
+                }
 
                 Binding {
                     target: galleryLoader.item
@@ -1561,8 +1568,25 @@ Window {
         }
 
         Loader {
+            id: windowDropOverlay
             anchors.fill: parent
-            active: windowDrop.containsDrag
+            active: windowDrop.containsDrag || opacity > 0.01
+            opacity: windowDrop.containsDrag ? 1.0 : 0.0
+            visible: opacity > 0.01
+
+            Spring {
+                id: dropCardPop
+                spec: Motion.snappy
+                target: windowDrop.containsDrag ? 1 : 0
+            }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : (windowDrop.containsDrag ? Motion.durationShort : Motion.durationMicro)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: windowDrop.containsDrag ? Motion.easeStandard : Motion.easeExit
+                }
+            }
 
             sourceComponent: Rectangle {
                 anchors.fill: parent
@@ -1576,6 +1600,7 @@ Window {
                     color: Theme.color.surfaceRaised
                     border.width: 2
                     border.color: Theme.color.accent
+                    scale: Motion.reduceMotion ? 1.0 : (0.94 + 0.06 * dropCardPop.value)
 
                     Column {
                         id: dropHintCol

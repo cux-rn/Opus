@@ -19,8 +19,24 @@ Item {
 
     signal closed()
 
-    visible: open
-    focus: open
+    opacity: studio.open ? 1.0 : 0.0
+    visible: opacity > 0.005 || studioAppear.value > 0.005
+    enabled: studio.open
+    focus: studio.open
+
+    Spring {
+        id: studioAppear
+        spec: Motion.snappy
+        target: studio.open ? 1 : 0
+    }
+
+    Behavior on opacity {
+        NumberAnimation {
+            duration: Motion.reduceMotion ? 0 : (studio.open ? Motion.durationShort : Motion.durationMicro)
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: studio.open ? Motion.easeStandard : Motion.easeExit
+        }
+    }
 
     onOpenChanged: {
         if (open) {
@@ -126,6 +142,8 @@ Item {
         color: Theme.darkPalette.surfaceRaised
         border.width: 1
         border.color: Theme.darkPalette.separator
+        scale: Motion.reduceMotion ? 1.0 : (0.95 + 0.05 * studioAppear.value)
+        transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - studioAppear.value) * 12 }
 
         MouseArea {
             anchors.fill: parent
@@ -246,7 +264,9 @@ Item {
                 // Mode A: Tap-to-Sync interactive list
                 ListView {
                     id: tapList
-                    visible: !studio.editTextMode
+                    opacity: studio.editTextMode ? 0.0 : 1.0
+                    visible: opacity > 0.01
+                    enabled: !studio.editTextMode
                     anchors.fill: parent
                     anchors.margins: Theme.spacing.s8
                     model: studio.draftLines
@@ -254,6 +274,14 @@ Item {
                     clip: true
                     currentIndex: studio.activeRow
                     highlightMoveDuration: Motion.reduceMotion ? 0 : 120
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Motion.easeStandard
+                        }
+                    }
 
                     Label {
                         anchors.centerIn: parent
@@ -371,12 +399,22 @@ Item {
                 // Mode B: Raw LRC / plain text editor
                 Flickable {
                     id: editorFlick
-                    visible: studio.editTextMode
+                    opacity: studio.editTextMode ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    enabled: studio.editTextMode
                     anchors.fill: parent
                     anchors.margins: Theme.spacing.s12
                     contentWidth: width
                     contentHeight: Math.max(height, rawEditor.contentHeight + Theme.spacing.s24)
                     clip: true
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Motion.easeStandard
+                        }
+                    }
 
                     TextEdit {
                         id: rawEditor

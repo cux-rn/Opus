@@ -149,18 +149,29 @@ Window {
 
             // Cover art: click raises the main window.
             Item {
+                id: miniCover
                 width: 56
                 height: 56
                 anchors.verticalCenter: parent.verticalCenter
+                scale: miniCoverScale.value
+
+                Spring {
+                    id: miniCoverScale
+                    spec: Motion.snappy
+                    target: miniCoverArea.pressed ? 0.94 : (miniCoverArea.containsMouse ? 1.04 : 1.0)
+                }
 
                 Artwork {
                     anchors.fill: parent
                     source: PlaybackController.artwork
                     radius: Theme.radius.r8
+                    crossfade: true
                 }
 
                 MouseArea {
+                    id: miniCoverArea
                     anchors.fill: parent
+                    hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: AppSettings.requestRestoreMainWindow()
                 }
@@ -250,23 +261,36 @@ Window {
                     accessibleName: qsTr("Next")
                     onClicked: PlaybackController.next()
                 }
-                IconButton {
+                LoveButton {
                     width: 28
                     height: 28
                     iconSize: 15
-                    iconName: mini.isLoved ? "heartFilled" : "heart"
-                    iconColor: mini.isLoved ? Theme.color.accent : Theme.color.labelSecondary
+                    loved: mini.isLoved
+                    iconColor: Theme.color.labelSecondary
                     enabled: PlaybackController.hasTrack
-                    accessibleName: mini.isLoved ? qsTr("Unlove") : qsTr("Love")
-                    onClicked: UserLibrary.toggleLove(PlaybackController.currentPath)
+                    onToggled: UserLibrary.toggleLove(PlaybackController.currentPath)
                 }
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: opLbl.implicitWidth + Theme.spacing.s8
                     height: 22
                     radius: height / 2
+                    scale: opChipScale.value
                     color: mini.idleOpacity < 0.99 ? Theme.color.fillSelected
                         : opArea.containsMouse ? Theme.color.fillHover : "transparent"
+
+                    Spring {
+                        id: opChipScale
+                        spec: Motion.snappy
+                        target: opArea.pressed ? 0.93 : 1.0
+                    }
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Motion.easeStandard
+                        }
+                    }
 
                     Label {
                         id: opLbl
@@ -328,7 +352,11 @@ Window {
                 color: Theme.color.fillTrack
 
                 Behavior on height {
-                    NumberAnimation { duration: Motion.durationMicro }
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
                 }
 
                 Rectangle {

@@ -12,6 +12,35 @@ Item {
     /// 0 = Internet Radio, 1 = Podcasts (RSS), 2 = Network Libraries (Subsonic / Jellyfin / WebDAV),
     /// 3 = Online Music Search (powered by enabled searchTracks plugins)
     property int activeTab: 0
+    property real tabOpacity: 1.0
+    property real tabSlideY: 0.0
+
+    ParallelAnimation {
+        id: tabSwitchAnim
+        NumberAnimation {
+            target: page
+            property: "tabOpacity"
+            from: 0.0
+            to: 1.0
+            duration: 200
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+        NumberAnimation {
+            target: page
+            property: "tabSlideY"
+            from: 6.0
+            to: 0.0
+            duration: 220
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+    }
+
+    onActiveTabChanged: {
+        if (page.visible && !Motion.reduceMotion)
+            tabSwitchAnim.restart();
+    }
     /// 0 = subsonic, 1 = jellyfin, 2 = webdav
     property int netKindIndex: 0
     readonly property string netKindCode: netKindIndex === 1 ? "jellyfin" : netKindIndex === 2 ? "webdav" : "subsonic"
@@ -174,6 +203,8 @@ Item {
                 visible: page.activeTab === 0
                 width: parent.width
                 spacing: Theme.spacing.s24
+                opacity: page.tabOpacity
+                transform: Translate { y: page.tabSlideY }
 
                 // Tune in / Add station card
                 Rectangle {
@@ -467,6 +498,8 @@ Item {
                 visible: page.activeTab === 1
                 width: parent.width
                 spacing: Theme.spacing.s24
+                opacity: page.tabOpacity
+                transform: Translate { y: page.tabSlideY }
 
                 // Load / Subscribe podcast RSS card
                 Rectangle {
@@ -843,6 +876,8 @@ Item {
                 visible: page.activeTab === 2
                 width: parent.width
                 spacing: Theme.spacing.s24
+                opacity: page.tabOpacity
+                transform: Translate { y: page.tabSlideY }
 
                 // Connect / Save server card
                 Rectangle {
@@ -1292,6 +1327,8 @@ Item {
                 visible: page.activeTab === 3
                 width: parent.width
                 spacing: Theme.spacing.s16
+                opacity: page.tabOpacity
+                transform: Translate { y: page.tabSlideY }
 
                 Rectangle {
                     width: parent.width

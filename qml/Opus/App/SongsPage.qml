@@ -134,6 +134,31 @@ Item {
         return qsTr("%1 s").arg(Math.round(seconds));
     }
 
+    property real scopeOpacity: 1.0
+    property real scopeSlideY: 0.0
+
+    ParallelAnimation {
+        id: scopeSwitchAnim
+        NumberAnimation {
+            target: page
+            property: "scopeOpacity"
+            from: 0.0
+            to: 1.0
+            duration: 200
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+        NumberAnimation {
+            target: page
+            property: "scopeSlideY"
+            from: 6.0
+            to: 0.0
+            duration: 220
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+    }
+
     onTitleChanged: {
         renamingPlaylist = false;
         savingView = false;
@@ -143,6 +168,8 @@ Item {
         historyExportStatus = "";
         osuExportNotice = "";
         osuExportNoticeError = false;
+        if (page.visible && !Motion.reduceMotion)
+            scopeSwitchAnim.restart();
     }
 
     function suggestedViewName(): string {
@@ -185,6 +212,8 @@ Item {
         y: Theme.spacing.s24
         width: page.width - 2 * Theme.spacing.s32
         spacing: Theme.spacing.s4
+        opacity: page.scopeOpacity
+        transform: Translate { y: page.scopeSlideY }
 
         Item {
             width: parent.width
@@ -436,7 +465,9 @@ Item {
             }
 
             Rectangle {
-                visible: page.headerFeedbackText !== ""
+                id: headerFeedbackPill
+                opacity: page.headerFeedbackText !== "" ? 1.0 : 0.0
+                visible: opacity > 0.01
                 anchors.left: countLabel.right
                 anchors.leftMargin: Theme.spacing.s8
                 anchors.verticalCenter: parent.verticalCenter
@@ -444,6 +475,14 @@ Item {
                 height: 20
                 radius: 10
                 color: Theme.color.fillSelected
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
+                }
 
                 Label {
                     id: feedbackPillLbl
@@ -1220,6 +1259,8 @@ Item {
         anchors.rightMargin: Theme.spacing.s16
         anchors.bottom: parent.bottom
         bottomMargin: page.bottomInset
+        opacity: page.scopeOpacity
+        transform: Translate { y: page.scopeSlideY }
         model: page.listActive ? LibraryModel : null
         currentIndex: -1
         activeFocusOnTab: true

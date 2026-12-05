@@ -455,6 +455,7 @@ Item {
 
                         readonly property int currentStars: UserLibrary.revision >= 0
                             ? UserLibrary.trackRating(String(panel.info.rawPath ?? "")) : 0
+                        property int hoveredStar: 0
 
                         Repeater {
                             model: 5
@@ -463,25 +464,53 @@ Item {
                                 id: starCell
                                 required property int index
                                 readonly property int starNumber: index + 1
-                                readonly property bool filled: starNumber <= ratingRow.currentStars
+                                readonly property bool previewFilled: ratingRow.hoveredStar > 0
+                                    ? (starNumber <= ratingRow.hoveredStar)
+                                    : (starNumber <= ratingRow.currentStars)
 
                                 width: 22
                                 height: 22
 
+                                Spring {
+                                    id: starBounce
+                                    spec: Motion.bouncy
+                                    target: starArea.pressed ? 0.88 : (starArea.containsMouse ? 1.12 : 1.0)
+                                }
+
                                 Label {
                                     anchors.centerIn: parent
-                                    text: starCell.filled ? "★" : "☆"
+                                    text: starCell.previewFilled ? "★" : "☆"
                                     textStyle: Theme.typography.title2
-                                    color: starCell.filled ? Theme.color.accent : Theme.color.labelTertiary
+                                    scale: starBounce.value
+                                    color: starCell.previewFilled ? Theme.color.accent : Theme.color.labelTertiary
+
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                            easing.type: Easing.BezierSpline
+                                            easing.bezierCurve: Motion.easeStandard
+                                        }
+                                    }
                                 }
 
                                 MouseArea {
+                                    id: starArea
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: ratingRow.hoveredStar = starCell.starNumber
+                                    onExited: {
+                                        if (ratingRow.hoveredStar === starCell.starNumber)
+                                            ratingRow.hoveredStar = 0;
+                                    }
                                     onClicked: {
                                         const path = String(panel.info.rawPath ?? "");
                                         const next = starCell.starNumber === ratingRow.currentStars
                                             ? 0 : starCell.starNumber;
+                                        if (next > 0 && !Motion.reduceMotion) {
+                                            starBounce.snap(1.28);
+                                            starBounce.target = 1.0;
+                                        }
                                         UserLibrary.setTrackRating(path, next);
                                     }
                                 }

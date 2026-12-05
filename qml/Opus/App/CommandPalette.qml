@@ -667,6 +667,14 @@ Item {
                         color: selected ? Theme.color.fillSelected
                             : rowArea.containsMouse ? Theme.color.fillHover : "transparent"
 
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Motion.easeStandard
+                            }
+                        }
+
                         Artwork {
                             id: songThumb
                             visible: rowItem.modelData.kind === "song"

@@ -71,6 +71,14 @@ Item {
         anchors.rightMargin: Theme.spacing.s2
         width: thumbArea.containsMouse || thumbArea.pressed ? 8 : 5
         radius: width / 2
+
+        Behavior on width {
+            NumberAnimation {
+                duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
+        }
         height: Math.max(32, view.height * span)
         y: view.contentHeight > view.height
            ? (view.contentY - view.originY) / (view.contentHeight - view.height) * (view.height - height)
@@ -80,7 +88,11 @@ Item {
         opacity: shown || thumbArea.containsMouse || thumbArea.pressed ? 1 : 0
 
         Behavior on opacity {
-            NumberAnimation { duration: Motion.durationShort; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            NumberAnimation {
+                duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
         }
 
         Timer {

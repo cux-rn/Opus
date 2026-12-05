@@ -204,9 +204,19 @@ Item {
         LoveButton {
             id: loveButton
             anchors.verticalCenter: parent.verticalCenter
-            visible: row.showActions && (row.loved || row.hovered)
+            visible: row.showActions
+            opacity: (row.loved || row.hovered) ? 1.0 : 0.0
+            enabled: opacity > 0.5
             loved: row.loved
             onToggled: row.loveToggled()
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
         }
 
         IconButton {
@@ -215,13 +225,23 @@ Item {
             width: 32
             height: 32
             iconSize: 16
-            visible: row.showActions && row.hovered
+            visible: row.showActions
+            opacity: row.hovered ? 1.0 : 0.0
+            enabled: opacity > 0.5
             iconName: "more"
             iconColor: Theme.color.labelSecondary
             accessibleName: qsTr("More actions")
             onClicked: {
                 const pt = moreButton.mapToItem(row, moreButton.width / 2, moreButton.height);
                 row.menuRequested(pt.x, pt.y);
+            }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
             }
         }
 

@@ -1373,7 +1373,7 @@ Item {
             }
         }
 
-        // Main content area (fades away completely in Cinema Mode or Beat Orb Stage)
+            // Main content area (fades and gently recedes in Cinema Mode or Beat Orb Stage)
         Item {
             id: body
             anchors.top: topBar.bottom
@@ -1383,9 +1383,15 @@ Item {
             opacity: overlay.immersiveStage ? 0.0 : 1.0
             enabled: !overlay.immersiveStage
             visible: opacity > 0.01
+            transformOrigin: Item.Center
+            scale: Motion.reduceMotion ? 1.0 : (0.97 + 0.03 * body.opacity)
 
             Behavior on opacity {
-                NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
             }
 
             // 1 = split layout (cover left 44%, lyrics right 56%), 0 = centered cover (no lyrics or collapsed).
@@ -1398,7 +1404,11 @@ Item {
             // Left (or centered) cover & controls pane
             Item {
                 id: leftPane
-                visible: !overlay.showOnlyLyrics
+                opacity: overlay.showOnlyLyrics ? 0.0 : 1.0
+                visible: opacity > 0.01
+                enabled: !overlay.showOnlyLyrics
+                transformOrigin: Item.Center
+                scale: Motion.reduceMotion ? 1.0 : (0.96 + 0.04 * leftPane.opacity)
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 x: 0
@@ -1407,6 +1417,14 @@ Item {
                     x: overlay.wide
                         ? Math.round((1.0 - lyricsSplit.value) * (body.width - leftPane.width) / 2)
                         : 0
+                }
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : (overlay.showOnlyLyrics ? Motion.durationShort : Motion.durationMedium)
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: overlay.showOnlyLyrics ? Motion.easeExit : Motion.easeStandard
+                    }
                 }
 
                 Column {
@@ -1443,12 +1461,23 @@ Item {
                         // gallery shadow, framed by a razor-thin audio-reactive liquid-glass wave filament.
                         Item {
                             id: squareCoverRoot
+                            readonly property bool shown: overlay.squareCover || (overlay.extensionCover && extensionCoverLoader.status === Loader.Error)
                             anchors.fill: parent
-                            visible: overlay.squareCover || (overlay.extensionCover && extensionCoverLoader.status === Loader.Error)
+                            opacity: shown ? 1.0 : 0.0
+                            visible: opacity > 0.01
+                            enabled: shown
                             transformOrigin: Item.Center
                             scale: Motion.reduceMotion
                                 ? 1.0
-                                : (artPlayScale.value * (1.0 + stage.squareBeatPulse * 0.004 + stage.squareImpact * 0.0035))
+                                : (artPlayScale.value * (0.94 + 0.06 * squareCoverRoot.opacity) * (1.0 + stage.squareBeatPulse * 0.004 + stage.squareImpact * 0.0035))
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
 
                             // Soft padded dark elevation shadow beneath the album sleeve (never puffs or bloats)
                             Item {
@@ -1543,8 +1572,20 @@ Item {
                         BeatOrb {
                             id: orbCoverItem
                             anchors.fill: parent
-                            visible: overlay.orbCover
-                            active: overlay.visible && !overlay.immersiveStage && overlay.orbCover
+                            opacity: overlay.orbCover ? 1.0 : 0.0
+                            visible: opacity > 0.01
+                            enabled: overlay.orbCover
+                            transformOrigin: Item.Center
+                            scale: Motion.reduceMotion ? 1.0 : (0.93 + 0.07 * orbCoverItem.opacity)
+                            active: overlay.visible && !overlay.immersiveStage && visible
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
                             source: PlaybackController.artwork
                             trackPositionMs: stage.smoothPosition * 1000.0
                             timingPoints: PlaybackController.beatTimingPoints
@@ -1578,8 +1619,20 @@ Item {
                         VinylTurntable {
                             id: vinylCoverItem
                             anchors.fill: parent
-                            visible: overlay.vinylCover
-                            active: overlay.visible && !overlay.immersiveStage && overlay.vinylCover
+                            opacity: overlay.vinylCover ? 1.0 : 0.0
+                            visible: opacity > 0.01
+                            enabled: overlay.vinylCover
+                            transformOrigin: Item.Center
+                            scale: Motion.reduceMotion ? 1.0 : (0.93 + 0.07 * vinylCoverItem.opacity)
+                            active: overlay.visible && !overlay.immersiveStage && visible
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
                             source: PlaybackController.artwork
                             accentColor: overlay.stageAccent
                             playing: PlaybackController.playing
@@ -1599,8 +1652,20 @@ Item {
                         PrismShaderCover {
                             id: prismCoverItem
                             anchors.fill: parent
-                            visible: overlay.prismCover
-                            active: overlay.visible && !overlay.immersiveStage && overlay.prismCover
+                            opacity: overlay.prismCover ? 1.0 : 0.0
+                            visible: opacity > 0.01
+                            enabled: overlay.prismCover
+                            transformOrigin: Item.Center
+                            scale: Motion.reduceMotion ? 1.0 : (0.93 + 0.07 * prismCoverItem.opacity)
+                            active: overlay.visible && !overlay.immersiveStage && visible
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
                             source: PlaybackController.artwork
                             accentColor: overlay.stageAccent
                             playing: PlaybackController.playing
@@ -1626,9 +1691,21 @@ Item {
                         Loader {
                             id: extensionCoverLoader
                             anchors.fill: parent
-                            active: overlay.extensionCover
-                            visible: active && status === Loader.Ready
+                            active: overlay.extensionCover || opacity > 0.01
+                            opacity: (overlay.extensionCover && status === Loader.Ready) ? 1.0 : 0.0
+                            visible: opacity > 0.01
+                            enabled: overlay.extensionCover
+                            transformOrigin: Item.Center
+                            scale: Motion.reduceMotion ? 1.0 : (0.93 + 0.07 * extensionCoverLoader.opacity)
                             source: active ? String(overlay.activeCoverEntry.qmlSource ?? "") : ""
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationMedium
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
 
                             Binding { target: extensionCoverLoader.item; property: "source"; value: PlaybackController.artwork; when: extensionCoverLoader.item !== null && ("source" in extensionCoverLoader.item) }
                             Binding { target: extensionCoverLoader.item; property: "accentColor"; value: overlay.stageAccent; when: extensionCoverLoader.item !== null && ("accentColor" in extensionCoverLoader.item) }
@@ -1734,7 +1811,8 @@ Item {
                             }
                             Rectangle {
                                 id: copiedBadge
-                                visible: overlay.titleCopied
+                                opacity: overlay.titleCopied ? 1.0 : 0.0
+                                visible: opacity > 0.01
                                 anchors.right: titleActionRow.left
                                 anchors.rightMargin: Theme.spacing.s8
                                 anchors.verticalCenter: parent.verticalCenter
@@ -1742,6 +1820,15 @@ Item {
                                 height: 22
                                 radius: height / 2
                                 color: Theme.darkPalette.success
+                                scale: Motion.reduceMotion ? 1.0 : (0.88 + 0.12 * copiedBadge.opacity)
+
+                                Behavior on opacity {
+                                    NumberAnimation {
+                                        duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                                        easing.type: Easing.BezierSpline
+                                        easing.bezierCurve: Motion.easeStandard
+                                    }
+                                }
 
                                 Label {
                                     id: copiedBadgeLbl
@@ -2232,8 +2319,16 @@ Item {
                             height: 56
                             radius: width / 2
                             color: Theme.darkPalette.surfaceSunken
+                            scale: playRingScale.value
+
+                            Spring {
+                                id: playRingScale
+                                spec: Motion.snappy
+                                target: mainPlayBtn.pressed ? 0.92 : 1.0
+                            }
 
                             IconButton {
+                                id: mainPlayBtn
                                 anchors.centerIn: parent
                                 width: 56
                                 height: 56
@@ -2428,13 +2523,30 @@ Item {
         }
 
         Rectangle {
+            id: lrcDropBanner
             anchors.fill: parent
             anchors.margins: Theme.spacing.s24
-            visible: lrcDrop.containsDrag
+            opacity: lrcDrop.containsDrag ? 1.0 : 0.0
+            visible: opacity > 0.01
             radius: Theme.radius.r20
             color: Qt.rgba(0, 0, 0, 0.55)
             border.width: 2
             border.color: Theme.darkPalette.accent
+            scale: Motion.reduceMotion ? 1.0 : (0.96 + 0.04 * lrcDropPop.value)
+
+            Spring {
+                id: lrcDropPop
+                spec: Motion.snappy
+                target: lrcDrop.containsDrag ? 1 : 0
+            }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : (lrcDrop.containsDrag ? Motion.durationShort : Motion.durationMicro)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: lrcDrop.containsDrag ? Motion.easeStandard : Motion.easeExit
+                }
+            }
 
             Label {
                 anchors.centerIn: parent
@@ -5346,7 +5458,11 @@ Item {
 
                 // Compact floating chart difficulty picker list above the pill
                 Rectangle {
-                    visible: overlay.chartPickerOpen && orbChartNotes.chartCount > 1
+                    id: chartPickerCard
+                    readonly property bool shown: overlay.chartPickerOpen && orbChartNotes.chartCount > 1
+                    opacity: shown ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    enabled: shown
                     anchors.left: parent.left
                     anchors.bottom: chartDiffPill.top
                     anchors.bottomMargin: Theme.spacing.s8
@@ -5356,6 +5472,23 @@ Item {
                     color: Qt.rgba(0.08, 0.09, 0.13, 0.94)
                     border.width: 1
                     border.color: Theme.darkPalette.hairline
+                    transformOrigin: Item.BottomLeft
+                    scale: Motion.reduceMotion ? 1.0 : (0.94 + 0.06 * chartPickerPop.value)
+                    transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - chartPickerPop.value) * 8 }
+
+                    Spring {
+                        id: chartPickerPop
+                        spec: Motion.snappy
+                        target: chartPickerCard.shown ? 1 : 0
+                    }
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Motion.reduceMotion ? 0 : (chartPickerCard.shown ? Motion.durationShort : Motion.durationMicro)
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: chartPickerCard.shown ? Motion.easeStandard : Motion.easeExit
+                        }
+                    }
 
                     Flickable {
                         anchors.fill: parent
@@ -5951,6 +6084,7 @@ Item {
                             width: 34
                             height: 34
                             radius: 17
+                            scale: orbPlayScale.value
                             color: orbPlayArea.pressed
                                 ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
                                 : orbPlayArea.containsMouse
@@ -5960,6 +6094,27 @@ Item {
                             border.color: orbPlayArea.containsMouse
                                 ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.65)
                                 : Qt.rgba(1, 1, 1, 0.22)
+
+                            Spring {
+                                id: orbPlayScale
+                                spec: Motion.snappy
+                                target: orbPlayArea.pressed ? 0.91 : (orbPlayArea.containsMouse ? 1.04 : 1.0)
+                            }
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
 
                             Icon {
                                 anchors.centerIn: parent
@@ -6135,6 +6290,14 @@ Item {
                         radius: height / 2
                         color: Qt.rgba(1, 1, 1, 0.18)
 
+                        Behavior on height {
+                            NumberAnimation {
+                                duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Motion.easeStandard
+                            }
+                        }
+
                         Rectangle {
                             width: parent.width * orbWaveScrub.progress
                             height: parent.height
@@ -6153,11 +6316,22 @@ Item {
                         radius: 1
                         color: "#FFFFFF"
                         opacity: 0.92
+
+                        Behavior on height {
+                            NumberAnimation {
+                                duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Motion.easeStandard
+                            }
+                        }
                     }
 
                     // Floating liquid-glass hover timestamp pill right above cursor
                     Rectangle {
-                        visible: orbWaveScrub.hovering && PlaybackController.duration > 0
+                        id: orbHoverTimePill
+                        readonly property bool shown: orbWaveScrub.hovering && PlaybackController.duration > 0
+                        opacity: shown ? 1.0 : 0.0
+                        visible: opacity > 0.01
                         x: Math.max(0, Math.min(orbWaveScrub.width - width, orbScrubArea.mouseX - width * 0.5))
                         y: -30
                         width: hoverTimeText.implicitWidth + 14
@@ -6166,6 +6340,15 @@ Item {
                         color: Qt.rgba(14 / 255, 16 / 255, 24 / 255, 0.88)
                         border.width: 1
                         border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.50)
+                        transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - orbHoverTimePill.opacity) * 4 }
+
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Motion.easeStandard
+                            }
+                        }
 
                         Label {
                             id: hoverTimeText

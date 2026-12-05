@@ -16,10 +16,14 @@ Rectangle {
     color: "transparent"
     border.width: 2
     border.color: Theme.color.accent
-    opacity: visible ? 1 : 0
-    visible: control.activeFocus && InputModality.keyboard
+    opacity: (control.activeFocus && InputModality.keyboard) ? 1 : 0
+    visible: opacity > 0.01
 
     Behavior on opacity {
-        NumberAnimation { duration: Motion.durationShort; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+        NumberAnimation {
+            duration: Motion.reduceMotion ? 0 : Motion.durationShort
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
     }
 }

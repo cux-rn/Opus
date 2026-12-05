@@ -24,8 +24,24 @@ Item {
     signal chooseFileRequested()
 
     anchors.fill: parent
-    visible: open
+    opacity: modal.open ? 1.0 : 0.0
+    visible: opacity > 0.005 || appear.value > 0.005
+    enabled: modal.open
     z: 65
+
+    Spring {
+        id: appear
+        spec: Motion.snappy
+        target: modal.open ? 1 : 0
+    }
+
+    Behavior on opacity {
+        NumberAnimation {
+            duration: Motion.reduceMotion ? 0 : (modal.open ? Motion.durationShort : Motion.durationMicro)
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: modal.open ? Motion.easeStandard : Motion.easeExit
+        }
+    }
 
     function resetAndOpen(): void {
         lastResult = null;
@@ -126,6 +142,8 @@ Item {
         color: Theme.color.surfaceRaised
         border.width: 1
         border.color: Theme.color.separator
+        scale: Motion.reduceMotion ? 1.0 : (0.95 + 0.05 * appear.value)
+        transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - appear.value) * 12 }
 
         MouseArea {
             anchors.fill: parent

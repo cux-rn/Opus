@@ -15,8 +15,20 @@ Rectangle {
     implicitHeight: 32
     radius: Theme.radius.r8
     color: Theme.color.surfaceSunken
-    border.width: input.activeFocus ? 2 : 0
-    border.color: Theme.color.accent
+    border.width: 1.5
+    border.color: input.activeFocus
+        ? Theme.color.accent
+        : (hoverHandler.hovered ? Theme.color.separator : "transparent")
+
+    Behavior on border.color {
+        ColorAnimation {
+            duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+    }
+
+    HoverHandler { id: hoverHandler }
 
     Accessible.role: Accessible.EditableText
     Accessible.name: field.placeholder
@@ -28,7 +40,15 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         name: "search"
         size: 16
-        color: Theme.color.labelSecondary
+        color: input.activeFocus ? Theme.color.accent : Theme.color.labelSecondary
+
+        Behavior on color {
+            ColorAnimation {
+                duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
+        }
     }
 
     TextInput {

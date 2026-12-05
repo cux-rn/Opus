@@ -349,27 +349,61 @@ Item {
 
             // Repeat one: a small "1" on the icon.
             Label {
+                id: repeatOneBadge
                 anchors.right: parent.right
                 anchors.rightMargin: Theme.spacing.s4
                 anchors.top: parent.top
                 anchors.topMargin: Theme.spacing.s4
-                visible: PlaybackController.repeatMode === 2
+                opacity: PlaybackController.repeatMode === 2 ? 1.0 : 0.0
+                visible: opacity > 0.01
+                scale: Motion.reduceMotion ? 1.0 : (0.82 + 0.18 * repeatOneBadge.opacity)
                 text: "1"
                 textStyle: Theme.typography.micro
                 color: Theme.color.accent
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
+                }
             }
         }
         // Live A-B loop status pill: click to clear loop immediately.
         Rectangle {
             id: abLoopPill
+            readonly property bool shown: !bar.compactBar && PlaybackController.loopA >= 0 && PlaybackController.loopB > PlaybackController.loopA
             anchors.verticalCenter: parent.verticalCenter
-            visible: !bar.compactBar && PlaybackController.loopA >= 0 && PlaybackController.loopB > PlaybackController.loopA
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
             width: abLoopLbl.implicitWidth + 2 * Theme.spacing.s8
             height: 22
             radius: height / 2
+            scale: abLoopScale.value
             color: abLoopArea.containsMouse ? Theme.color.fillSelected : Theme.color.surfaceSunken
             border.width: 1
             border.color: Theme.color.accent
+
+            Spring {
+                id: abLoopScale
+                spec: Motion.snappy
+                target: !abLoopPill.shown ? 0.90 : (abLoopArea.pressed ? 0.95 : 1.0)
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
+            Behavior on color {
+                ColorAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
 
             Label {
                 id: abLoopLbl
@@ -389,14 +423,37 @@ Item {
         // Live sleep timer countdown pill: click to cancel timer immediately.
         Rectangle {
             id: sleepPill
+            readonly property bool shown: !bar.compactBar && (PlaybackController.sleepTimerRemaining > 0 || PlaybackController.sleepAfterTrack)
             anchors.verticalCenter: parent.verticalCenter
-            visible: !bar.compactBar && (PlaybackController.sleepTimerRemaining > 0 || PlaybackController.sleepAfterTrack)
+            opacity: shown ? 1.0 : 0.0
+            visible: opacity > 0.01
             width: sleepLbl.implicitWidth + 2 * Theme.spacing.s8
             height: 22
             radius: height / 2
+            scale: sleepPillScale.value
             color: sleepArea.containsMouse ? Theme.color.fillSelected : Theme.color.surfaceSunken
             border.width: 1
             border.color: Theme.color.accent
+
+            Spring {
+                id: sleepPillScale
+                spec: Motion.snappy
+                target: !sleepPill.shown ? 0.90 : (sleepArea.pressed ? 0.95 : 1.0)
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
+            Behavior on color {
+                ColorAnimation {
+                    duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Motion.easeStandard
+                }
+            }
 
             Label {
                 id: sleepLbl
