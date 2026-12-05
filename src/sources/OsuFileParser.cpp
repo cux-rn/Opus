@@ -6,6 +6,7 @@
 #include "opus/sources/Text.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -433,12 +434,25 @@ bool storyboardHasPlayableAsset(const std::filesystem::path& chartFile, const st
         if (checkOne(rawRel)) {
             return true;
         }
+        // osu! allows omitting the image extension in Sprite/Animation paths (e.g. "sb/dot" -> "sb/dot.png").
+        static constexpr std::array<const char*, 4> kImageExts{".png", ".jpg", ".jpeg", ".bmp"};
+        for (const char* ext : kImageExts) {
+            if (checkOne(rawRel + ext)) {
+                return true;
+            }
+        }
         if (isAnim) {
             const std::size_t dot = rawRel.find_last_of('.');
             if (dot != std::string::npos) {
                 const std::string frame0 = rawRel.substr(0, dot) + "0" + rawRel.substr(dot);
                 if (checkOne(frame0)) {
                     return true;
+                }
+            } else {
+                for (const char* ext : kImageExts) {
+                    if (checkOne(rawRel + "0" + ext)) {
+                        return true;
+                    }
                 }
             }
         }

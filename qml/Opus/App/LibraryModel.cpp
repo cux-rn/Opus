@@ -1115,9 +1115,10 @@ void LibraryModel::rescan() {
                                   std::chrono::clock_cast<std::chrono::system_clock>(ft).time_since_epoch())
                                   .count();
                 // Versioned cache key ensures upgrading past the Realm ArrayKey +1 fix,
-                // osu! lazer storyboard indexing, and chart duration extraction rescans
-                // osu! lazer automatically once without disturbing osu! stable's cached folders.
-                const std::string normLazerRoot = normalizePathUtf8(*lazerRoot) + "|lazer-v5";
+                // osu! lazer storyboard indexing (incl. quote-aware CSV asset checks), and chart
+                // duration extraction rescans osu! lazer automatically once without disturbing
+                // osu! stable's cached folders.
+                const std::string normLazerRoot = normalizePathUtf8(*lazerRoot) + "|lazer-v6";
                 const std::string normFilesPrefix = normalizePathUtf8(*lazerRoot / "files") + "/";
                 bool reusedLazer = false;
                 if (realmMtime != 0) {
