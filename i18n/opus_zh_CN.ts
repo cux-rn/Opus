@@ -1474,14 +1474,6 @@
 <context>
     <name>NowPlayingView</name>
     <message>
-        <source>No plugins enabled. Enable a lyrics provider plugin in Settings → Plugins.</source>
-        <translation>未启用任何插件。请先在「设置 → 插件扩展」中启用在线歌词插件。</translation>
-    </message>
-    <message>
-        <source>No online lyrics matched this track from enabled plugins.</source>
-        <translation>已启用的插件未找到匹配当前歌曲的在线歌词。</translation>
-    </message>
-    <message>
         <source>1 track</source>
         <translation>本曲结束</translation>
     </message>
@@ -1990,8 +1982,60 @@
         <translation>恢复默认特效</translation>
     </message>
     <message>
-        <source>Online Lyrics Candidates</source>
-        <translation>在线歌词候选</translation>
+        <source>Online Lyrics Search</source>
+        <translation>在线搜索歌词</translation>
+    </message>
+    <message>
+        <source>Song title</source>
+        <translation>歌曲名称</translation>
+    </message>
+    <message>
+        <source>Artist</source>
+        <translation>艺人</translation>
+    </message>
+    <message>
+        <source>…</source>
+        <translation>…</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>搜索</translation>
+    </message>
+    <message>
+        <source>Sources:</source>
+        <translation>信息源：</translation>
+    </message>
+    <message>
+        <source>LRCLIB ✓</source>
+        <translation>LRCLIB ✓</translation>
+    </message>
+    <message>
+        <source>LRCLIB</source>
+        <translation>LRCLIB</translation>
+    </message>
+    <message>
+        <source>Plugins (%1) ✓</source>
+        <translation>插件 (%1) ✓</translation>
+    </message>
+    <message>
+        <source>Plugins (%1)</source>
+        <translation>插件 (%1)</translation>
+    </message>
+    <message>
+        <source>Searching enabled sources…</source>
+        <translation>正在查询已启用的信息源…</translation>
+    </message>
+    <message>
+        <source>Synced</source>
+        <translation>同步歌词</translation>
+    </message>
+    <message>
+        <source>Instrumental</source>
+        <translation>纯音乐</translation>
+    </message>
+    <message>
+        <source>Plain</source>
+        <translation>纯文本</translation>
     </message>
     <message>
         <source>Close</source>
@@ -2431,15 +2475,15 @@ Title - Artist
         <translation>网络曲库</translation>
     </message>
     <message>
-        <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus&apos;s 64-bit DSP pipeline with live ICY track titles.</source>
+        <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus's 64-bit DSP pipeline with live ICY track titles.</source>
         <translation>直通 Opus 64 位 DSP 链路收听 HTTP/HTTPS 网络音频电台（MP3 / AAC / Ogg / Opus / FLAC），并实时显示 ICY 正在播放曲名。</translation>
     </message>
     <message>
-        <source>Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus&apos;s 64-bit DSP and variable speed engine. Zero background polling.</source>
+        <source>Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus's 64-bit DSP and variable speed engine. Zero background polling.</source>
         <translation>订阅 RSS 2.0 / iTunes 播客源，直通 Opus 64 位 DSP 与精调变速引擎流式收听单集。无后台自动轮询。</translation>
     </message>
     <message>
-        <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus&apos;s 64-bit DSP.</source>
+        <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus's 64-bit DSP.</source>
         <translation>按需连接 Subsonic / Navidrome、Jellyfin / Emby 或 WebDAV / AList 远程曲库，直通 Opus 64 位 DSP 流式播放无损与有损曲目。</translation>
     </message>
     <message>
@@ -3400,7 +3444,7 @@ Title - Artist
         <translation>全局强调色</translation>
     </message>
     <message>
-        <source>Pick a global accent tint, or follow each song&apos;s cover art dynamically.</source>
+        <source>Pick a global accent tint, or follow each song's cover art dynamically.</source>
         <translation>选择预设强调色，或随当前播放曲目的封面动态取色。</translation>
     </message>
     <message>
@@ -3576,7 +3620,7 @@ Title - Artist
         <translation>PIN 码 %1 · 在同一 Wi-Fi 的手机浏览器中打开 http://%2:%3/remote。</translation>
     </message>
     <message>
-        <source>Control Opus from your phone&apos;s browser over local Wi-Fi (protected by a 6-digit PIN).</source>
+        <source>Control Opus from your phone's browser over local Wi-Fi (protected by a 6-digit PIN).</source>
         <translation>通过局域网 Wi-Fi 在手机浏览器中遥控 Opus 播放（受 6 位 PIN 码保护）。</translation>
     </message>
     <message>
@@ -3664,7 +3708,7 @@ Title - Artist
         <translation>重载</translation>
     </message>
     <message>
-        <source>No plugins installed yet. Click &quot;Create Sample&quot; to generate a starter plugin.</source>
+        <source>No plugins installed yet. Click "Create Sample" to generate a starter plugin.</source>
         <translation>尚未安装插件。点击「生成示例」即可创建一个入门插件模板。</translation>
     </message>
     <message>
@@ -3774,6 +3818,70 @@ Title - Artist
     <message>
         <source>Maintenance</source>
         <translation>维护与缓存</translation>
+    </message>
+    <message>
+        <source>Online covers, artist info &amp; lyrics</source>
+        <translation>在线封面、艺人信息与歌词</translation>
+    </message>
+    <message>
+        <source>Choose which public open-data sources Opus may query on demand. Downloaded covers, lyrics and artist bios stay strictly in Opus's local cache and never modify your audio files. Third-party services can be added separately via Plugins.</source>
+        <translation>自由选择 Opus 按需联网查询的公开开放数据源。下载的封面、歌词与艺人简介均仅保存在 Opus 本地缓存，绝不修改你的原始音频文件；其他第三方平台可通过「插件」独立扩展。</translation>
+    </message>
+    <message>
+        <source>LRCLIB (Open Synced Lyrics)</source>
+        <translation>LRCLIB（开源同步歌词库）</translation>
+    </message>
+    <message>
+        <source>Community-maintained synced &amp; plain LRC database (no API key).</source>
+        <translation>由社区维护的免费同步 / 纯文本 LRC 歌词库（无需 API Key）。</translation>
+    </message>
+    <message>
+        <source>iTunes Catalog (Covers &amp; Metadata)</source>
+        <translation>iTunes 公开目录（封面与曲目信息）</translation>
+    </message>
+    <message>
+        <source>Public catalog lookup for high-resolution album covers, album titles and genres.</source>
+        <translation>通过公开曲目目录快速检索高清专辑封面、专辑名称与音乐流派。</translation>
+    </message>
+    <message>
+        <source>MusicBrainz &amp; Cover Art Archive</source>
+        <translation>MusicBrainz 与 Cover Art Archive</translation>
+    </message>
+    <message>
+        <source>Open music encyclopedia for track metadata, album covers, artist origin, active years and tags.</source>
+        <translation>开放音乐百科，提供曲目元数据、专辑封面及艺人地区、活跃年代与流派标签。</translation>
+    </message>
+    <message>
+        <source>Wikipedia (Artist Bio &amp; Portrait)</source>
+        <translation>维基百科（艺人简介与头像）</translation>
+    </message>
+    <message>
+        <source>CC-BY-SA artist summaries and portraits matching your interface language.</source>
+        <translation>按当前界面语言获取 CC-BY-SA 开放协议的艺人简介与头像（无条目时自动回退英文）。</translation>
+    </message>
+    <message>
+        <source>Installed Plugins (%1 enabled)</source>
+        <translation>已安装插件（已启用 %1 个）</translation>
+    </message>
+    <message>
+        <source>Include results from user-installed JS plugins implementing searchLyrics, searchMetadata or searchArtist.</source>
+        <translation>合并用户自行安装的 JS 插件结果（支持 searchLyrics / searchMetadata / searchArtist）。</translation>
+    </message>
+    <message>
+        <source>Auto-fetch missing lyrics on play</source>
+        <translation>播放无歌词曲目时自动在线补全</translation>
+    </message>
+    <message>
+        <source>Opt-in: silently check LRCLIB when playing a track with no local lyrics and cache exact matches.</source>
+        <translation>可选开启：播放缺少本地歌词的歌曲时静默查询 LRCLIB，仅自动缓存精准匹配项。</translation>
+    </message>
+    <message>
+        <source>Auto-fetch missing cover art on play</source>
+        <translation>播放无封面曲目时自动补全高清封面</translation>
+    </message>
+    <message>
+        <source>Opt-in: download and cache album artwork automatically for tracks that have no embedded or folder cover.</source>
+        <translation>可选开启：当曲目既无内嵌封面也无目录封面时，自动下载并缓存高清专辑封面。</translation>
     </message>
     <message>
         <source>Now Playing visual themes</source>
@@ -4445,6 +4553,26 @@ Title - Artist
         <translation>关闭提示</translation>
     </message>
     <message>
+        <source>Fetch public artist biography, tags and portrait on demand.</source>
+        <translation>按需联网获取该艺人的公开简介、流派标签与头像。</translation>
+    </message>
+    <message>
+        <source>Artist profile cached</source>
+        <translation>已缓存艺人简介</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>获取中…</translation>
+    </message>
+    <message>
+        <source>Refresh Info</source>
+        <translation>刷新资料</translation>
+    </message>
+    <message>
+        <source>Fetch Artist Info</source>
+        <translation>获取艺人资料</translation>
+    </message>
+    <message>
         <source>All Time</source>
         <translation>全部</translation>
     </message>
@@ -4974,6 +5102,54 @@ Title - Artist
         <translation>在资源管理器中显示</translation>
     </message>
     <message>
+        <source>Online Match</source>
+        <translation>在线匹配</translation>
+    </message>
+    <message>
+        <source>Plugins (%1)</source>
+        <translation>插件 (%1)</translation>
+    </message>
+    <message>
+        <source>Reset Cover</source>
+        <translation>还原原始封面</translation>
+    </message>
+    <message>
+        <source>Online metadata &amp; cover matches</source>
+        <translation>在线元数据与封面匹配结果</translation>
+    </message>
+    <message>
+        <source>Fill Info</source>
+        <translation>填入信息</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>保存中…</translation>
+    </message>
+    <message>
+        <source>Apply Cover</source>
+        <translation>应用封面</translation>
+    </message>
+    <message>
+        <source>Artist Info</source>
+        <translation>艺人简介</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>获取中…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>Fetch Online</source>
+        <translation>联网获取</translation>
+    </message>
+    <message>
+        <source>Source: %1</source>
+        <translation>来源：%1</translation>
+    </message>
+    <message>
         <source>Close</source>
         <translation>关闭</translation>
     </message>
@@ -5046,32 +5222,8 @@ Title - Artist
         <translation>检索中…</translation>
     </message>
     <message>
-        <source>MusicBrainz</source>
-        <translation>MusicBrainz</translation>
-    </message>
-    <message>
         <source>Write to File (Backup)</source>
         <translation>写入原文件（自动备份）</translation>
-    </message>
-    <message>
-        <source>Plugins</source>
-        <translation>插件检索</translation>
-    </message>
-    <message>
-        <source>No plugins enabled (enable one in Settings → Plugins).</source>
-        <translation>未启用插件（请在「设置 → 插件扩展」中启用）。</translation>
-    </message>
-    <message>
-        <source>No matches returned by enabled plugins.</source>
-        <translation>已启用的插件未返回匹配结果。</translation>
-    </message>
-    <message>
-        <source>Plugin metadata matches (click to fill)</source>
-        <translation>插件元数据候选（点击填充）</translation>
-    </message>
-    <message>
-        <source>MusicBrainz matches (click to fill)</source>
-        <translation>MusicBrainz 匹配结果（点击填入）</translation>
     </message>
     <message>
         <source>Format</source>
@@ -5214,6 +5366,73 @@ Title - Artist
     <message>
         <source>No matching recordings found on MusicBrainz.</source>
         <translation>未在 MusicBrainz 找到匹配的录音记录。</translation>
+    </message>
+</context>
+<context>
+    <name>opus::ui::OnlineEnrichmentClient</name>
+    <message>
+        <source>All online lyrics sources are disabled in Settings.</source>
+        <translation>所有在线歌词信息源均已在设置中关闭。</translation>
+    </message>
+    <message>
+        <source>No online lyrics matched this track from enabled sources.</source>
+        <translation>已启用的信息源中未找到匹配的歌词。</translation>
+    </message>
+    <message>
+        <source>LRCLIB request failed (HTTP %1)</source>
+        <translation>LRCLIB 请求失败（HTTP %1）</translation>
+    </message>
+    <message>
+        <source>No online lyrics matched this track.</source>
+        <translation>未找到匹配的在线歌词。</translation>
+    </message>
+    <message>
+        <source>All online metadata sources are disabled in Settings.</source>
+        <translation>所有在线元数据信息源均已在设置中关闭。</translation>
+    </message>
+    <message>
+        <source>No matching recordings or covers found.</source>
+        <translation>未找到匹配的曲目信息或封面。</translation>
+    </message>
+    <message>
+        <source>iTunes HTTP %1</source>
+        <translation>iTunes 请求失败（HTTP %1）</translation>
+    </message>
+    <message>
+        <source>MusicBrainz HTTP %1</source>
+        <translation>MusicBrainz 请求失败（HTTP %1）</translation>
+    </message>
+    <message>
+        <source>No valid cover art URL for this match.</source>
+        <translation>该条目没有可用的封面链接。</translation>
+    </message>
+    <message>
+        <source>Downloading cover art…</source>
+        <translation>正在下载高清封面…</translation>
+    </message>
+    <message>
+        <source>No cover art available for this release.</source>
+        <translation>该发行版本暂无可用封面。</translation>
+    </message>
+    <message>
+        <source>Cover download failed (HTTP %1)</source>
+        <translation>封面下载失败（HTTP %1）</translation>
+    </message>
+    <message>
+        <source>Downloaded file was not a valid image.</source>
+        <translation>下载的内容不是有效的图片文件。</translation>
+    </message>
+    <message>
+        <source>Cover art cached and applied (original file untouched).</source>
+        <translation>封面已缓存并应用（原始音频文件未被修改）。</translation>
+    </message>
+    <message>
+        <source>No public artist profile found for "%1".</source>
+        <translation>未找到「%1」的公开艺人资料。</translation>
+    </message>
+    <message>
+        <source>All online artist info sources are disabled in Settings.</source>
+        <translation>所有在线艺人信息源均已在设置中关闭。</translation>
     </message>
 </context>
 <context>

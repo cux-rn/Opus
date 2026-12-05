@@ -101,6 +101,7 @@ add_executable(opus_ui_tests
     unit/app/ListenBrainzScrobblerTest.cpp
     unit/app/MusicBrainzClientTest.cpp
     unit/app/NetworkLibraryClientTest.cpp
+    unit/app/OnlineEnrichmentClientTest.cpp
     unit/app/OverlayServerTest.cpp
     unit/app/PluginManagerTest.cpp
     unit/app/PodcastClientTest.cpp

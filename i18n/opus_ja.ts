@@ -1474,14 +1474,6 @@
 <context>
     <name>NowPlayingView</name>
     <message>
-        <source>No plugins enabled. Enable a lyrics provider plugin in Settings → Plugins.</source>
-        <translation>有効なプラグインがありません。「設定 → プラグイン」で歌詞プロバイダープラグインを有効にしてください。</translation>
-    </message>
-    <message>
-        <source>No online lyrics matched this track from enabled plugins.</source>
-        <translation>有効なプラグインからこの曲に一致するオンライン歌詞が見つかりませんでした。</translation>
-    </message>
-    <message>
         <source>1 track</source>
         <translation>この曲で停止</translation>
     </message>
@@ -1990,8 +1982,60 @@
         <translation>ビジュアル設定をリセット</translation>
     </message>
     <message>
-        <source>Online Lyrics Candidates</source>
-        <translation>オンライン歌詞の候補</translation>
+        <source>Online Lyrics Search</source>
+        <translation>オンライン歌詞検索</translation>
+    </message>
+    <message>
+        <source>Song title</source>
+        <translation>曲名</translation>
+    </message>
+    <message>
+        <source>Artist</source>
+        <translation>アーティスト</translation>
+    </message>
+    <message>
+        <source>…</source>
+        <translation>…</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>検索</translation>
+    </message>
+    <message>
+        <source>Sources:</source>
+        <translation>情報ソース：</translation>
+    </message>
+    <message>
+        <source>LRCLIB ✓</source>
+        <translation>LRCLIB ✓</translation>
+    </message>
+    <message>
+        <source>LRCLIB</source>
+        <translation>LRCLIB</translation>
+    </message>
+    <message>
+        <source>Plugins (%1) ✓</source>
+        <translation>プラグイン (%1) ✓</translation>
+    </message>
+    <message>
+        <source>Plugins (%1)</source>
+        <translation>プラグイン (%1)</translation>
+    </message>
+    <message>
+        <source>Searching enabled sources…</source>
+        <translation>有効なソースを検索中…</translation>
+    </message>
+    <message>
+        <source>Synced</source>
+        <translation>同期歌詞</translation>
+    </message>
+    <message>
+        <source>Instrumental</source>
+        <translation>インスト</translation>
+    </message>
+    <message>
+        <source>Plain</source>
+        <translation>テキスト</translation>
     </message>
     <message>
         <source>Close</source>
@@ -2431,15 +2475,15 @@ Title - Artist
         <translation>ネットワーク</translation>
     </message>
     <message>
-        <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus&apos;s 64-bit DSP pipeline with live ICY track titles.</source>
+        <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus's 64-bit DSP pipeline with live ICY track titles.</source>
         <translation>HTTP/HTTPS 音声ストリーム（MP3 / AAC / Ogg / Opus / FLAC）を Opus の 64bit DSP パイプラインで再生し、ライブ ICY 曲名を表示します。</translation>
     </message>
     <message>
-        <source>Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus&apos;s 64-bit DSP and variable speed engine. Zero background polling.</source>
+        <source>Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus's 64-bit DSP and variable speed engine. Zero background polling.</source>
         <translation>RSS 2.0 / iTunes ポッドキャストを購読し、Opus の 64bit DSP と高精度変速エンジンでエピソードを再生します。バックグラウンド自動通信はありません。</translation>
     </message>
     <message>
-        <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus&apos;s 64-bit DSP.</source>
+        <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus's 64-bit DSP.</source>
         <translation>Subsonic / Navidrome、Jellyfin / Emby、WebDAV / AList サーバーへオンデマンド接続し、Opus の 64bit DSP 経由でストリーミング再生します。</translation>
     </message>
     <message>
@@ -3400,7 +3444,7 @@ Title - Artist
         <translation>アクセントカラー</translation>
     </message>
     <message>
-        <source>Pick a global accent tint, or follow each song&apos;s cover art dynamically.</source>
+        <source>Pick a global accent tint, or follow each song's cover art dynamically.</source>
         <translation>全体のアクセント色を選ぶか、再生中のジャケットに合わせて動的に変化させます。</translation>
     </message>
     <message>
@@ -3576,7 +3620,7 @@ Title - Artist
         <translation>PIN %1 · 同じ Wi-Fi 上のスマホで http://%2:%3/remote を開いてください。</translation>
     </message>
     <message>
-        <source>Control Opus from your phone&apos;s browser over local Wi-Fi (protected by a 6-digit PIN).</source>
+        <source>Control Opus from your phone's browser over local Wi-Fi (protected by a 6-digit PIN).</source>
         <translation>ローカル Wi-Fi 経由でスマホのブラウザから Opus を操作します（6 桁の PIN で保護）。</translation>
     </message>
     <message>
@@ -3664,7 +3708,7 @@ Title - Artist
         <translation>再読み込み</translation>
     </message>
     <message>
-        <source>No plugins installed yet. Click &quot;Create Sample&quot; to generate a starter plugin.</source>
+        <source>No plugins installed yet. Click "Create Sample" to generate a starter plugin.</source>
         <translation>プラグインはまだありません。「サンプル作成」からスタータープラグインを生成できます。</translation>
     </message>
     <message>
@@ -3774,6 +3818,70 @@ Title - Artist
     <message>
         <source>Maintenance</source>
         <translation>メンテナンス</translation>
+    </message>
+    <message>
+        <source>Online covers, artist info &amp; lyrics</source>
+        <translation>オンラインジャケット・アーティスト情報・歌詞</translation>
+    </message>
+    <message>
+        <source>Choose which public open-data sources Opus may query on demand. Downloaded covers, lyrics and artist bios stay strictly in Opus's local cache and never modify your audio files. Third-party services can be added separately via Plugins.</source>
+        <translation>オンデマンドで照会する公開オープンデータソースを選択できます。取得したジャケット・歌詞・アーティスト解説は Opus のローカルキャッシュのみに保存され、音声ファイル自体は一切変更されません。その他のサービスはプラグインから追加できます。</translation>
+    </message>
+    <message>
+        <source>LRCLIB (Open Synced Lyrics)</source>
+        <translation>LRCLIB（オープン同期歌詞）</translation>
+    </message>
+    <message>
+        <source>Community-maintained synced &amp; plain LRC database (no API key).</source>
+        <translation>コミュニティ運営の無料同期・プレーン LRC 歌詞データベース（API キー不要）。</translation>
+    </message>
+    <message>
+        <source>iTunes Catalog (Covers &amp; Metadata)</source>
+        <translation>iTunes 公開カタログ（ジャケット・メタデータ）</translation>
+    </message>
+    <message>
+        <source>Public catalog lookup for high-resolution album covers, album titles and genres.</source>
+        <translation>高解像度ジャケット、アルバム名、ジャンルを公開カタログから高速検索します。</translation>
+    </message>
+    <message>
+        <source>MusicBrainz &amp; Cover Art Archive</source>
+        <translation>MusicBrainz &amp; Cover Art Archive</translation>
+    </message>
+    <message>
+        <source>Open music encyclopedia for track metadata, album covers, artist origin, active years and tags.</source>
+        <translation>楽曲メタデータ、ジャケット、アーティストの出身地・活動年・タグを提供するオープン音楽百科。</translation>
+    </message>
+    <message>
+        <source>Wikipedia (Artist Bio &amp; Portrait)</source>
+        <translation>Wikipedia（アーティスト解説・写真）</translation>
+    </message>
+    <message>
+        <source>CC-BY-SA artist summaries and portraits matching your interface language.</source>
+        <translation>表示言語に合わせて CC-BY-SA のアーティスト概要と画像を取得します（見つからない場合は英語版にフォールバック）。</translation>
+    </message>
+    <message>
+        <source>Installed Plugins (%1 enabled)</source>
+        <translation>インストール済みプラグイン（%1 件有効）</translation>
+    </message>
+    <message>
+        <source>Include results from user-installed JS plugins implementing searchLyrics, searchMetadata or searchArtist.</source>
+        <translation>searchLyrics / searchMetadata / searchArtist を実装した JS プラグインの検索結果を含めます。</translation>
+    </message>
+    <message>
+        <source>Auto-fetch missing lyrics on play</source>
+        <translation>歌詞がない曲の再生時に自動でオンライン取得</translation>
+    </message>
+    <message>
+        <source>Opt-in: silently check LRCLIB when playing a track with no local lyrics and cache exact matches.</source>
+        <translation>任意機能：ローカル歌詞がない曲を再生した際に LRCLIB を照会し、一致する歌詞を自動キャッシュします。</translation>
+    </message>
+    <message>
+        <source>Auto-fetch missing cover art on play</source>
+        <translation>ジャケットがない曲の再生時に自動で取得</translation>
+    </message>
+    <message>
+        <source>Opt-in: download and cache album artwork automatically for tracks that have no embedded or folder cover.</source>
+        <translation>任意機能：埋め込み・フォルダ画像がない曲のジャケットを自動でダウンロードしてキャッシュします。</translation>
     </message>
     <message>
         <source>Now Playing visual themes</source>
@@ -4445,6 +4553,26 @@ Title - Artist
         <translation>通知を閉じる</translation>
     </message>
     <message>
+        <source>Fetch public artist biography, tags and portrait on demand.</source>
+        <translation>オンデマンドで公開アーティスト解説・タグ・画像を取得できます。</translation>
+    </message>
+    <message>
+        <source>Artist profile cached</source>
+        <translation>アーティスト情報をキャッシュ済み</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>取得中…</translation>
+    </message>
+    <message>
+        <source>Refresh Info</source>
+        <translation>情報を更新</translation>
+    </message>
+    <message>
+        <source>Fetch Artist Info</source>
+        <translation>アーティスト情報を取得</translation>
+    </message>
+    <message>
         <source>All Time</source>
         <translation>全期間</translation>
     </message>
@@ -4974,6 +5102,54 @@ Title - Artist
         <translation>エクスプローラーで表示</translation>
     </message>
     <message>
+        <source>Online Match</source>
+        <translation>オンライン照合</translation>
+    </message>
+    <message>
+        <source>Plugins (%1)</source>
+        <translation>プラグイン (%1)</translation>
+    </message>
+    <message>
+        <source>Reset Cover</source>
+        <translation>元のジャケットに戻す</translation>
+    </message>
+    <message>
+        <source>Online metadata &amp; cover matches</source>
+        <translation>オンライン メタデータ・ジャケット候補</translation>
+    </message>
+    <message>
+        <source>Fill Info</source>
+        <translation>情報を反映</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>保存中…</translation>
+    </message>
+    <message>
+        <source>Apply Cover</source>
+        <translation>ジャケットを適用</translation>
+    </message>
+    <message>
+        <source>Artist Info</source>
+        <translation>アーティスト情報</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>取得中…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>Fetch Online</source>
+        <translation>オンライン取得</translation>
+    </message>
+    <message>
+        <source>Source: %1</source>
+        <translation>出典：%1</translation>
+    </message>
+    <message>
         <source>Close</source>
         <translation>閉じる</translation>
     </message>
@@ -5046,32 +5222,8 @@ Title - Artist
         <translation>検索中…</translation>
     </message>
     <message>
-        <source>MusicBrainz</source>
-        <translation>MusicBrainz</translation>
-    </message>
-    <message>
         <source>Write to File (Backup)</source>
         <translation>ファイルへ書き込む（バックアップ）</translation>
-    </message>
-    <message>
-        <source>Plugins</source>
-        <translation>プラグイン検索</translation>
-    </message>
-    <message>
-        <source>No plugins enabled (enable one in Settings → Plugins).</source>
-        <translation>有効なプラグインがありません（「設定 → プラグイン」で有効化できます）。</translation>
-    </message>
-    <message>
-        <source>No matches returned by enabled plugins.</source>
-        <translation>有効なプラグインから一致する候補が見つかりませんでした。</translation>
-    </message>
-    <message>
-        <source>Plugin metadata matches (click to fill)</source>
-        <translation>プラグインメタデータ候補（クリックで入力）</translation>
-    </message>
-    <message>
-        <source>MusicBrainz matches (click to fill)</source>
-        <translation>MusicBrainz 候補（クリックで入力）</translation>
     </message>
     <message>
         <source>Format</source>
@@ -5214,6 +5366,73 @@ Title - Artist
     <message>
         <source>No matching recordings found on MusicBrainz.</source>
         <translation>MusicBrainz で一致する録音が見つかりませんでした。</translation>
+    </message>
+</context>
+<context>
+    <name>opus::ui::OnlineEnrichmentClient</name>
+    <message>
+        <source>All online lyrics sources are disabled in Settings.</source>
+        <translation>設定ですべてのオンライン歌詞ソースが無効になっています。</translation>
+    </message>
+    <message>
+        <source>No online lyrics matched this track from enabled sources.</source>
+        <translation>有効なソースから一致する歌詞が見つかりませんでした。</translation>
+    </message>
+    <message>
+        <source>LRCLIB request failed (HTTP %1)</source>
+        <translation>LRCLIB リクエストに失敗しました（HTTP %1）</translation>
+    </message>
+    <message>
+        <source>No online lyrics matched this track.</source>
+        <translation>一致するオンライン歌詞が見つかりませんでした。</translation>
+    </message>
+    <message>
+        <source>All online metadata sources are disabled in Settings.</source>
+        <translation>設定ですべてのオンラインメタデータソースが無効になっています。</translation>
+    </message>
+    <message>
+        <source>No matching recordings or covers found.</source>
+        <translation>一致する楽曲情報またはジャケットが見つかりませんでした。</translation>
+    </message>
+    <message>
+        <source>iTunes HTTP %1</source>
+        <translation>iTunes エラー（HTTP %1）</translation>
+    </message>
+    <message>
+        <source>MusicBrainz HTTP %1</source>
+        <translation>MusicBrainz エラー（HTTP %1）</translation>
+    </message>
+    <message>
+        <source>No valid cover art URL for this match.</source>
+        <translation>この候補には有効なジャケット URL がありません。</translation>
+    </message>
+    <message>
+        <source>Downloading cover art…</source>
+        <translation>ジャケットをダウンロード中…</translation>
+    </message>
+    <message>
+        <source>No cover art available for this release.</source>
+        <translation>このリリースにはジャケット画像がありません。</translation>
+    </message>
+    <message>
+        <source>Cover download failed (HTTP %1)</source>
+        <translation>ジャケットのダウンロードに失敗しました（HTTP %1）</translation>
+    </message>
+    <message>
+        <source>Downloaded file was not a valid image.</source>
+        <translation>ダウンロードしたファイルは有効な画像ではありませんでした。</translation>
+    </message>
+    <message>
+        <source>Cover art cached and applied (original file untouched).</source>
+        <translation>ジャケットをキャッシュして適用しました（元ファイルは変更していません）。</translation>
+    </message>
+    <message>
+        <source>No public artist profile found for "%1".</source>
+        <translation>「%1」の公開アーティスト情報が見つかりませんでした。</translation>
+    </message>
+    <message>
+        <source>All online artist info sources are disabled in Settings.</source>
+        <translation>設定ですべてのオンラインアーティスト情報ソースが無効になっています。</translation>
     </message>
 </context>
 <context>

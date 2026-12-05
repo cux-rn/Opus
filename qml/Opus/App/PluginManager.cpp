@@ -815,6 +815,58 @@ QVariantList PluginManager::queryPluginMetadata(const QString& title, const QStr
     return out;
 }
 
+QVariantList PluginManager::queryPluginArtistInfo(const QString& artist) {
+    QVariantList out;
+    const QString trimmed = artist.trimmed();
+    if (trimmed.isEmpty()) {
+        return out;
+    }
+    const QVariantMap query{{QStringLiteral("artist"), trimmed}, {QStringLiteral("name"), trimmed}};
+    for (LoadedRuntime& rt : m_runtimes) {
+        if (!rt.engine) {
+            continue;
+        }
+        QJSValue fn = rt.engine->globalObject().property(QStringLiteral("searchArtist"));
+        if (!fn.isCallable()) {
+            continue;
+        }
+        const QJSValue res = fn.call({rt.engine->toScriptValue(query)});
+        if (res.isError()) {
+            continue;
+        }
+        QString pluginName = rt.id;
+        for (const PluginInfo& info : m_plugins) {
+            if (info.id == rt.id) {
+                pluginName = info.name;
+                break;
+            }
+        }
+        auto appendOne = [&](const QVariant& item) {
+            QVariantMap m = item.toMap();
+            if (m.value(QStringLiteral("bio")).toString().trimmed().isEmpty() &&
+                m.value(QStringLiteral("imageUrl")).toString().trimmed().isEmpty() &&
+                m.value(QStringLiteral("tags")).toString().trimmed().isEmpty()) {
+                return;
+            }
+            if (m.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
+                m.insert(QStringLiteral("name"), trimmed);
+            }
+            m.insert(QStringLiteral("pluginId"), rt.id);
+            m.insert(QStringLiteral("pluginName"), pluginName);
+            out.append(m);
+        };
+        if (res.isArray()) {
+            const QVariantList arr = res.toVariant().toList();
+            for (const QVariant& item : arr) {
+                appendOne(item);
+            }
+        } else if (res.isObject()) {
+            appendOne(res.toVariant());
+        }
+    }
+    return out;
+}
+
 QVariantMap PluginManager::importPlaylistFromInput(const QString& input, const QString& fallbackName) {
     const QString trimmed = input.trimmed();
     if (trimmed.isEmpty()) {

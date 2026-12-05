@@ -101,8 +101,11 @@ public:
     /// `{ pluginId, pluginName, title, artist, synced, lyrics }`.
     Q_INVOKABLE [[nodiscard]] QVariantList queryPluginLyrics(const QString& title, const QString& artist);
     /// Queries all enabled plugins implementing `searchMetadata(query)` and returns merged candidates:
-    /// `{ pluginId, pluginName, title, artist, album, bpm }`.
+    /// `{ pluginId, pluginName, title, artist, album, bpm, coverArtUrl }`.
     Q_INVOKABLE [[nodiscard]] QVariantList queryPluginMetadata(const QString& title, const QString& artist);
+    /// Queries all enabled plugins implementing `searchArtist(query)` and returns merged artist profiles:
+    /// `{ pluginId, pluginName, name, bio, country, activeYears, tags, imageUrl, sourceUrl }`.
+    Q_INVOKABLE [[nodiscard]] QVariantList queryPluginArtistInfo(const QString& artist);
     /// Imports a playlist from a URL / ID (via enabled JS plugins implementing `importPlaylist(input)`)
     /// or from a pasted plain-text tracklist (`Artist - Title`), matches every entry against the local
     /// library, creates an Opus playlist, and returns `{ ok, playlistId, name, pluginName, totalCount,

@@ -4343,6 +4343,204 @@ Item {
                     }
                 }
 
+                // Online Covers, Artist Info & Lyrics (strictly legal open/public sources + user JS plugins)
+                Rectangle {
+                    width: parent.width
+                    height: onlineSourcesCol.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: onlineSourcesCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Theme.spacing.s16
+                        anchors.rightMargin: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Column {
+                            width: parent.width
+                            spacing: Theme.spacing.s2
+
+                            Label {
+                                width: parent.width
+                                text: qsTr("Online covers, artist info & lyrics")
+                                textStyle: Theme.typography.body
+                            }
+                            Label {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                elide: Text.ElideNone
+                                text: qsTr("Choose which public open-data sources Opus may query on demand. Downloaded covers, lyrics and artist bios stay strictly in Opus's local cache and never modify your audio files. Third-party services can be added separately via Plugins.")
+                                textStyle: Theme.typography.callout
+                                color: Theme.color.labelSecondary
+                            }
+                        }
+
+                        Repeater {
+                            model: [
+                                {
+                                    key: "lrclib",
+                                    title: qsTr("LRCLIB (Open Synced Lyrics)"),
+                                    desc: qsTr("Community-maintained synced & plain LRC database (no API key)."),
+                                    checked: AppSettings.onlineSourceLrclib
+                                },
+                                {
+                                    key: "itunes",
+                                    title: qsTr("iTunes Catalog (Covers & Metadata)"),
+                                    desc: qsTr("Public catalog lookup for high-resolution album covers, album titles and genres."),
+                                    checked: AppSettings.onlineSourceItunes
+                                },
+                                {
+                                    key: "mb",
+                                    title: qsTr("MusicBrainz & Cover Art Archive"),
+                                    desc: qsTr("Open music encyclopedia for track metadata, album covers, artist origin, active years and tags."),
+                                    checked: AppSettings.onlineSourceMusicBrainz
+                                },
+                                {
+                                    key: "wiki",
+                                    title: qsTr("Wikipedia (Artist Bio & Portrait)"),
+                                    desc: qsTr("CC-BY-SA artist summaries and portraits matching your interface language."),
+                                    checked: AppSettings.onlineSourceWikipedia
+                                },
+                                {
+                                    key: "plugins",
+                                    title: qsTr("Installed Plugins (%1 enabled)").arg(PluginManager.enabledCount),
+                                    desc: qsTr("Include results from user-installed JS plugins implementing searchLyrics, searchMetadata or searchArtist."),
+                                    checked: AppSettings.onlineSourcePlugins
+                                }
+                            ]
+
+                            delegate: Item {
+                                id: onlineSrcRow
+                                required property var modelData
+                                width: parent.width
+                                height: Math.max(onlineSrcTextCol.implicitHeight, onlineSrcToggle.implicitHeight)
+
+                                Column {
+                                    id: onlineSrcTextCol
+                                    anchors.left: parent.left
+                                    anchors.right: onlineSrcToggle.left
+                                    anchors.rightMargin: Theme.spacing.s16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.spacing.s2
+
+                                    Label {
+                                        width: parent.width
+                                        text: String(onlineSrcRow.modelData.title)
+                                        textStyle: Theme.typography.callout
+                                    }
+                                    Label {
+                                        width: parent.width
+                                        wrapMode: Text.WordWrap
+                                        elide: Text.ElideNone
+                                        text: String(onlineSrcRow.modelData.desc)
+                                        textStyle: Theme.typography.caption
+                                        color: Theme.color.labelSecondary
+                                    }
+                                }
+
+                                Toggle {
+                                    id: onlineSrcToggle
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    checked: Boolean(onlineSrcRow.modelData.checked)
+                                    accessibleName: String(onlineSrcRow.modelData.title)
+                                    onToggled: next => {
+                                        const k = String(onlineSrcRow.modelData.key);
+                                        if (k === "lrclib") AppSettings.onlineSourceLrclib = next;
+                                        else if (k === "itunes") AppSettings.onlineSourceItunes = next;
+                                        else if (k === "mb") AppSettings.onlineSourceMusicBrainz = next;
+                                        else if (k === "wiki") AppSettings.onlineSourceWikipedia = next;
+                                        else if (k === "plugins") AppSettings.onlineSourcePlugins = next;
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: Theme.color.separator
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: Math.max(autoLyrCol.implicitHeight, autoLyrToggle.implicitHeight)
+
+                            Column {
+                                id: autoLyrCol
+                                anchors.left: parent.left
+                                anchors.right: autoLyrToggle.left
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: qsTr("Auto-fetch missing lyrics on play")
+                                    textStyle: Theme.typography.callout
+                                }
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: qsTr("Opt-in: silently check LRCLIB when playing a track with no local lyrics and cache exact matches.")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                }
+                            }
+
+                            Toggle {
+                                id: autoLyrToggle
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                checked: AppSettings.onlineAutoFetchLyrics
+                                accessibleName: qsTr("Auto-fetch missing lyrics on play")
+                                onToggled: next => AppSettings.onlineAutoFetchLyrics = next
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: Math.max(autoCovCol.implicitHeight, autoCovToggle.implicitHeight)
+
+                            Column {
+                                id: autoCovCol
+                                anchors.left: parent.left
+                                anchors.right: autoCovToggle.left
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: qsTr("Auto-fetch missing cover art on play")
+                                    textStyle: Theme.typography.callout
+                                }
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: qsTr("Opt-in: download and cache album artwork automatically for tracks that have no embedded or folder cover.")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                }
+                            }
+
+                            Toggle {
+                                id: autoCovToggle
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                checked: AppSettings.onlineAutoFetchCover
+                                accessibleName: qsTr("Auto-fetch missing cover art on play")
+                                onToggled: next => AppSettings.onlineAutoFetchCover = next
+                            }
+                        }
+                    }
+                }
+
                 // Opus-exclusive 24-bit/48 kHz Audio Hardware Calibration Test Signal Generator
                 Rectangle {
                     width: parent.width

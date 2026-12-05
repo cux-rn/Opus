@@ -239,6 +239,24 @@ CREATE TABLE IF NOT EXISTS eq_presets (
     apo_text TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS track_custom_artwork (
+    track_key TEXT PRIMARY KEY,
+    cover_path TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS artist_info_cache (
+    artist_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    bio TEXT NOT NULL DEFAULT '',
+    country TEXT NOT NULL DEFAULT '',
+    active_years TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '',
+    image_path TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    source_url TEXT NOT NULL DEFAULT '',
+    updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
 )sql";
 
     if (auto r = execSql(m_db, kSchemaSql); !r) {
@@ -276,7 +294,9 @@ SELECT (SELECT COUNT(*) FROM loved)
      + (SELECT COUNT(*) FROM network_sources)
      + (SELECT COUNT(*) FROM track_tags)
      + (SELECT COUNT(*) FROM track_bookmarks)
-     + (SELECT COUNT(*) FROM eq_presets);
+     + (SELECT COUNT(*) FROM eq_presets)
+     + (SELECT COUNT(*) FROM track_custom_artwork)
+     + (SELECT COUNT(*) FROM artist_info_cache);
 )sql";
     Stmt stmt;
     if (sqlite3_prepare_v2(m_db, kCheckSql, -1, &stmt.ptr, nullptr) != SQLITE_OK) {
@@ -589,6 +609,48 @@ Result<UserSnapshot> UserDatabase::load() const {
         }
     }
 
+    {
+        Stmt artStmt;
+        if (sqlite3_prepare_v2(m_db, "SELECT track_key, cover_path FROM track_custom_artwork;", -1,
+                               &artStmt.ptr, nullptr) != SQLITE_OK) {
+            return tl::unexpected(sqliteError(m_db, "prepare load track_custom_artwork"));
+        }
+        while (sqlite3_step(artStmt.ptr) == SQLITE_ROW) {
+            const std::string key = colText(artStmt.ptr, 0);
+            const std::string path = colText(artStmt.ptr, 1);
+            if (!key.empty() && !path.empty()) {
+                out.customArtwork[key] = path;
+            }
+        }
+    }
+
+    {
+        Stmt artistStmt;
+        if (sqlite3_prepare_v2(m_db,
+                               "SELECT artist_key, name, bio, country, active_years, tags, image_path, "
+                               "source, source_url, updated_at_ms FROM artist_info_cache;",
+                               -1, &artistStmt.ptr, nullptr) != SQLITE_OK) {
+            return tl::unexpected(sqliteError(m_db, "prepare load artist_info_cache"));
+        }
+        while (sqlite3_step(artistStmt.ptr) == SQLITE_ROW) {
+            const std::string key = colText(artistStmt.ptr, 0);
+            if (key.empty()) {
+                continue;
+            }
+            ArtistInfoRecord rec;
+            rec.name = colText(artistStmt.ptr, 1);
+            rec.bio = colText(artistStmt.ptr, 2);
+            rec.country = colText(artistStmt.ptr, 3);
+            rec.activeYears = colText(artistStmt.ptr, 4);
+            rec.tags = colText(artistStmt.ptr, 5);
+            rec.imagePath = colText(artistStmt.ptr, 6);
+            rec.source = colText(artistStmt.ptr, 7);
+            rec.sourceUrl = colText(artistStmt.ptr, 8);
+            rec.updatedAtMs = sqlite3_column_int64(artistStmt.ptr, 9);
+            out.artistInfo[key] = std::move(rec);
+        }
+    }
+
     return out;
 }
 
@@ -607,7 +669,8 @@ Result<void> UserDatabase::save(const UserSnapshot& s) {
                                "DELETE FROM track_meta_overrides; DELETE FROM play_events; "
                                "DELETE FROM radio_stations; DELETE FROM podcast_feeds; "
                                "DELETE FROM network_sources; DELETE FROM track_tags; "
-                               "DELETE FROM track_bookmarks; DELETE FROM eq_presets;");
+                               "DELETE FROM track_bookmarks; DELETE FROM eq_presets; "
+                               "DELETE FROM track_custom_artwork; DELETE FROM artist_info_cache;");
         !r) {
         rollback();
         return r;
@@ -1097,6 +1160,67 @@ Result<void> UserDatabase::save(const UserSnapshot& s) {
             sqlite3_bind_int(eqStmt.ptr, 3, pos++);
             if (sqlite3_step(eqStmt.ptr) != SQLITE_DONE) {
                 const auto err = sqliteError(m_db, "insert eq_presets");
+                rollback();
+                return tl::unexpected(err);
+            }
+        }
+    }
+
+    {
+        Stmt artStmt;
+        if (sqlite3_prepare_v2(
+                m_db, "INSERT OR REPLACE INTO track_custom_artwork(track_key, cover_path) VALUES(?1, ?2);",
+                -1, &artStmt.ptr, nullptr) != SQLITE_OK) {
+            const auto err = sqliteError(m_db, "prepare insert track_custom_artwork");
+            rollback();
+            return tl::unexpected(err);
+        }
+        for (const auto& [key, path] : s.customArtwork) {
+            if (key.empty() || path.empty()) {
+                continue;
+            }
+            sqlite3_reset(artStmt.ptr);
+            sqlite3_clear_bindings(artStmt.ptr);
+            bindText(artStmt.ptr, 1, key);
+            bindText(artStmt.ptr, 2, path);
+            if (sqlite3_step(artStmt.ptr) != SQLITE_DONE) {
+                const auto err = sqliteError(m_db, "insert track_custom_artwork");
+                rollback();
+                return tl::unexpected(err);
+            }
+        }
+    }
+
+    {
+        Stmt artistStmt;
+        if (sqlite3_prepare_v2(
+                m_db,
+                "INSERT OR REPLACE INTO artist_info_cache(artist_key, name, bio, country, active_years, "
+                "tags, image_path, source, source_url, updated_at_ms) "
+                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);",
+                -1, &artistStmt.ptr, nullptr) != SQLITE_OK) {
+            const auto err = sqliteError(m_db, "prepare insert artist_info_cache");
+            rollback();
+            return tl::unexpected(err);
+        }
+        for (const auto& [key, rec] : s.artistInfo) {
+            if (key.empty()) {
+                continue;
+            }
+            sqlite3_reset(artistStmt.ptr);
+            sqlite3_clear_bindings(artistStmt.ptr);
+            bindText(artistStmt.ptr, 1, key);
+            bindText(artistStmt.ptr, 2, rec.name);
+            bindText(artistStmt.ptr, 3, rec.bio);
+            bindText(artistStmt.ptr, 4, rec.country);
+            bindText(artistStmt.ptr, 5, rec.activeYears);
+            bindText(artistStmt.ptr, 6, rec.tags);
+            bindText(artistStmt.ptr, 7, rec.imagePath);
+            bindText(artistStmt.ptr, 8, rec.source);
+            bindText(artistStmt.ptr, 9, rec.sourceUrl);
+            sqlite3_bind_int64(artistStmt.ptr, 10, rec.updatedAtMs);
+            if (sqlite3_step(artistStmt.ptr) != SQLITE_DONE) {
+                const auto err = sqliteError(m_db, "insert artist_info_cache");
                 rollback();
                 return tl::unexpected(err);
             }

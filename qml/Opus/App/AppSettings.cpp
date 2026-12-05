@@ -58,6 +58,13 @@ struct SettingsState {
     QString listenBrainzToken;
     QString listenBrainzServerUrl = QStringLiteral("https://api.listenbrainz.org");
     QString networkProxyUrl;
+    bool onlineSourceLrclib = true;
+    bool onlineSourceMusicBrainz = true;
+    bool onlineSourceItunes = true;
+    bool onlineSourceWikipedia = true;
+    bool onlineSourcePlugins = true;
+    bool onlineAutoFetchLyrics = false;
+    bool onlineAutoFetchCover = false;
     QHash<QString, QString> customShortcuts;
     QString lyricsStyle = QStringLiteral("immersive");
     double lyricsFontScale = 1.0;
@@ -289,6 +296,13 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
                                  .trimmed();
     s.listenBrainzServerUrl = rawLbUrl.isEmpty() ? QStringLiteral("https://api.listenbrainz.org") : rawLbUrl;
     s.networkProxyUrl = settings.value(QStringLiteral("net/proxyUrl")).toString().trimmed();
+    s.onlineSourceLrclib = settings.value(QStringLiteral("online/sourceLrclib"), true).toBool();
+    s.onlineSourceMusicBrainz = settings.value(QStringLiteral("online/sourceMusicBrainz"), true).toBool();
+    s.onlineSourceItunes = settings.value(QStringLiteral("online/sourceItunes"), true).toBool();
+    s.onlineSourceWikipedia = settings.value(QStringLiteral("online/sourceWikipedia"), true).toBool();
+    s.onlineSourcePlugins = settings.value(QStringLiteral("online/sourcePlugins"), true).toBool();
+    s.onlineAutoFetchLyrics = settings.value(QStringLiteral("online/autoFetchLyrics"), false).toBool();
+    s.onlineAutoFetchCover = settings.value(QStringLiteral("online/autoFetchCover"), false).toBool();
     s.customShortcuts.clear();
     const auto& defs = defaultShortcuts();
     for (auto it = defs.cbegin(); it != defs.cend(); ++it) {
@@ -415,6 +429,13 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.listenBrainzToken.clear();
     s.listenBrainzServerUrl = QStringLiteral("https://api.listenbrainz.org");
     s.networkProxyUrl.clear();
+    s.onlineSourceLrclib = true;
+    s.onlineSourceMusicBrainz = true;
+    s.onlineSourceItunes = true;
+    s.onlineSourceWikipedia = true;
+    s.onlineSourcePlugins = true;
+    s.onlineAutoFetchLyrics = false;
+    s.onlineAutoFetchCover = false;
     s.customShortcuts.clear();
     s.lyricsStyle = QStringLiteral("immersive");
     s.lyricsFontScale = 1.0;
@@ -910,6 +931,111 @@ void AppSettings::setNetworkProxyUrl(const QString& url) {
     settings.setValue(QStringLiteral("net/proxyUrl"), cleaned);
     settings.sync();
     emit networkProxyChanged();
+}
+
+bool AppSettings::onlineSourceLrclib() const {
+    return state().onlineSourceLrclib;
+}
+
+void AppSettings::setOnlineSourceLrclib(bool enabled) {
+    if (enabled == state().onlineSourceLrclib) {
+        return;
+    }
+    state().onlineSourceLrclib = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/sourceLrclib"), enabled);
+    settings.sync();
+    emit onlineEnrichmentChanged();
+}
+
+bool AppSettings::onlineSourceMusicBrainz() const {
+    return state().onlineSourceMusicBrainz;
+}
+
+void AppSettings::setOnlineSourceMusicBrainz(bool enabled) {
+    if (enabled == state().onlineSourceMusicBrainz) {
+        return;
+    }
+    state().onlineSourceMusicBrainz = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/sourceMusicBrainz"), enabled);
+    settings.sync();
+    emit onlineEnrichmentChanged();
+}
+
+bool AppSettings::onlineSourceItunes() const {
+    return state().onlineSourceItunes;
+}
+
+void AppSettings::setOnlineSourceItunes(bool enabled) {
+    if (enabled == state().onlineSourceItunes) {
+        return;
+    }
+    state().onlineSourceItunes = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/sourceItunes"), enabled);
+    settings.sync();
+    emit onlineEnrichmentChanged();
+}
+
+bool AppSettings::onlineSourceWikipedia() const {
+    return state().onlineSourceWikipedia;
+}
+
+void AppSettings::setOnlineSourceWikipedia(bool enabled) {
+    if (enabled == state().onlineSourceWikipedia) {
+        return;
+    }
+    state().onlineSourceWikipedia = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/sourceWikipedia"), enabled);
+    settings.sync();
+    emit onlineEnrichmentChanged();
+}
+
+bool AppSettings::onlineSourcePlugins() const {
+    return state().onlineSourcePlugins;
+}
+
+void AppSettings::setOnlineSourcePlugins(bool enabled) {
+    if (enabled == state().onlineSourcePlugins) {
+        return;
+    }
+    state().onlineSourcePlugins = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/sourcePlugins"), enabled);
+    settings.sync();
+    emit onlineEnrichmentChanged();
+}
+
+bool AppSettings::onlineAutoFetchLyrics() const {
+    return state().onlineAutoFetchLyrics;
+}
+
+void AppSettings::setOnlineAutoFetchLyrics(bool enabled) {
+    if (enabled == state().onlineAutoFetchLyrics) {
+        return;
+    }
+    state().onlineAutoFetchLyrics = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/autoFetchLyrics"), enabled);
+    settings.sync();
+    emit onlineEnrichmentChanged();
+}
+
+bool AppSettings::onlineAutoFetchCover() const {
+    return state().onlineAutoFetchCover;
+}
+
+void AppSettings::setOnlineAutoFetchCover(bool enabled) {
+    if (enabled == state().onlineAutoFetchCover) {
+        return;
+    }
+    state().onlineAutoFetchCover = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/autoFetchCover"), enabled);
+    settings.sync();
+    emit onlineEnrichmentChanged();
 }
 
 QNetworkProxy AppSettings::parseNetworkProxy(const QString& proxyUrl) {

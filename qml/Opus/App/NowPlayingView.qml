@@ -246,16 +246,60 @@ Item {
     function searchOnlineLyrics(): void {
         overlay.sleepMenuOpen = false;
         overlay.onlineLyricsOpen = true;
-        if (PluginManager.enabledCount <= 0) {
-            overlay.onlineLyricsResults = [];
-            overlay.onlineLyricsMessage = qsTr("No plugins enabled. Enable a lyrics provider plugin in Settings → Plugins.");
-            return;
+        onlineLyricsTitleInput.text = PlaybackController.title;
+        onlineLyricsArtistInput.text = PlaybackController.artist;
+        const meta = LibraryModel.entryMetadata(PlaybackController.currentPath);
+        OnlineEnrichmentClient.searchLyrics(
+            PlaybackController.title,
+            PlaybackController.artist,
+            String(meta.album ?? ""),
+            PlaybackController.duration,
+            PluginManager);
+    }
+
+    function runCustomOnlineLyricsSearch(): void {
+        const meta = LibraryModel.entryMetadata(PlaybackController.currentPath);
+        OnlineEnrichmentClient.searchLyrics(
+            onlineLyricsTitleInput.text,
+            onlineLyricsArtistInput.text,
+            String(meta.album ?? ""),
+            PlaybackController.duration,
+            PluginManager);
+    }
+
+    Timer {
+        id: optInAutoFetchTimer
+        interval: 900
+        repeat: false
+        onTriggered: {
+            if (!PlaybackController.hasTrack)
+                return;
+            if (!AppSettings.onlineAutoFetchLyrics && !AppSettings.onlineAutoFetchCover)
+                return;
+            const path = PlaybackController.currentPath;
+            const meta = LibraryModel.entryMetadata(path);
+            OnlineEnrichmentClient.maybeAutoFetchForTrack(
+                path,
+                PlaybackController.title,
+                PlaybackController.artist,
+                String(meta.album ?? ""),
+                PlaybackController.duration,
+                LyricsModel.hasLyrics,
+                PlaybackController.artwork.toString() !== "",
+                LyricsModel,
+                LibraryModel,
+                PlaybackController,
+                UserLibrary,
+                PluginManager);
         }
-        const list = PluginManager.queryPluginLyrics(PlaybackController.title, PlaybackController.artist);
-        overlay.onlineLyricsResults = list;
-        overlay.onlineLyricsMessage = list.length === 0
-            ? qsTr("No online lyrics matched this track from enabled plugins.")
-            : "";
+    }
+
+    Connections {
+        target: PlaybackController
+        function onTrackChanged() {
+            if (AppSettings.onlineAutoFetchLyrics || AppSettings.onlineAutoFetchCover)
+                optInAutoFetchTimer.restart();
+        }
     }
 
     Timer {
@@ -4021,8 +4065,8 @@ Item {
             enabled: overlay.onlineLyricsOpen
             z: 15
             anchors.centerIn: parent
-            width: Math.min(460, parent.width - Theme.spacing.s32)
-            height: Math.min(420, onlineLyrCol.implicitHeight + 2 * Theme.spacing.s20)
+            width: Math.min(520, parent.width - Theme.spacing.s32)
+            height: Math.min(520, onlineLyrCol.implicitHeight + 2 * Theme.spacing.s20)
             radius: Theme.radius.r16
             color: Theme.darkPalette.surfaceRaised
             border.width: 1
@@ -4054,7 +4098,7 @@ Item {
                     Label {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Online Lyrics Candidates")
+                        text: qsTr("Online Lyrics Search")
                         textStyle: Theme.typography.headline
                         color: Theme.darkPalette.labelPrimary
                     }
@@ -4072,20 +4116,175 @@ Item {
                     }
                 }
 
+                // Editable title / artist query bar so messy filenames can be refined immediately
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Rectangle {
+                        width: Math.floor((parent.width - 78 - 2 * Theme.spacing.s8) * 0.56)
+                        height: 32
+                        radius: Theme.radius.r8
+                        color: Theme.darkPalette.surfaceSunken
+                        border.width: 1
+                        border.color: onlineLyricsTitleInput.activeFocus ? overlay.stageAccent : Theme.darkPalette.separator
+
+                        TextInput {
+                            id: onlineLyricsTitleInput
+                            anchors.fill: parent
+                            anchors.leftMargin: Theme.spacing.s8
+                            anchors.rightMargin: Theme.spacing.s8
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Theme.darkPalette.labelPrimary
+                            selectionColor: Theme.darkPalette.fillSelected
+                            selectedTextColor: Theme.darkPalette.labelPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.typography.callout.size
+                            selectByMouse: true
+                            clip: true
+                            onAccepted: overlay.runCustomOnlineLyricsSearch()
+
+                            Label {
+                                anchors.fill: parent
+                                verticalAlignment: Text.AlignVCenter
+                                visible: onlineLyricsTitleInput.text.length === 0
+                                text: qsTr("Song title")
+                                textStyle: Theme.typography.callout
+                                color: Theme.darkPalette.labelTertiary
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width - 78 - 2 * Theme.spacing.s8 - Math.floor((parent.width - 78 - 2 * Theme.spacing.s8) * 0.56)
+                        height: 32
+                        radius: Theme.radius.r8
+                        color: Theme.darkPalette.surfaceSunken
+                        border.width: 1
+                        border.color: onlineLyricsArtistInput.activeFocus ? overlay.stageAccent : Theme.darkPalette.separator
+
+                        TextInput {
+                            id: onlineLyricsArtistInput
+                            anchors.fill: parent
+                            anchors.leftMargin: Theme.spacing.s8
+                            anchors.rightMargin: Theme.spacing.s8
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Theme.darkPalette.labelPrimary
+                            selectionColor: Theme.darkPalette.fillSelected
+                            selectedTextColor: Theme.darkPalette.labelPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.typography.callout.size
+                            selectByMouse: true
+                            clip: true
+                            onAccepted: overlay.runCustomOnlineLyricsSearch()
+
+                            Label {
+                                anchors.fill: parent
+                                verticalAlignment: Text.AlignVCenter
+                                visible: onlineLyricsArtistInput.text.length === 0
+                                text: qsTr("Artist")
+                                textStyle: Theme.typography.callout
+                                color: Theme.darkPalette.labelTertiary
+                            }
+                        }
+                    }
+
+                    Button {
+                        width: 78
+                        height: 32
+                        variant: "primary"
+                        enabled: !OnlineEnrichmentClient.lyricsSearching
+                            && (onlineLyricsTitleInput.text.trim() !== "" || onlineLyricsArtistInput.text.trim() !== "")
+                        text: OnlineEnrichmentClient.lyricsSearching ? qsTr("…") : qsTr("Search")
+                        onClicked: overlay.runCustomOnlineLyricsSearch()
+                    }
+                }
+
+                // User-selectable source chips (LRCLIB built-in open API + installed third-party plugins)
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Sources:")
+                        textStyle: Theme.typography.caption
+                        color: Theme.darkPalette.labelTertiary
+                    }
+
+                    Rectangle {
+                        height: 24
+                        width: lrclibChipLbl.implicitWidth + Theme.spacing.s16
+                        radius: 12
+                        color: AppSettings.onlineSourceLrclib
+                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                            : Theme.darkPalette.surfaceSunken
+                        border.width: AppSettings.onlineSourceLrclib ? 1 : 0
+                        border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.48)
+
+                        Label {
+                            id: lrclibChipLbl
+                            anchors.centerIn: parent
+                            text: AppSettings.onlineSourceLrclib ? qsTr("LRCLIB ✓") : qsTr("LRCLIB")
+                            textStyle: Theme.typography.captionStrong
+                            color: AppSettings.onlineSourceLrclib ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                AppSettings.onlineSourceLrclib = !AppSettings.onlineSourceLrclib;
+                                overlay.runCustomOnlineLyricsSearch();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 24
+                        width: plugLyrChipLbl.implicitWidth + Theme.spacing.s16
+                        radius: 12
+                        color: AppSettings.onlineSourcePlugins
+                            ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                            : Theme.darkPalette.surfaceSunken
+                        border.width: AppSettings.onlineSourcePlugins ? 1 : 0
+                        border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.48)
+
+                        Label {
+                            id: plugLyrChipLbl
+                            anchors.centerIn: parent
+                            text: AppSettings.onlineSourcePlugins
+                                ? qsTr("Plugins (%1) ✓").arg(PluginManager.enabledCount)
+                                : qsTr("Plugins (%1)").arg(PluginManager.enabledCount)
+                            textStyle: Theme.typography.captionStrong
+                            color: AppSettings.onlineSourcePlugins ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                AppSettings.onlineSourcePlugins = !AppSettings.onlineSourcePlugins;
+                                overlay.runCustomOnlineLyricsSearch();
+                            }
+                        }
+                    }
+                }
+
                 Label {
-                    visible: overlay.onlineLyricsMessage !== ""
+                    visible: OnlineEnrichmentClient.lyricsSearching || OnlineEnrichmentClient.lyricsError !== ""
                     width: parent.width
                     wrapMode: Text.WordWrap
                     elide: Text.ElideNone
-                    text: overlay.onlineLyricsMessage
+                    text: OnlineEnrichmentClient.lyricsSearching
+                        ? qsTr("Searching enabled sources…")
+                        : OnlineEnrichmentClient.lyricsError
                     textStyle: Theme.typography.callout
                     color: Theme.darkPalette.labelSecondary
                 }
 
                 Flickable {
-                    visible: overlay.onlineLyricsResults.length > 0
+                    visible: OnlineEnrichmentClient.lyricsResults.length > 0
                     width: parent.width
-                    height: Math.min(280, onlineCandList.implicitHeight)
+                    height: Math.min(310, onlineCandList.implicitHeight)
                     contentWidth: width
                     contentHeight: onlineCandList.implicitHeight
                     clip: true
@@ -4096,7 +4295,7 @@ Item {
                         spacing: Theme.spacing.s8
 
                         Repeater {
-                            model: overlay.onlineLyricsResults
+                            model: OnlineEnrichmentClient.lyricsResults
 
                             delegate: Rectangle {
                                 id: candCard
@@ -4126,11 +4325,31 @@ Item {
                                     }
                                     Label {
                                         width: parent.width
-                                        text: String(candCard.modelData.artist ?? "")
-                                            + " · " + String(candCard.modelData.pluginName ?? "")
-                                            + (candCard.modelData.synced ? " · SYNC" : "")
+                                        text: {
+                                            let parts = [];
+                                            const a = String(candCard.modelData.artist ?? "");
+                                            if (a !== "") parts.push(a);
+                                            const al = String(candCard.modelData.album ?? "");
+                                            if (al !== "") parts.push(al);
+                                            const src = String(candCard.modelData.source ?? "");
+                                            if (src !== "") parts.push(src);
+                                            if (candCard.modelData.synced) parts.push(qsTr("Synced"));
+                                            else if (candCard.modelData.instrumental) parts.push(qsTr("Instrumental"));
+                                            else parts.push(qsTr("Plain"));
+                                            const delta = Number(candCard.modelData.durationDeltaSec ?? -1);
+                                            if (delta >= 0) parts.push("±" + delta.toFixed(1) + "s");
+                                            return parts.join(" · ");
+                                        }
+                                        textStyle: Theme.typography.captionStrong
+                                        color: candCard.modelData.synced ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        visible: String(candCard.modelData.preview ?? "") !== ""
+                                        width: parent.width
+                                        text: String(candCard.modelData.preview ?? "")
                                         textStyle: Theme.typography.caption
-                                        color: Theme.darkPalette.labelSecondary
+                                        color: Theme.darkPalette.labelTertiary
                                         elide: Text.ElideRight
                                     }
                                 }
@@ -4141,7 +4360,8 @@ Item {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        if (LyricsModel.saveAndBindLyricsText(String(candCard.modelData.lyrics ?? ""))) {
+                                        const text = String(candCard.modelData.lyrics ?? "");
+                                        if (text !== "" && LyricsModel.saveAndBindLyricsText(text)) {
                                             overlay.onlineLyricsOpen = false;
                                         }
                                     }

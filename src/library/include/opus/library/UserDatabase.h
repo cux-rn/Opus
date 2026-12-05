@@ -46,6 +46,18 @@ struct TrackMetadataOverride {
     double bpm = 0.0;
 };
 
+struct ArtistInfoRecord {
+    std::string name;
+    std::string bio;
+    std::string country;
+    std::string activeYears;
+    std::string tags;
+    std::string imagePath;
+    std::string source;
+    std::string sourceUrl;
+    std::int64_t updatedAtMs = 0;
+};
+
 struct PlayEvent {
     std::string trackKey;
     std::int64_t playedAtMs = 0;
@@ -104,13 +116,17 @@ struct UserSnapshot {
         std::string apoText;
     };
     std::vector<CustomEqPreset> eqPresets; ///< User-saved custom PEQ profiles in Equalizer APO text format.
+    std::unordered_map<std::string, std::string>
+        customArtwork; ///< Track key -> cached local cover image path (never modifies audio files).
+    std::unordered_map<std::string, ArtistInfoRecord>
+        artistInfo; ///< Lowercased artist key -> cached biography, tags, origin & local portrait path.
 };
 
 /// SQLite 3 (WAL) backing store for precious user data (`user.db`, ADR-0003).
 /// Pure C++, no Qt (domain layer). Kept separate from the rebuildable `library.db` cache.
 class UserDatabase {
 public:
-    static constexpr int kSchemaVersion = 13;
+    static constexpr int kSchemaVersion = 14;
 
     ~UserDatabase();
     UserDatabase(UserDatabase&& other) noexcept;

@@ -1453,6 +1453,14 @@ void overlayUserMetadata(LibraryModel::Entry& e) {
     e.artist = nextArtist;
     e.album = nextAlbum;
     e.bpm = nextBpm;
+    const QString customArt = UserLibrary::trackCustomArtworkPath(e.path);
+    if (!customArt.isEmpty()) {
+        e.artwork = customArt;
+        e.embeddedArtwork = false;
+    } else {
+        e.artwork = e.rawArtwork;
+        e.embeddedArtwork = e.rawEmbeddedArtwork;
+    }
     if (textChanged) {
         e.searchKey = fromUtf8(
             library::buildSearchKey(toUtf8(e.title), toUtf8(e.artist), toUtf8(e.album), toUtf8(e.mapper)));
@@ -1478,6 +1486,8 @@ void LibraryModel::applyEntries(std::vector<Entry> entries) {
         e.rawArtist = e.artist;
         e.rawAlbum = e.album;
         e.rawBpm = e.bpm;
+        e.rawArtwork = e.artwork;
+        e.rawEmbeddedArtwork = e.embeddedArtwork;
         if (hasOverrides) {
             overlayUserMetadata(e);
         }
@@ -1555,6 +1565,18 @@ QVariantMap LibraryModel::entryMetadata(const QString& path) const {
                                {QStringLiteral("artist"), e.artist},
                                {QStringLiteral("album"), e.album},
                                {QStringLiteral("bpm"), e.bpm}};
+        }
+    }
+    return {};
+}
+
+QVariantMap LibraryModel::entryArtwork(const QString& path) const {
+    const std::string target = normalizePathString(path);
+    for (const Entry& e : m_entries) {
+        if (normalizePathString(e.path) == target) {
+            return QVariantMap{{QStringLiteral("artworkFile"), e.artwork},
+                               {QStringLiteral("embeddedArtwork"), e.embeddedArtwork},
+                               {QStringLiteral("artworkUrl"), artworkUrl(e)}};
         }
     }
     return {};

@@ -546,6 +546,115 @@ Item {
             }
         }
 
+        // Artist Biography & Profile banner when viewing an Artist detail page (Wikipedia + MusicBrainz + Plugins)
+        Rectangle {
+            id: artistBanner
+            visible: LibraryModel.scopeKind === "artist" && page.title.trim() !== ""
+            width: parent.width
+            height: artistBannerCol.implicitHeight + 2 * Theme.spacing.s12
+            radius: Theme.radius.r12
+            color: Theme.color.surfaceSunken
+
+            readonly property var info: (UserLibrary.revision >= 0 && LibraryModel.scopeKind === "artist")
+                ? UserLibrary.artistInfo(page.title)
+                : ({})
+
+            Column {
+                id: artistBannerCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing.s12
+                spacing: Theme.spacing.s8
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing.s12
+
+                    Rectangle {
+                        visible: String(artistBanner.info.imageUrl ?? "") !== ""
+                        width: 56
+                        height: 56
+                        radius: 28
+                        color: Theme.color.surfaceRaised
+                        clip: true
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        Image {
+                            anchors.fill: parent
+                            source: String(artistBanner.info.imageUrl ?? "")
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                            - (String(artistBanner.info.imageUrl ?? "") !== "" ? (56 + Theme.spacing.s12) : 0)
+                            - artistFetchBtn.width - Theme.spacing.s12
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s4
+
+                        Label {
+                            width: parent.width
+                            text: {
+                                if (!Boolean(artistBanner.info.hasInfo))
+                                    return qsTr("Fetch public artist biography, tags and portrait on demand.");
+                                let parts = [];
+                                const c = String(artistBanner.info.country ?? "");
+                                const y = String(artistBanner.info.activeYears ?? "");
+                                const t = String(artistBanner.info.tags ?? "");
+                                if (c !== "") parts.push(c);
+                                if (y !== "") parts.push(y);
+                                if (t !== "") parts.push(t);
+                                return parts.length > 0 ? parts.join(" · ") : qsTr("Artist profile cached");
+                            }
+                            textStyle: Theme.typography.captionStrong
+                            color: Boolean(artistBanner.info.hasInfo) ? Theme.color.accent : Theme.color.labelSecondary
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            visible: Boolean(artistBanner.info.hasInfo)
+                                && String(artistBanner.info.bio ?? "") !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 3
+                            elide: Text.ElideRight
+                            text: String(artistBanner.info.bio ?? "")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelPrimary
+                        }
+                    }
+
+                    Button {
+                        id: artistFetchBtn
+                        anchors.verticalCenter: parent.verticalCenter
+                        variant: "secondary"
+                        height: 30
+                        enabled: !OnlineEnrichmentClient.artistFetching
+                        text: OnlineEnrichmentClient.artistFetching
+                            ? qsTr("Fetching…")
+                            : (Boolean(artistBanner.info.hasInfo) ? qsTr("Refresh Info") : qsTr("Fetch Artist Info"))
+                        onClicked: OnlineEnrichmentClient.fetchArtistInfo(
+                            page.title,
+                            LanguageManager.effectiveLanguage,
+                            UserLibrary,
+                            PluginManager)
+                    }
+                }
+
+                Label {
+                    visible: OnlineEnrichmentClient.artistError !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: OnlineEnrichmentClient.artistError
+                    textStyle: Theme.typography.caption
+                    color: Theme.color.labelSecondary
+                }
+            }
+        }
+
         // Listening Insights / Weekly & Monthly Recap strip on History & Most Played (FEATURE_MATRIX §6)
         Rectangle {
             id: recapCard

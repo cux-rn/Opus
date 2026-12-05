@@ -3540,6 +3540,34 @@ void PlaybackController::updateInspectedMetadata(const QString& path, const QStr
     }
 }
 
+void PlaybackController::updateTrackArtwork(const QString& path, const QString& artworkFile, bool embedded) {
+    const std::string target = normalizePathKey(path);
+    if (target.empty()) {
+        return;
+    }
+    LibraryModel::Entry tmp;
+    tmp.artwork = artworkFile.trimmed();
+    tmp.embeddedArtwork = embedded;
+    const QUrl url = LibraryModel::artworkUrl(tmp);
+
+    bool queueMutated = false;
+    for (Track& qt : m_queue) {
+        if (normalizePathKey(qt.path) == target) {
+            qt.artwork = url;
+            qt.artworkFile = tmp.artwork;
+            qt.artworkEmbedded = embedded;
+            queueMutated = true;
+        }
+    }
+    if (const Track* cur = current(); cur != nullptr && normalizePathKey(cur->path) == target) {
+        emit trackChanged();
+        updateCoverAccentAsync();
+    }
+    if (queueMutated) {
+        emit upNextChanged();
+    }
+}
+
 void PlaybackController::analyzeInspectedLoudness() {
     if (m_analyzingInspectedLoudness) {
         return;

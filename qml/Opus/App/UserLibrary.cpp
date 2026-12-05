@@ -119,6 +119,19 @@ struct UserState {
         QString apoText;
     };
     std::vector<CustomEqPresetRecord> eqPresets;
+    QHash<QString, QString> customArtwork;
+    struct ArtistInfoData {
+        QString name;
+        QString bio;
+        QString country;
+        QString activeYears;
+        QString tags;
+        QString imagePath;
+        QString source;
+        QString sourceUrl;
+        qint64 updatedAtMs = 0;
+    };
+    QHash<QString, ArtistInfoData> artistInfo;
 };
 
 UserState& state() {
@@ -253,6 +266,8 @@ void clearStateCollections(UserState& s) {
     s.trackTags.clear();
     s.trackBookmarks.clear();
     s.eqPresets.clear();
+    s.customArtwork.clear();
+    s.artistInfo.clear();
 }
 
 void applySnapshot(const library::UserSnapshot& snap, UserState& s) {
@@ -271,6 +286,30 @@ void applySnapshot(const library::UserSnapshot& snap, UserState& s) {
     }
     for (const auto& [k, v] : snap.customLyrics) {
         s.customLyrics.insert(fromUtf8(k), fromUtf8(v));
+    }
+    for (const auto& [k, v] : snap.customArtwork) {
+        const QString key = fromUtf8(k);
+        const QString path = fromUtf8(v);
+        if (!key.isEmpty() && !path.isEmpty()) {
+            s.customArtwork.insert(key, path);
+        }
+    }
+    for (const auto& [k, v] : snap.artistInfo) {
+        const QString key = fromUtf8(k);
+        if (key.isEmpty()) {
+            continue;
+        }
+        UserState::ArtistInfoData rec;
+        rec.name = fromUtf8(v.name);
+        rec.bio = fromUtf8(v.bio);
+        rec.country = fromUtf8(v.country);
+        rec.activeYears = fromUtf8(v.activeYears);
+        rec.tags = fromUtf8(v.tags);
+        rec.imagePath = fromUtf8(v.imagePath);
+        rec.source = fromUtf8(v.source);
+        rec.sourceUrl = fromUtf8(v.sourceUrl);
+        rec.updatedAtMs = static_cast<qint64>(v.updatedAtMs);
+        s.artistInfo.insert(key, std::move(rec));
     }
     s.playlists.reserve(snap.playlists.size());
     for (const library::UserPlaylist& pl : snap.playlists) {
@@ -441,6 +480,27 @@ void saveState() {
     }
     for (auto it = s.customLyrics.begin(); it != s.customLyrics.end(); ++it) {
         snap.customLyrics.emplace(toUtf8(it.key()), toUtf8(it.value()));
+    }
+    for (auto it = s.customArtwork.begin(); it != s.customArtwork.end(); ++it) {
+        if (!it.key().isEmpty() && !it.value().isEmpty()) {
+            snap.customArtwork.emplace(toUtf8(it.key()), toUtf8(it.value()));
+        }
+    }
+    for (auto it = s.artistInfo.begin(); it != s.artistInfo.end(); ++it) {
+        if (it.key().isEmpty()) {
+            continue;
+        }
+        library::ArtistInfoRecord rec;
+        rec.name = toUtf8(it.value().name);
+        rec.bio = toUtf8(it.value().bio);
+        rec.country = toUtf8(it.value().country);
+        rec.activeYears = toUtf8(it.value().activeYears);
+        rec.tags = toUtf8(it.value().tags);
+        rec.imagePath = toUtf8(it.value().imagePath);
+        rec.source = toUtf8(it.value().source);
+        rec.sourceUrl = toUtf8(it.value().sourceUrl);
+        rec.updatedAtMs = static_cast<std::int64_t>(it.value().updatedAtMs);
+        snap.artistInfo.emplace(toUtf8(it.key()), std::move(rec));
     }
     snap.playlists.reserve(s.playlists.size());
     for (const PlaylistRecord& pl : s.playlists) {
@@ -694,6 +754,96 @@ void UserLibrary::setTrackCustomLyricPath(const QString& path, const QString& lr
     saveState();
 }
 
+QString UserLibrary::trackCustomArtworkPath(const QString& path) {
+    ensureLoaded();
+    const QString stored = state().customArtwork.value(normalizeKey(path));
+    if (!stored.isEmpty() && !QFileInfo::exists(stored)) {
+        return {};
+    }
+    return stored;
+}
+
+void UserLibrary::setTrackCustomArtworkPath(const QString& path, const QString& coverPath) {
+    ensureLoaded();
+    const QString key = normalizeKey(path);
+    if (key.isEmpty()) {
+        return;
+    }
+    const QString trimmed = coverPath.trimmed();
+    UserState& s = state();
+    if (trimmed.isEmpty()) {
+        if (s.customArtwork.remove(key) == 0) {
+            return;
+        }
+    } else {
+        if (s.customArtwork.value(key) == trimmed) {
+            return;
+        }
+        s.customArtwork.insert(key, trimmed);
+    }
+    saveState();
+}
+
+QVariantMap UserLibrary::artistInfoRecord(const QString& artistName) {
+    ensureLoaded();
+    const QString key = artistName.trimmed().toLower();
+    if (key.isEmpty()) {
+        return {};
+    }
+    const auto it = state().artistInfo.constFind(key);
+    if (it == state().artistInfo.cend()) {
+        return {};
+    }
+    const UserState::ArtistInfoData& rec = it.value();
+    const QString validImg =
+        (!rec.imagePath.isEmpty() && QFileInfo::exists(rec.imagePath)) ? rec.imagePath : QString();
+    return QVariantMap{{QStringLiteral("hasInfo"), true},
+                       {QStringLiteral("name"), rec.name},
+                       {QStringLiteral("bio"), rec.bio},
+                       {QStringLiteral("country"), rec.country},
+                       {QStringLiteral("activeYears"), rec.activeYears},
+                       {QStringLiteral("tags"), rec.tags},
+                       {QStringLiteral("imagePath"), validImg},
+                       {QStringLiteral("imageUrl"),
+                        validImg.isEmpty() ? QString() : QUrl::fromLocalFile(validImg).toString()},
+                       {QStringLiteral("source"), rec.source},
+                       {QStringLiteral("sourceUrl"), rec.sourceUrl},
+                       {QStringLiteral("updatedAtMs"), rec.updatedAtMs}};
+}
+
+void UserLibrary::setArtistInfoRecord(const QString& artistName, const QVariantMap& info) {
+    ensureLoaded();
+    const QString key = artistName.trimmed().toLower();
+    if (key.isEmpty()) {
+        return;
+    }
+    UserState& s = state();
+    if (info.isEmpty()) {
+        if (s.artistInfo.remove(key) == 0) {
+            return;
+        }
+    } else {
+        UserState::ArtistInfoData rec;
+        rec.name = info.value(QStringLiteral("name")).toString().trimmed();
+        if (rec.name.isEmpty()) {
+            rec.name = artistName.trimmed();
+        }
+        rec.bio = info.value(QStringLiteral("bio")).toString().trimmed();
+        rec.country = info.value(QStringLiteral("country")).toString().trimmed();
+        rec.activeYears = info.value(QStringLiteral("activeYears")).toString().trimmed();
+        rec.tags = info.value(QStringLiteral("tags")).toString().trimmed();
+        rec.imagePath = info.value(QStringLiteral("imagePath")).toString().trimmed();
+        rec.source = info.value(QStringLiteral("source")).toString().trimmed();
+        rec.sourceUrl = info.value(QStringLiteral("sourceUrl")).toString().trimmed();
+        rec.updatedAtMs = info.value(QStringLiteral("updatedAtMs")).toLongLong();
+        if (rec.updatedAtMs <= 0) {
+            rec.updatedAtMs = QDateTime::currentMSecsSinceEpoch();
+        }
+        s.artistInfo.insert(key, std::move(rec));
+    }
+    saveState();
+}
+
 bool UserLibrary::pathIsLoved(const QString& path) {
     ensureLoaded();
     const QString key = normalizeKey(path);
@@ -850,6 +1000,42 @@ QString UserLibrary::customLyricPath(const QString& path) const {
 
 void UserLibrary::setCustomLyricPath(const QString& path, const QString& lrcPath) {
     setTrackCustomLyricPath(path, lrcPath);
+}
+
+QString UserLibrary::customArtworkPath(const QString& path) const {
+    return trackCustomArtworkPath(path);
+}
+
+void UserLibrary::setCustomArtworkPath(const QString& path, const QString& coverPath) {
+    setTrackCustomArtworkPath(path, coverPath);
+    ++m_revision;
+    emit lovedChanged();
+    emit metadataOverridesChanged();
+}
+
+void UserLibrary::clearCustomArtwork(const QString& path) {
+    setTrackCustomArtworkPath(path, {});
+    ++m_revision;
+    emit lovedChanged();
+    emit metadataOverridesChanged();
+}
+
+QVariantMap UserLibrary::artistInfo(const QString& artistName) const {
+    return artistInfoRecord(artistName);
+}
+
+void UserLibrary::setArtistInfo(const QString& artistName, const QVariantMap& info) {
+    setArtistInfoRecord(artistName, info);
+    ++m_revision;
+    emit lovedChanged();
+    emit metadataOverridesChanged();
+}
+
+void UserLibrary::clearArtistInfo(const QString& artistName) {
+    setArtistInfoRecord(artistName, {});
+    ++m_revision;
+    emit lovedChanged();
+    emit metadataOverridesChanged();
 }
 
 QString UserLibrary::createPlaylist(const QString& name, const QStringList& initialTracks) {
@@ -2039,7 +2225,7 @@ bool UserLibrary::hasMetadataOverrides() {
         return false;
     }
     ensureLoaded();
-    return !s.trackMetaOverrides.isEmpty();
+    return !s.trackMetaOverrides.isEmpty() || !s.customArtwork.isEmpty();
 }
 
 UserLibrary::TrackMetaOverrideData UserLibrary::trackMetaOverrideData(const QString& path) {

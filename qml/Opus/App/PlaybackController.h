@@ -542,6 +542,9 @@ public:
     /// Immediately syncs displayed metadata in File Info and active playback queue after an in-app override.
     Q_INVOKABLE void updateInspectedMetadata(const QString& path, const QString& title, const QString& artist,
                                              const QString& album, double bpm);
+    /// Immediately syncs displayed cover artwork in active playback queue and re-extracts OKLab accent color.
+    Q_INVOKABLE void updateTrackArtwork(const QString& path, const QString& artworkFile,
+                                        bool embedded = false);
     /// Runs EBU R128 loudness analysis on the currently inspected file and caches it in library.db.
     Q_INVOKABLE void analyzeInspectedLoudness();
     /// Opens Windows Explorer selecting `path`.

@@ -54,6 +54,22 @@ class AppSettings : public QObject {
     /// direct.
     Q_PROPERTY(
         QString networkProxyUrl READ networkProxyUrl WRITE setNetworkProxyUrl NOTIFY networkProxyChanged)
+    /// Selectable legal public online data sources for lyrics, covers, metadata & artist info.
+    Q_PROPERTY(bool onlineSourceLrclib READ onlineSourceLrclib WRITE setOnlineSourceLrclib NOTIFY
+                   onlineEnrichmentChanged)
+    Q_PROPERTY(bool onlineSourceMusicBrainz READ onlineSourceMusicBrainz WRITE setOnlineSourceMusicBrainz
+                   NOTIFY onlineEnrichmentChanged)
+    Q_PROPERTY(bool onlineSourceItunes READ onlineSourceItunes WRITE setOnlineSourceItunes NOTIFY
+                   onlineEnrichmentChanged)
+    Q_PROPERTY(bool onlineSourceWikipedia READ onlineSourceWikipedia WRITE setOnlineSourceWikipedia NOTIFY
+                   onlineEnrichmentChanged)
+    Q_PROPERTY(bool onlineSourcePlugins READ onlineSourcePlugins WRITE setOnlineSourcePlugins NOTIFY
+                   onlineEnrichmentChanged)
+    /// Strictly opt-in background auto-fetch on play (both default false).
+    Q_PROPERTY(bool onlineAutoFetchLyrics READ onlineAutoFetchLyrics WRITE setOnlineAutoFetchLyrics NOTIFY
+                   onlineEnrichmentChanged)
+    Q_PROPERTY(bool onlineAutoFetchCover READ onlineAutoFetchCover WRITE setOnlineAutoFetchCover NOTIFY
+                   onlineEnrichmentChanged)
     /// Customizable in-app keyboard shortcuts map (`actionId -> QKeySequence portable string`).
     Q_PROPERTY(QVariantMap shortcuts READ shortcuts NOTIFY shortcutsChanged)
     Q_PROPERTY(QString lyricsStyle READ lyricsStyle WRITE setLyricsStyle NOTIFY lyricsStyleChanged)
@@ -230,6 +246,20 @@ public:
     void setListenBrainzServerUrl(const QString& url);
     [[nodiscard]] QString networkProxyUrl() const;
     void setNetworkProxyUrl(const QString& url);
+    [[nodiscard]] bool onlineSourceLrclib() const;
+    void setOnlineSourceLrclib(bool enabled);
+    [[nodiscard]] bool onlineSourceMusicBrainz() const;
+    void setOnlineSourceMusicBrainz(bool enabled);
+    [[nodiscard]] bool onlineSourceItunes() const;
+    void setOnlineSourceItunes(bool enabled);
+    [[nodiscard]] bool onlineSourceWikipedia() const;
+    void setOnlineSourceWikipedia(bool enabled);
+    [[nodiscard]] bool onlineSourcePlugins() const;
+    void setOnlineSourcePlugins(bool enabled);
+    [[nodiscard]] bool onlineAutoFetchLyrics() const;
+    void setOnlineAutoFetchLyrics(bool enabled);
+    [[nodiscard]] bool onlineAutoFetchCover() const;
+    void setOnlineAutoFetchCover(bool enabled);
     /// Parses an optional `http://` or `socks5://` proxy URL into a QNetworkProxy (`NoProxy` when empty).
     [[nodiscard]] static QNetworkProxy parseNetworkProxy(const QString& proxyUrl);
     [[nodiscard]] QVariantMap shortcuts() const;
@@ -372,6 +402,7 @@ signals:
     void obsOverlayChanged();
     void listenBrainzChanged();
     void networkProxyChanged();
+    void onlineEnrichmentChanged();
     void shortcutsChanged();
     void lyricsStyleChanged();
     void nowPlayingLyricsOpenChanged();

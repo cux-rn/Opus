@@ -86,6 +86,12 @@ public:
     };
     [[nodiscard]] static bool hasMetadataOverrides();
     [[nodiscard]] static TrackMetaOverrideData trackMetaOverrideData(const QString& path);
+    /// Cached local custom cover image path for `path` (never modifies user audio files).
+    [[nodiscard]] static QString trackCustomArtworkPath(const QString& path);
+    static void setTrackCustomArtworkPath(const QString& path, const QString& coverPath);
+    /// Cached artist bio/country/years/tags/portrait for `artistName`.
+    [[nodiscard]] static QVariantMap artistInfoRecord(const QString& artistName);
+    static void setArtistInfoRecord(const QString& artistName, const QVariantMap& info);
 
     [[nodiscard]] int lovedCount() const;
     [[nodiscard]] int revision() const { return m_revision; }
@@ -121,6 +127,12 @@ public:
     Q_INVOKABLE void setLyricOffsetMs(const QString& path, int offsetMs);
     Q_INVOKABLE [[nodiscard]] QString customLyricPath(const QString& path) const;
     Q_INVOKABLE void setCustomLyricPath(const QString& path, const QString& lrcPath);
+    Q_INVOKABLE [[nodiscard]] QString customArtworkPath(const QString& path) const;
+    Q_INVOKABLE void setCustomArtworkPath(const QString& path, const QString& coverPath);
+    Q_INVOKABLE void clearCustomArtwork(const QString& path);
+    Q_INVOKABLE [[nodiscard]] QVariantMap artistInfo(const QString& artistName) const;
+    Q_INVOKABLE void setArtistInfo(const QString& artistName, const QVariantMap& info);
+    Q_INVOKABLE void clearArtistInfo(const QString& artistName);
 
     Q_INVOKABLE QString createPlaylist(const QString& name, const QStringList& initialTracks = {});
     Q_INVOKABLE void renamePlaylist(const QString& id, const QString& name);

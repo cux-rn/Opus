@@ -68,6 +68,8 @@ qt_add_qml_module(opus_ui
         ListenBrainzScrobbler.cpp
         MusicBrainzClient.h
         MusicBrainzClient.cpp
+        OnlineEnrichmentClient.h
+        OnlineEnrichmentClient.cpp
         NetworkLibraryClient.h
         NetworkLibraryClient.cpp
         PluginManager.h

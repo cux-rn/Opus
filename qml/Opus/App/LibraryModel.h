@@ -112,6 +112,8 @@ public:
         QString phonetic;  ///< Phonetic-only tokens stored for SQLite FTS5.
         QString artwork;   ///< Image file, or the audio file itself when the picture is embedded.
         bool embeddedArtwork = false;
+        QString rawArtwork; ///< Original scanned artwork path before user.db custom artwork overrides.
+        bool rawEmbeddedArtwork = false;
         double bpm = 0.0;
         double rawBpm = 0.0; ///< Original scanned BPM before user.db overrides.
         double starRating = 0.0;
@@ -258,6 +260,8 @@ public:
     void updateTrackBpm(const QString& path, double cueStart, double bpm);
     /// Returns the effective { title, artist, album, bpm } of the entry at `path` (empty if absent).
     Q_INVOKABLE [[nodiscard]] QVariantMap entryMetadata(const QString& path) const;
+    /// Returns the effective { artworkFile, embeddedArtwork } of the entry at `path`.
+    Q_INVOKABLE [[nodiscard]] QVariantMap entryArtwork(const QString& path) const;
     /// Returns every loaded track's path (for UserLibrary::relinkMissingTracks).
     Q_INVOKABLE [[nodiscard]] QStringList allTrackPaths() const;
 

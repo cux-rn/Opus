@@ -73,6 +73,12 @@ Item {
     readonly property var currentOverride: UserLibrary.revision >= 0
         ? UserLibrary.trackMetaOverride(String(panel.info.rawPath ?? ""))
         : ({ hasOverride: false, title: "", artist: "", album: "", bpm: 0 })
+    readonly property string customCoverPath: UserLibrary.revision >= 0 && String(info.rawPath ?? "") !== ""
+        ? UserLibrary.customArtworkPath(String(info.rawPath ?? ""))
+        : ""
+    readonly property var cachedArtistInfo: UserLibrary.revision >= 0 && String(info.artist ?? "").trim() !== ""
+        ? UserLibrary.artistInfo(String(info.artist ?? "").trim())
+        : ({})
 
     visible: sheet.opacity > 0.005 || slide.value < 0.995
     focus: open
@@ -90,6 +96,8 @@ Item {
             pluginMetaResults = [];
             pluginMetaStatus = "";
             MusicBrainzClient.clear();
+            OnlineEnrichmentClient.clearMetadata();
+            OnlineEnrichmentClient.clearArtist();
         }
     }
 
@@ -100,6 +108,7 @@ Item {
             pluginMetaResults = [];
             pluginMetaStatus = "";
             MusicBrainzClient.clear();
+            OnlineEnrichmentClient.clearMetadata();
         } else {
             tagWriteStatus = "";
             pluginMetaResults = [];
@@ -806,10 +815,56 @@ Item {
 
                             Button {
                                 variant: "secondary"
-                                enabled: !MusicBrainzClient.searching && (editTitleField.text.trim() !== "" || editArtistField.text.trim() !== "")
-                                text: MusicBrainzClient.searching ? qsTr("Searching…") : qsTr("MusicBrainz")
-                                onClicked: MusicBrainzClient.lookupRecording(
-                                    editTitleField.text, editArtistField.text, AppSettings.networkProxyUrl)
+                                enabled: !OnlineEnrichmentClient.metadataSearching
+                                    && (editTitleField.text.trim() !== "" || editArtistField.text.trim() !== "")
+                                text: OnlineEnrichmentClient.metadataSearching ? qsTr("Searching…") : qsTr("Online Match")
+                                onClicked: OnlineEnrichmentClient.searchMetadata(
+                                    editTitleField.text, editArtistField.text, PluginManager)
+                            }
+                        }
+
+                        // Selectable online metadata & cover sources
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spacing.s6
+
+                            Repeater {
+                                model: [
+                                    { id: "itunes", label: "iTunes", active: AppSettings.onlineSourceItunes },
+                                    { id: "mb", label: "MusicBrainz", active: AppSettings.onlineSourceMusicBrainz },
+                                    { id: "plugins", label: qsTr("Plugins (%1)").arg(PluginManager.enabledCount), active: AppSettings.onlineSourcePlugins }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: srcPill
+                                    required property var modelData
+                                    height: 22
+                                    width: srcPillLbl.implicitWidth + Theme.spacing.s12
+                                    radius: 11
+                                    color: srcPill.modelData.active ? Theme.color.fillSelected : Theme.color.surfaceSunken
+                                    border.width: srcPill.modelData.active ? 1 : 0
+                                    border.color: Theme.color.accent
+
+                                    Label {
+                                        id: srcPillLbl
+                                        anchors.centerIn: parent
+                                        text: srcPill.modelData.label + (srcPill.modelData.active ? " ✓" : "")
+                                        textStyle: Theme.typography.caption
+                                        color: srcPill.modelData.active ? Theme.color.accent : Theme.color.labelSecondary
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (srcPill.modelData.id === "itunes")
+                                                AppSettings.onlineSourceItunes = !AppSettings.onlineSourceItunes;
+                                            else if (srcPill.modelData.id === "mb")
+                                                AppSettings.onlineSourceMusicBrainz = !AppSettings.onlineSourceMusicBrainz;
+                                            else
+                                                AppSettings.onlineSourcePlugins = !AppSettings.onlineSourcePlugins;
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -826,94 +881,17 @@ Item {
 
                             Button {
                                 variant: "secondary"
-                                text: qsTr("Plugins")
-                                enabled: editTitleField.text.trim() !== "" || editArtistField.text.trim() !== ""
+                                visible: panel.customCoverPath !== ""
+                                text: qsTr("Reset Cover")
                                 onClicked: {
-                                    if (PluginManager.enabledCount <= 0) {
-                                        panel.pluginMetaResults = [];
-                                        panel.pluginMetaStatus = qsTr("No plugins enabled (enable one in Settings → Plugins).");
+                                    const path = String(panel.info.rawPath ?? "");
+                                    if (path === "")
                                         return;
-                                    }
-                                    const res = PluginManager.queryPluginMetadata(editTitleField.text, editArtistField.text);
-                                    panel.pluginMetaResults = res;
-                                    panel.pluginMetaStatus = res.length === 0 ? qsTr("No matches returned by enabled plugins.") : "";
-                                }
-                            }
-                        }
-
-                        Label {
-                            visible: panel.pluginMetaStatus !== ""
-                            width: parent.width
-                            wrapMode: Text.WordWrap
-                            text: panel.pluginMetaStatus
-                            textStyle: Theme.typography.caption
-                            color: Theme.color.labelSecondary
-                        }
-
-                        Column {
-                            visible: panel.pluginMetaResults.length > 0
-                            width: parent.width
-                            spacing: Theme.spacing.s4
-
-                            Label {
-                                text: qsTr("Plugin metadata matches (click to fill)")
-                                textStyle: Theme.typography.captionStrong
-                                color: Theme.color.labelSecondary
-                            }
-
-                            Repeater {
-                                model: panel.pluginMetaResults
-
-                                delegate: Rectangle {
-                                    id: pmRow
-                                    required property var modelData
-                                    width: parent.width
-                                    height: pmTextCol.implicitHeight + Theme.spacing.s12
-                                    radius: Theme.radius.r8
-                                    color: pmMouse.containsMouse ? Theme.color.fillSelected : Theme.color.surfaceSunken
-
-                                    Column {
-                                        id: pmTextCol
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        anchors.leftMargin: Theme.spacing.s8
-                                        anchors.rightMargin: Theme.spacing.s8
-                                        spacing: Theme.spacing.s2
-
-                                        Label {
-                                            width: parent.width
-                                            text: String(pmRow.modelData.title ?? "")
-                                            textStyle: Theme.typography.callout
-                                            elide: Text.ElideRight
-                                        }
-                                        Label {
-                                            width: parent.width
-                                            text: String(pmRow.modelData.artist ?? "")
-                                                + (pmRow.modelData.album ? " · " + String(pmRow.modelData.album) : "")
-                                                + (pmRow.modelData.pluginName ? " · " + String(pmRow.modelData.pluginName) : "")
-                                            textStyle: Theme.typography.caption
-                                            color: Theme.color.labelSecondary
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: pmMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (pmRow.modelData.title)
-                                                editTitleField.text = String(pmRow.modelData.title);
-                                            if (pmRow.modelData.artist)
-                                                editArtistField.text = String(pmRow.modelData.artist);
-                                            if (pmRow.modelData.album)
-                                                editAlbumField.text = String(pmRow.modelData.album);
-                                            if (pmRow.modelData.bpm && Number(pmRow.modelData.bpm) > 0)
-                                                editBpmField.text = String(pmRow.modelData.bpm);
-                                        }
-                                    }
+                                    UserLibrary.clearCustomArtwork(path);
+                                    LibraryModel.applyMetadataOverrides();
+                                    const art = LibraryModel.entryArtwork(path);
+                                    PlaybackController.updateTrackArtwork(
+                                        path, String(art.artworkFile ?? ""), Boolean(art.embeddedArtwork));
                                 }
                             }
                         }
@@ -928,78 +906,280 @@ Item {
                         }
 
                         Label {
-                            visible: MusicBrainzClient.error !== ""
+                            visible: OnlineEnrichmentClient.coverStatus !== ""
                             width: parent.width
                             wrapMode: Text.WordWrap
-                            text: MusicBrainzClient.error
+                            text: OnlineEnrichmentClient.coverStatus
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.accent
+                        }
+
+                        Label {
+                            visible: OnlineEnrichmentClient.metadataError !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            text: OnlineEnrichmentClient.metadataError
                             textStyle: Theme.typography.caption
                             color: Theme.color.labelSecondary
                         }
 
                         Column {
-                            visible: MusicBrainzClient.results.length > 0
+                            visible: OnlineEnrichmentClient.metadataResults.length > 0
                             width: parent.width
-                            spacing: Theme.spacing.s4
+                            spacing: Theme.spacing.s6
 
                             Label {
-                                text: qsTr("MusicBrainz matches (click to fill)")
+                                text: qsTr("Online metadata & cover matches")
                                 textStyle: Theme.typography.captionStrong
                                 color: Theme.color.labelSecondary
                             }
 
                             Repeater {
-                                model: MusicBrainzClient.results
+                                model: OnlineEnrichmentClient.metadataResults
 
                                 delegate: Rectangle {
-                                    id: mbRow
+                                    id: omRow
                                     required property var modelData
                                     width: parent.width
-                                    height: mbTextCol.implicitHeight + Theme.spacing.s12
+                                    height: Math.max(58, omContentCol.implicitHeight + Theme.spacing.s12)
                                     radius: Theme.radius.r8
-                                    color: mbMouse.containsMouse ? Theme.color.fillSelected : Theme.color.surfaceSunken
+                                    color: Theme.color.surfaceSunken
 
-                                    Column {
-                                        id: mbTextCol
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        anchors.leftMargin: Theme.spacing.s8
-                                        anchors.rightMargin: Theme.spacing.s8
-                                        spacing: Theme.spacing.s2
-
-                                        Label {
-                                            width: parent.width
-                                            text: String(mbRow.modelData.title ?? "")
-                                            textStyle: Theme.typography.callout
-                                            elide: Text.ElideRight
-                                        }
-                                        Label {
-                                            width: parent.width
-                                            text: String(mbRow.modelData.artist ?? "")
-                                                + (String(mbRow.modelData.album ?? "") !== "" ? (" · " + String(mbRow.modelData.album)) : "")
-                                                + (String(mbRow.modelData.date ?? "") !== "" ? (" (" + String(mbRow.modelData.date).slice(0, 4) + ")") : "")
-                                            textStyle: Theme.typography.caption
-                                            color: Theme.color.labelSecondary
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: mbMouse
+                                    Row {
                                         anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (String(mbRow.modelData.title ?? "") !== "")
-                                                editTitleField.text = String(mbRow.modelData.title);
-                                            if (String(mbRow.modelData.artist ?? "") !== "")
-                                                editArtistField.text = String(mbRow.modelData.artist);
-                                            if (String(mbRow.modelData.album ?? "") !== "")
-                                                editAlbumField.text = String(mbRow.modelData.album);
+                                        anchors.margins: Theme.spacing.s8
+                                        spacing: Theme.spacing.s8
+
+                                        Rectangle {
+                                            width: 44
+                                            height: 44
+                                            radius: Theme.radius.r6
+                                            color: Theme.color.surfaceRaised
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            clip: true
+
+                                            Image {
+                                                anchors.fill: parent
+                                                source: String(omRow.modelData.coverArtUrl ?? "")
+                                                fillMode: Image.PreserveAspectCrop
+                                                asynchronous: true
+                                                cache: true
+                                            }
+                                        }
+
+                                        Column {
+                                            id: omContentCol
+                                            width: parent.width - 44 - Theme.spacing.s8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: Theme.spacing.s4
+
+                                            Label {
+                                                width: parent.width
+                                                text: String(omRow.modelData.title ?? "")
+                                                textStyle: Theme.typography.callout
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                width: parent.width
+                                                text: String(omRow.modelData.artist ?? "")
+                                                    + (String(omRow.modelData.album ?? "") !== "" ? (" · " + String(omRow.modelData.album)) : "")
+                                                    + (String(omRow.modelData.date ?? "") !== "" ? (" (" + String(omRow.modelData.date).slice(0, 4) + ")") : "")
+                                                    + (String(omRow.modelData.source ?? "") !== "" ? (" · " + String(omRow.modelData.source)) : "")
+                                                textStyle: Theme.typography.caption
+                                                color: Theme.color.labelSecondary
+                                                elide: Text.ElideRight
+                                            }
+                                            Row {
+                                                spacing: Theme.spacing.s6
+
+                                                Rectangle {
+                                                    height: 22
+                                                    width: fillInfoLbl.implicitWidth + Theme.spacing.s12
+                                                    radius: 6
+                                                    color: fillInfoMouse.containsMouse ? Theme.color.fillSelected : Theme.color.surfaceRaised
+                                                    Label {
+                                                        id: fillInfoLbl
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("Fill Info")
+                                                        textStyle: Theme.typography.captionStrong
+                                                        color: Theme.color.labelPrimary
+                                                    }
+                                                    MouseArea {
+                                                        id: fillInfoMouse
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            if (String(omRow.modelData.title ?? "") !== "")
+                                                                editTitleField.text = String(omRow.modelData.title);
+                                                            if (String(omRow.modelData.artist ?? "") !== "")
+                                                                editArtistField.text = String(omRow.modelData.artist);
+                                                            if (String(omRow.modelData.album ?? "") !== "")
+                                                                editAlbumField.text = String(omRow.modelData.album);
+                                                            if (omRow.modelData.bpm && Number(omRow.modelData.bpm) > 0)
+                                                                editBpmField.text = String(omRow.modelData.bpm);
+                                                        }
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    visible: String(omRow.modelData.coverArtUrl ?? "") !== ""
+                                                    height: 22
+                                                    width: applyCovLbl.implicitWidth + Theme.spacing.s12
+                                                    radius: 6
+                                                    color: applyCovMouse.containsMouse ? Theme.color.fillSelected : Theme.color.surfaceRaised
+                                                    Label {
+                                                        id: applyCovLbl
+                                                        anchors.centerIn: parent
+                                                        text: OnlineEnrichmentClient.coverDownloading ? qsTr("Saving…") : qsTr("Apply Cover")
+                                                        textStyle: Theme.typography.captionStrong
+                                                        color: Theme.color.accent
+                                                    }
+                                                    MouseArea {
+                                                        id: applyCovMouse
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        enabled: !OnlineEnrichmentClient.coverDownloading
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: OnlineEnrichmentClient.downloadAndApplyCover(
+                                                            String(panel.info.rawPath ?? ""),
+                                                            String(omRow.modelData.coverArtUrl ?? ""),
+                                                            LibraryModel,
+                                                            PlaybackController,
+                                                            UserLibrary)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Online Artist Info & Bio card (Wikipedia + MusicBrainz + Plugins, cached locally)
+                Rectangle {
+                    visible: String(panel.info.artist ?? "").trim() !== ""
+                    width: parent.width
+                    height: artistInfoCol.implicitHeight + 2 * Theme.spacing.s12
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: artistInfoCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Theme.spacing.s12
+                        spacing: Theme.spacing.s8
+
+                        Item {
+                            width: parent.width
+                            height: 26
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Artist Info")
+                                textStyle: Theme.typography.captionStrong
+                                color: Theme.color.labelSecondary
+                            }
+
+                            Button {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 26
+                                variant: "secondary"
+                                enabled: !OnlineEnrichmentClient.artistFetching
+                                text: OnlineEnrichmentClient.artistFetching
+                                    ? qsTr("Fetching…")
+                                    : (Boolean(panel.cachedArtistInfo.hasInfo) ? qsTr("Refresh") : qsTr("Fetch Online"))
+                                onClicked: OnlineEnrichmentClient.fetchArtistInfo(
+                                    String(panel.info.artist ?? ""),
+                                    LanguageManager.effectiveLanguage,
+                                    UserLibrary,
+                                    PluginManager)
+                            }
+                        }
+
+                        Label {
+                            visible: OnlineEnrichmentClient.artistError !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            text: OnlineEnrichmentClient.artistError
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelSecondary
+                        }
+
+                        Row {
+                            visible: Boolean(panel.cachedArtistInfo.hasInfo)
+                            width: parent.width
+                            spacing: Theme.spacing.s12
+
+                            Rectangle {
+                                visible: String(panel.cachedArtistInfo.imageUrl ?? "") !== ""
+                                width: 52
+                                height: 52
+                                radius: 26
+                                color: Theme.color.surfaceRaised
+                                clip: true
+
+                                Image {
+                                    anchors.fill: parent
+                                    source: String(panel.cachedArtistInfo.imageUrl ?? "")
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                }
+                            }
+
+                            Column {
+                                width: parent.width - (String(panel.cachedArtistInfo.imageUrl ?? "") !== "" ? (52 + Theme.spacing.s12) : 0)
+                                spacing: Theme.spacing.s4
+
+                                Label {
+                                    width: parent.width
+                                    text: String(panel.cachedArtistInfo.name ?? panel.info.artist ?? "")
+                                    textStyle: Theme.typography.callout
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    visible: text !== ""
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    text: {
+                                        let meta = [];
+                                        if (String(panel.cachedArtistInfo.country ?? "") !== "")
+                                            meta.push(String(panel.cachedArtistInfo.country));
+                                        if (String(panel.cachedArtistInfo.activeYears ?? "") !== "")
+                                            meta.push(String(panel.cachedArtistInfo.activeYears));
+                                        if (String(panel.cachedArtistInfo.tags ?? "") !== "")
+                                            meta.push(String(panel.cachedArtistInfo.tags));
+                                        return meta.join(" · ");
+                                    }
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.accent
+                                }
+                            }
+                        }
+
+                        Label {
+                            visible: Boolean(panel.cachedArtistInfo.hasInfo) && String(panel.cachedArtistInfo.bio ?? "") !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 6
+                            elide: Text.ElideRight
+                            text: String(panel.cachedArtistInfo.bio ?? "")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelPrimary
+                        }
+
+                        Label {
+                            visible: Boolean(panel.cachedArtistInfo.hasInfo) && String(panel.cachedArtistInfo.source ?? "") !== ""
+                            width: parent.width
+                            text: qsTr("Source: %1").arg(String(panel.cachedArtistInfo.source ?? ""))
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelTertiary
                         }
                     }
                 }
