@@ -58,6 +58,10 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool onlineTrackResolving READ onlineTrackResolving NOTIFY onlineTracksChanged)
     Q_PROPERTY(QVariantList onlineTrackResults READ onlineTrackResults NOTIFY onlineTracksChanged)
     Q_PROPERTY(QString onlineTracksError READ onlineTracksError NOTIFY onlineTracksChanged)
+    Q_PROPERTY(bool pluginActionRunning READ pluginActionRunning NOTIFY pluginActionChanged)
+    Q_PROPERTY(QString pluginActionPluginId READ pluginActionPluginId NOTIFY pluginActionChanged)
+    Q_PROPERTY(bool pluginActionOk READ pluginActionOk NOTIFY pluginActionChanged)
+    Q_PROPERTY(QString pluginActionMessage READ pluginActionMessage NOTIFY pluginActionChanged)
 
 public:
     struct PluginInfo {
@@ -71,6 +75,8 @@ public:
         QString dirPath;
         QStringList permissions;
         QStringList containerExtensions;
+        QVariantList settingsSchema;
+        QVariantList actionsSchema;
         bool enabled = false;
         bool loaded = false;
         QString error;
@@ -99,6 +105,10 @@ public:
     [[nodiscard]] bool onlineTrackResolving() const { return m_onlineTrackResolving; }
     [[nodiscard]] QVariantList onlineTrackResults() const { return m_onlineTrackResults; }
     [[nodiscard]] QString onlineTracksError() const { return m_onlineTracksError; }
+    [[nodiscard]] bool pluginActionRunning() const { return m_pluginActionRunning; }
+    [[nodiscard]] QString pluginActionPluginId() const { return m_pluginActionPluginId; }
+    [[nodiscard]] bool pluginActionOk() const { return m_pluginActionOk; }
+    [[nodiscard]] QString pluginActionMessage() const { return m_pluginActionMessage; }
 
     /// Scans `pluginsDirectory` for `manifest.json` entries and loads enabled plugins.
     Q_INVOKABLE void reloadPlugins();
@@ -158,9 +168,20 @@ public:
                                            opus::ui::LyricsModel* lyrics = nullptr,
                                            const QString& proxyUrl = {});
 
+    /// Reads all key/value string entries from the plugin's private `storage.json`.
+    Q_INVOKABLE [[nodiscard]] QVariantMap pluginStorageValues(const QString& pluginId) const;
+    /// Merges @p values into the plugin's private `storage.json` (used by generic manifest `settings` UI).
+    Q_INVOKABLE bool savePluginStorageValues(const QString& pluginId, const QVariantMap& values);
+    /// Executes an optional `onConfigAction(actionId)` hook in the plugin off the UI thread (e.g. test
+    /// connection or verify account status) and publishes the result on `pluginAction*` properties.
+    Q_INVOKABLE void runPluginAction(const QString& pluginId, const QString& actionId);
+    /// Clears the last `runPluginAction` status message.
+    Q_INVOKABLE void clearPluginActionStatus();
+
 signals:
     void pluginsChanged();
     void onlineTracksChanged();
+    void pluginActionChanged();
 
 private:
     struct LoadedRuntime {
@@ -200,10 +221,15 @@ private:
 
     std::uint64_t m_onlineTracksGen = 0;
     std::uint64_t m_onlineResolveGen = 0;
+    std::uint64_t m_pluginActionGen = 0;
     bool m_onlineTracksSearching = false;
     bool m_onlineTrackResolving = false;
     QVariantList m_onlineTrackResults;
     QString m_onlineTracksError;
+    bool m_pluginActionRunning = false;
+    QString m_pluginActionPluginId;
+    bool m_pluginActionOk = false;
+    QString m_pluginActionMessage;
 };
 
 } // namespace opus::ui

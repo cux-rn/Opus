@@ -199,5 +199,80 @@ TEST(PluginManagerTest, SearchesOnlineTracksAsynchronouslyFromEnabledPlugin) {
     PluginManager::setPluginsDirForTests({});
 }
 
+TEST(PluginManagerTest, ParsesSettingsSchemaPersistsStorageAndRunsConfigAction) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PluginManager::setPluginsDirForTests(tmp.path());
+
+    const QString cfgDir = tmp.filePath(QStringLiteral("cfg-plugin"));
+    ASSERT_TRUE(QDir().mkpath(cfgDir));
+    {
+        QFile mf(QDir(cfgDir).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"json({
+            "id": "cfg-plugin",
+            "name": "Configurable Plugin",
+            "version": "1.0.0",
+            "entry": "main.js",
+            "permissions": ["storage"],
+            "settings": [
+                { "key": "api_token", "label": "Token", "type": "secret", "placeholder": "Paste token" },
+                { "key": "quality", "label": "Quality", "type": "select", "default": "high",
+                  "options": [{ "value": "std", "label": "Standard" }, { "value": "high", "label": "High" }] }
+            ],
+            "actions": [
+                { "id": "verify", "label": "Verify" }
+            ]
+        })json");
+    }
+    {
+        QFile js(QDir(cfgDir).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(js.open(QIODevice::WriteOnly));
+        js.write(R"js(
+            function onConfigAction(id) {
+                if (id !== "verify") return { ok: false, message: "unknown" };
+                var tok = opus.storageGet("api_token");
+                var q = opus.storageGet("quality");
+                return { ok: tok === "abc123", message: "tok=" + tok + ",q=" + q };
+            }
+        )js");
+    }
+
+    PluginManager mgr;
+    ASSERT_EQ(mgr.plugins().size(), 1);
+    const QVariantMap info = mgr.plugins().first().toMap();
+    EXPECT_TRUE(info.value(QStringLiteral("configurable")).toBool());
+    EXPECT_EQ(info.value(QStringLiteral("settings")).toList().size(), 2);
+    EXPECT_EQ(info.value(QStringLiteral("actions")).toList().size(), 1);
+
+    ASSERT_TRUE(mgr.savePluginStorageValues(QStringLiteral("cfg-plugin"),
+                                            {{QStringLiteral("api_token"), QStringLiteral("abc123")},
+                                             {QStringLiteral("quality"), QStringLiteral("high")}}));
+    const QVariantMap stored = mgr.pluginStorageValues(QStringLiteral("cfg-plugin"));
+    EXPECT_EQ(stored.value(QStringLiteral("api_token")).toString(), QStringLiteral("abc123"));
+    EXPECT_EQ(stored.value(QStringLiteral("quality")).toString(), QStringLiteral("high"));
+
+    mgr.setPluginEnabled(QStringLiteral("cfg-plugin"), true);
+    mgr.runPluginAction(QStringLiteral("cfg-plugin"), QStringLiteral("verify"));
+
+    QEventLoop loop;
+    QObject::connect(&mgr, &PluginManager::pluginActionChanged, &loop, [&]() {
+        if (!mgr.pluginActionRunning()) {
+            loop.quit();
+        }
+    });
+    QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+    if (mgr.pluginActionRunning()) {
+        loop.exec();
+    }
+
+    EXPECT_FALSE(mgr.pluginActionRunning());
+    EXPECT_TRUE(mgr.pluginActionOk());
+    EXPECT_EQ(mgr.pluginActionMessage(), QStringLiteral("tok=abc123,q=high"));
+
+    PluginManager::setPluginsDirForTests({});
+}
+
 } // namespace
 } // namespace opus::ui

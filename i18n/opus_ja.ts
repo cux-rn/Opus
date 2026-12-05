@@ -2730,6 +2730,26 @@ Title - Artist
         <translation>設定</translation>
     </message>
     <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Configure</source>
+        <translation>設定</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>保存しました</translation>
+    </message>
+    <message>
+        <source>Running…</source>
+        <translation>実行中…</translation>
+    </message>
+    <message>
         <source>Library</source>
         <translation>ライブラリ</translation>
     </message>
@@ -5631,6 +5651,22 @@ Title - Artist
     <message>
         <source>No valid tracks found in playlist file.</source>
         <translation>プレイリストファイル内に有効な曲が見つかりませんでした。</translation>
+    </message>
+    <message>
+        <source>Please enable this plugin before running actions.</source>
+        <translation>操作を実行する前にこのプラグインを有効にしてください。</translation>
+    </message>
+    <message>
+        <source>Cannot open plugin script.</source>
+        <translation>プラグインスクリプトを開けません。</translation>
+    </message>
+    <message>
+        <source>Done.</source>
+        <translation>完了しました。</translation>
+    </message>
+    <message>
+        <source>Action failed.</source>
+        <translation>操作に失敗しました。</translation>
     </message>
 </context>
 <context>

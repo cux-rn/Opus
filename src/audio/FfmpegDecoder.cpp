@@ -184,6 +184,10 @@ Result<void> FfmpegDecoder::openInput(const std::string& target, bool networkStr
     } else if (raw->duration != AV_NOPTS_VALUE) {
         m_durationFrames = av_rescale(raw->duration, m_format.sampleRate, AV_TIME_BASE);
     }
+    // Only treat HTTP(S) inputs without a finite duration or seekable Range I/O as live radio streams;
+    // on-demand online tracks (MP3/FLAC/M4A with Content-Length + Accept-Ranges) remain fully seekable.
+    const bool seekableIo = raw->pb != nullptr && (raw->pb->seekable & AVIO_SEEKABLE_NORMAL) != 0;
+    m_liveStream = networkStream && (m_durationFrames <= 0 || !seekableIo);
     return {};
 }
 

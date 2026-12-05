@@ -86,6 +86,72 @@ bool isSafeRelativePluginPath(const QString& rel) {
     return QDir::isRelativePath(rel);
 }
 
+QVariantList parseSettingsSchema(const QJsonArray& arr) {
+    QVariantList out;
+    for (const QJsonValue& v : arr) {
+        if (!v.isObject()) {
+            continue;
+        }
+        const QJsonObject o = v.toObject();
+        const QString key = o.value(QStringLiteral("key")).toString().trimmed();
+        if (key.isEmpty()) {
+            continue;
+        }
+        QString type = o.value(QStringLiteral("type")).toString(QStringLiteral("text")).trimmed().toLower();
+        if (type != QLatin1String("text") && type != QLatin1String("secret") &&
+            type != QLatin1String("select")) {
+            type = QStringLiteral("text");
+        }
+        QVariantList options;
+        if (type == QLatin1String("select")) {
+            const QJsonArray optsArr = o.value(QStringLiteral("options")).toArray();
+            for (const QJsonValue& ov : optsArr) {
+                if (ov.isObject()) {
+                    const QJsonObject oo = ov.toObject();
+                    const QString val = oo.value(QStringLiteral("value")).toString();
+                    const QString lbl = oo.value(QStringLiteral("label")).toString(val);
+                    if (!val.isEmpty()) {
+                        options.append(
+                            QVariantMap{{QStringLiteral("value"), val}, {QStringLiteral("label"), lbl}});
+                    }
+                } else if (ov.isString() && !ov.toString().isEmpty()) {
+                    const QString s = ov.toString();
+                    options.append(QVariantMap{{QStringLiteral("value"), s}, {QStringLiteral("label"), s}});
+                }
+            }
+        }
+        out.append(QVariantMap{
+            {QStringLiteral("key"), key},
+            {QStringLiteral("label"), o.value(QStringLiteral("label")).toString(key).trimmed()},
+            {QStringLiteral("type"), type},
+            {QStringLiteral("placeholder"), o.value(QStringLiteral("placeholder")).toString()},
+            {QStringLiteral("description"), o.value(QStringLiteral("description")).toString()},
+            {QStringLiteral("defaultValue"), o.value(QStringLiteral("default")).toString()},
+            {QStringLiteral("options"), options},
+        });
+    }
+    return out;
+}
+
+QVariantList parseActionsSchema(const QJsonArray& arr) {
+    QVariantList out;
+    for (const QJsonValue& v : arr) {
+        if (!v.isObject()) {
+            continue;
+        }
+        const QJsonObject o = v.toObject();
+        const QString id = o.value(QStringLiteral("id")).toString().trimmed();
+        if (id.isEmpty()) {
+            continue;
+        }
+        out.append(QVariantMap{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("label"), o.value(QStringLiteral("label")).toString(id).trimmed()},
+        });
+    }
+    return out;
+}
+
 /// Permission-checked bridge object injected as `opus` inside each plugin's isolated QJSEngine.
 class PluginHostBridge final : public QObject {
     Q_OBJECT
@@ -376,17 +442,21 @@ QVariantList PluginManager::plugins() const {
     QVariantList out;
     out.reserve(static_cast<qsizetype>(m_plugins.size()));
     for (const PluginInfo& p : m_plugins) {
-        out.append(QVariantMap{{QStringLiteral("id"), p.id},
-                               {QStringLiteral("name"), p.name},
-                               {QStringLiteral("version"), p.version},
-                               {QStringLiteral("author"), p.author},
-                               {QStringLiteral("description"), p.description},
-                               {QStringLiteral("permissions"), p.permissions},
-                               {QStringLiteral("extensions"), p.containerExtensions},
-                               {QStringLiteral("nativeContainer"), p.nativeContainer},
-                               {QStringLiteral("enabled"), p.enabled},
-                               {QStringLiteral("loaded"), p.loaded},
-                               {QStringLiteral("error"), p.error}});
+        out.append(QVariantMap{
+            {QStringLiteral("id"), p.id},
+            {QStringLiteral("name"), p.name},
+            {QStringLiteral("version"), p.version},
+            {QStringLiteral("author"), p.author},
+            {QStringLiteral("description"), p.description},
+            {QStringLiteral("permissions"), p.permissions},
+            {QStringLiteral("extensions"), p.containerExtensions},
+            {QStringLiteral("nativeContainer"), p.nativeContainer},
+            {QStringLiteral("settings"), p.settingsSchema},
+            {QStringLiteral("actions"), p.actionsSchema},
+            {QStringLiteral("configurable"), !p.settingsSchema.isEmpty() || !p.actionsSchema.isEmpty()},
+            {QStringLiteral("enabled"), p.enabled},
+            {QStringLiteral("loaded"), p.loaded},
+            {QStringLiteral("error"), p.error}});
     }
     return out;
 }
@@ -576,6 +646,8 @@ void PluginManager::reloadPlugins() {
                     .trimmed();
             info.dirPath = sub.absoluteFilePath();
             info.permissions = sanitizePermissions(obj.value(QStringLiteral("permissions")).toArray());
+            info.settingsSchema = parseSettingsSchema(obj.value(QStringLiteral("settings")).toArray());
+            info.actionsSchema = parseActionsSchema(obj.value(QStringLiteral("actions")).toArray());
             info.enabled = m_enabledIds.contains(info.id);
             if (info.enabled) {
                 loadPluginRuntime(info);
@@ -1280,6 +1352,166 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
             },
             Qt::QueuedConnection);
     });
+}
+
+QVariantMap PluginManager::pluginStorageValues(const QString& pluginId) const {
+    QVariantMap out;
+    const QString trimmedId = pluginId.trimmed();
+    for (const PluginInfo& info : m_plugins) {
+        if (info.id != trimmedId) {
+            continue;
+        }
+        const QString storagePath = QDir(info.dirPath).filePath(QStringLiteral("storage.json"));
+        QFile f(storagePath);
+        if (!f.open(QIODevice::ReadOnly)) {
+            return out;
+        }
+        const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+        for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+            out.insert(it.key(), it.value().toVariant().toString());
+        }
+        return out;
+    }
+    return out;
+}
+
+bool PluginManager::savePluginStorageValues(const QString& pluginId, const QVariantMap& values) {
+    const QString trimmedId = pluginId.trimmed();
+    for (const PluginInfo& info : m_plugins) {
+        if (info.id != trimmedId) {
+            continue;
+        }
+        const QString storagePath = QDir(info.dirPath).filePath(QStringLiteral("storage.json"));
+        QJsonObject obj;
+        {
+            QFile f(storagePath);
+            if (f.open(QIODevice::ReadOnly)) {
+                obj = QJsonDocument::fromJson(f.readAll()).object();
+            }
+        }
+        for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
+            const QString k = it.key().trimmed();
+            if (!k.isEmpty()) {
+                obj.insert(k, it.value().toString());
+            }
+        }
+        QSaveFile out(storagePath);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return false;
+        }
+        out.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+        return out.commit();
+    }
+    return false;
+}
+
+void PluginManager::clearPluginActionStatus() {
+    ++m_pluginActionGen;
+    m_pluginActionRunning = false;
+    m_pluginActionPluginId.clear();
+    m_pluginActionOk = false;
+    m_pluginActionMessage.clear();
+    emit pluginActionChanged();
+}
+
+void PluginManager::runPluginAction(const QString& pluginId, const QString& actionId) {
+    const QString trimmedId = pluginId.trimmed();
+    const QString trimmedAction = actionId.trimmed();
+    if (trimmedId.isEmpty() || trimmedAction.isEmpty()) {
+        return;
+    }
+    const PluginInfo* target = nullptr;
+    for (const PluginInfo& info : m_plugins) {
+        if (info.id == trimmedId) {
+            target = &info;
+            break;
+        }
+    }
+    if (target == nullptr) {
+        return;
+    }
+    if (!target->enabled) {
+        m_pluginActionRunning = false;
+        m_pluginActionPluginId = trimmedId;
+        m_pluginActionOk = false;
+        m_pluginActionMessage = tr("Please enable this plugin before running actions.");
+        emit pluginActionChanged();
+        return;
+    }
+    const QString scriptPath =
+        target->entryFile.isEmpty() ? QString() : QDir(target->dirPath).filePath(target->entryFile);
+    QFile sf(scriptPath);
+    if (scriptPath.isEmpty() || !sf.open(QIODevice::ReadOnly)) {
+        m_pluginActionRunning = false;
+        m_pluginActionPluginId = trimmedId;
+        m_pluginActionOk = false;
+        m_pluginActionMessage = tr("Cannot open plugin script.");
+        emit pluginActionChanged();
+        return;
+    }
+    const QString scriptSource = QString::fromUtf8(sf.readAll());
+    const QSet<QString> perms(target->permissions.begin(), target->permissions.end());
+    const QString storagePath = QDir(target->dirPath).filePath(QStringLiteral("storage.json"));
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+
+    ++m_pluginActionGen;
+    const std::uint64_t gen = m_pluginActionGen;
+    m_pluginActionRunning = true;
+    m_pluginActionPluginId = trimmedId;
+    m_pluginActionOk = false;
+    m_pluginActionMessage.clear();
+    emit pluginActionChanged();
+
+    const QPointer<PluginManager> self(this);
+    QThreadPool::globalInstance()->start(
+        [self, gen, trimmedId, trimmedAction, scriptPath, scriptSource, perms, storagePath, effProxy] {
+            bool ok = false;
+            QString msg;
+            {
+                QJSEngine engine;
+                auto* bridge = new PluginHostBridge(trimmedId, perms, storagePath, nullptr, nullptr, nullptr,
+                                                    &engine, effProxy, kWorkerHttpTimeoutMs);
+                engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+                const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+                if (evalRes.isError()) {
+                    msg = evalRes.toString();
+                } else {
+                    QJSValue fn = engine.globalObject().property(QStringLiteral("onConfigAction"));
+                    if (!fn.isCallable()) {
+                        msg = QStringLiteral("Plugin does not implement onConfigAction().");
+                    } else {
+                        const QJSValue res = fn.call({QJSValue(trimmedAction)});
+                        if (res.isError()) {
+                            msg = res.toString();
+                        } else if (res.isObject()) {
+                            const QVariantMap m = res.toVariant().toMap();
+                            ok = m.value(QStringLiteral("ok"), false).toBool();
+                            msg = m.value(QStringLiteral("message")).toString().trimmed();
+                        } else {
+                            ok = true;
+                            msg = res.toString().trimmed();
+                        }
+                    }
+                }
+            }
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, trimmedId, ok, msg]() {
+                    if (!self || gen != self->m_pluginActionGen) {
+                        return;
+                    }
+                    self->m_pluginActionRunning = false;
+                    self->m_pluginActionPluginId = trimmedId;
+                    self->m_pluginActionOk = ok;
+                    self->m_pluginActionMessage =
+                        !msg.isEmpty() ? msg : (ok ? tr("Done.") : tr("Action failed."));
+                    emit self->pluginActionChanged();
+                },
+                Qt::QueuedConnection);
+        });
 }
 
 QVariantMap PluginManager::importPlaylistFromInput(const QString& input, const QString& fallbackName) {

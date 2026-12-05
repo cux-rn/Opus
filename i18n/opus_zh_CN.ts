@@ -2730,6 +2730,26 @@ Title - Artist
         <translation>设置</translation>
     </message>
     <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Configure</source>
+        <translation>配置</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>已保存</translation>
+    </message>
+    <message>
+        <source>Running…</source>
+        <translation>正在执行…</translation>
+    </message>
+    <message>
         <source>Library</source>
         <translation>资料库</translation>
     </message>
@@ -5631,6 +5651,22 @@ Title - Artist
     <message>
         <source>No valid tracks found in playlist file.</source>
         <translation>歌单文件中未找到有效曲目。</translation>
+    </message>
+    <message>
+        <source>Please enable this plugin before running actions.</source>
+        <translation>请先启用该插件再执行操作。</translation>
+    </message>
+    <message>
+        <source>Cannot open plugin script.</source>
+        <translation>无法打开插件脚本。</translation>
+    </message>
+    <message>
+        <source>Done.</source>
+        <translation>完成。</translation>
+    </message>
+    <message>
+        <source>Action failed.</source>
+        <translation>操作失败。</translation>
     </message>
 </context>
 <context>

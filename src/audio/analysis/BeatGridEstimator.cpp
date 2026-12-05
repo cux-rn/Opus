@@ -441,6 +441,42 @@ TempoEstimate estimateTempoFromSlices(std::span<const float> fullEnv, std::span<
         }
     }
 
+    // 4:3 dotted-eighth / tresillo kick-syncopation alias resolution on whole-song global estimates
+    // (e.g. Anamanaguchi "Miku" at 128 BPM whose 3-sixteenth / 3/4-beat kick pattern creates a
+    // dominant kick AC peak at 170.67 BPM while full-spectrum melody/snare/chords and phase-locked
+    // combs remain aligned to 128 BPM). Strictly requires:
+    //  1) full-spectrum AC at 4/3*lag already matches/beats fast lag (both 1x and 2x),
+    //  2) kick AC is specifically depressed at 4/3*lag (<= 0.72x fast lag, distinguishing kick-only
+    //     tresillo syncopation from genuine ~168 BPM trance tracks like SHIKI "AIR" where kick AC
+    //     stays strong at both lags), and
+    //  3) both full-spectrum and kick phase-locked combs score higher at 4/3*lag.
+    if (refineMultiBar && hasKick && maxFull > 1e-9 && maxKick > 1e-9) {
+        const double bpmBefore43 = 60000.0 / (static_cast<double>(bestLag) * hopMs);
+        if (bpmBefore43 >= 150.0 && bpmBefore43 <= 220.0) {
+            const std::size_t fourThirdsCenter =
+                static_cast<std::size_t>(std::llround(static_cast<double>(bestLag) * (4.0 / 3.0)));
+            if (fourThirdsCenter >= minLag + 2 && fourThirdsCenter + 2 <= maxLag) {
+                std::size_t ftPeak = fourThirdsCenter;
+                for (std::size_t l = fourThirdsCenter - 2; l <= fourThirdsCenter + 2; ++l) {
+                    if (acFull[l] > acFull[ftPeak]) {
+                        ftPeak = l;
+                    }
+                }
+                const std::size_t twoFast = bestLag * 2;
+                const std::size_t twoFt = ftPeak * 2;
+                if (twoFast <= maxAcLag && twoFt <= maxAcLag && acFull[bestLag] > 1e-9 &&
+                    acFull[twoFast] > 1e-9 && acKick[bestLag] > 1e-9) {
+                    const bool fullPrefers43 = (acFull[ftPeak] >= acFull[bestLag] * 0.88) &&
+                                               (acFull[twoFt] >= acFull[twoFast] * 0.88);
+                    const bool kickOnlySyncopation = (acKick[ftPeak] <= acKick[bestLag] * 0.65);
+                    if (fullPrefers43 && kickOnlySyncopation) {
+                        bestLag = ftPeak;
+                    }
+                }
+            }
+        }
+    }
+
     // 2:1 double-time demotion on whole-song global tempo estimates (`refineMultiBar`):
     // (a) Above 248 BPM (e.g. 135 BPM vocal/Eurobeat tracked at 8th-note 270 BPM like `Don't let you down`),
     //     prefer the natural half-speed quarter-note tempo when `2 * bestLag` is strongly supported
@@ -2295,17 +2331,18 @@ BeatGrid estimateBeatGridFromEnvelope(std::span<const float> onsetEnvelope, doub
 }
 
 Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double startSeconds, double endSeconds,
-                                  const std::atomic_bool* cancel) {
+                                  const std::atomic_bool* cancel, std::string_view httpProxy) {
     const std::u8string u8 = path.u8string();
-    if (Decoder::isStreamUrl(std::string_view(reinterpret_cast<const char*>(u8.data()), u8.size()))) {
-        return makeError(ErrorCode::Unsupported, "live streams cannot be pre-analyzed for beat grids");
-    }
-
-    auto opened = Decoder::open(path);
+    const std::string_view utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    const bool isHttp = Decoder::isStreamUrl(utf8);
+    auto opened = isHttp ? Decoder::openUrl(utf8, httpProxy) : Decoder::open(path);
     if (!opened) {
         return tl::unexpected(opened.error());
     }
     Decoder& decoder = **opened;
+    if (isHttp && (decoder.isLiveStream() || decoder.durationFrames() <= 0)) {
+        return makeError(ErrorCode::Unsupported, "live streams cannot be pre-analyzed for beat grids");
+    }
     const SourceFormat& fmt = decoder.format();
     if (fmt.sampleRate <= 0 || fmt.sampleRate > 768000 || fmt.channels <= 0 || fmt.channels > 32) {
         return makeError(ErrorCode::Corrupt, "invalid audio stream format");
@@ -2313,8 +2350,9 @@ Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double star
 
     const std::int64_t startFrame =
         startSeconds > 0.0 ? static_cast<std::int64_t>(std::llround(startSeconds * fmt.sampleRate)) : 0;
+    const double analyzeSecCap = isHttp ? std::min(kMaxAnalyzeSec, 120.0) : kMaxAnalyzeSec;
     const std::int64_t maxAnalyzeFrames =
-        static_cast<std::int64_t>(std::llround(kMaxAnalyzeSec * fmt.sampleRate));
+        static_cast<std::int64_t>(std::llround(analyzeSecCap * fmt.sampleRate));
     std::int64_t limitFrames = maxAnalyzeFrames;
     if (endSeconds > startSeconds) {
         const auto cueFrames =

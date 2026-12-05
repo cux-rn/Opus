@@ -3164,6 +3164,7 @@ int LibraryModel::companionMatchScore(const QString& localTitle, const QString& 
     const QString la = normalizeCompanionMeta(localArtist, false);
     const QString ca = normalizeCompanionMeta(chartArtist, false);
     bool artistMatched = false;
+    bool crossScriptArtist = false;
     if (!la.isEmpty() && !ca.isEmpty()) {
         if (la == ca || la.contains(ca) || ca.contains(la)) {
             artistMatched = true;
@@ -3188,6 +3189,24 @@ int LibraryModel::companionMatchScore(const QString& localTitle, const QString& 
                     break;
                 }
             }
+            // Allow cross-script artist pairs (e.g. Japanese Kanji "三木谷奈々" vs Romanized osu!/Malody
+            // "Sakuraba Ema (Mikitani Nana)") when the normalized title is identical and duration agrees
+            // closely; PlaybackController still gates borrowing behind onset cross-correlation alignment.
+            if (!artistMatched && localDurationSec > 10.0 && chartDurationSec > 10.0 &&
+                std::abs(localDurationSec - chartDurationSec) <= 4.0) {
+                auto hasNonAscii = [](const QString& s) {
+                    for (QChar ch : s) {
+                        if (ch.unicode() > 0x7Fu) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                if (hasNonAscii(la) != hasNonAscii(ca)) {
+                    artistMatched = true;
+                    crossScriptArtist = true;
+                }
+            }
         }
     } else if (localDurationSec > 10.0 && chartDurationSec > 10.0 &&
                std::abs(localDurationSec - chartDurationSec) <= 4.0) {
@@ -3199,6 +3218,9 @@ int LibraryModel::companionMatchScore(const QString& localTitle, const QString& 
     }
 
     int score = (chartSource == QLatin1String("malody")) ? 20 : 40;
+    if (crossScriptArtist) {
+        score = std::max(5, score - 10);
+    }
     if (hasStoryboard) {
         score += 30;
     }

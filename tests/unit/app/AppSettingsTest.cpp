@@ -468,6 +468,18 @@ TEST_F(AppSettingsFixture, CrossSourceCompanionMatchingScoresAndRejectsMismatche
         QStringLiteral("Bluenation"), QStringLiteral("yaseta"), 255.0, QStringLiteral("folder"),
         QStringLiteral("Bluenation"), QStringLiteral("yaseta"), 255.0, false, false);
     EXPECT_EQ(folderReject, 0);
+
+    // Matches cross-script CJK artist vs Romanized Malody/osu! chart when title & duration match tightly.
+    const int crossScript = LibraryModel::companionMatchScore(
+        QStringLiteral("bloom"), QStringLiteral("三木谷奈々"), 299.7, QStringLiteral("malody"),
+        QStringLiteral("bloom"), QStringLiteral("Sakuraba Ema (Mikitani Nana)"), 299.2, false, false);
+    EXPECT_GT(crossScript, 0);
+
+    // Rejects same-script different artists even when title & duration match.
+    const int diffLatinArtist = LibraryModel::companionMatchScore(
+        QStringLiteral("bloom"), QStringLiteral("Artist One"), 299.7, QStringLiteral("malody"),
+        QStringLiteral("bloom"), QStringLiteral("Artist Two"), 299.2, false, false);
+    EXPECT_EQ(diffLatinArtist, 0);
 }
 
 TEST_F(AppSettingsFixture, LrclibPluginInstallsDisabledWithNetworkPermission) {

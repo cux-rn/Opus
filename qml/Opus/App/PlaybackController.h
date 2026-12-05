@@ -766,6 +766,7 @@ private:
     QHash<QString, CompanionAlignEntry> m_companionAlignCache;
     std::shared_ptr<std::atomic_bool> m_beatTimingCancel;
     QHash<QString, QVariantList> m_beatTimingCache;
+    QString m_streamHttpProxyUrl;
     bool m_hasHitsounds = false;
     bool m_hasBeatmapHitsoundSamples = false;
     bool m_hitsoundEnabled = false;

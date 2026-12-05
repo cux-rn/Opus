@@ -12,7 +12,7 @@ namespace opus::audio {
 
 /// Cache format/algorithm version for `beat_grid_cache` in `library.db`.
 /// Bump whenever BeatGridEstimator changes materially so stale persisted grids invalidate automatically.
-inline constexpr int kBeatGridAlgoVersion = 42;
+inline constexpr int kBeatGridAlgoVersion = 43;
 
 /// One piecewise-constant beat timing segment (compatible with osu! [TimingPoints] red lines).
 struct BeatSegment {
@@ -49,12 +49,14 @@ struct AudioAlignment {
     bool reliable = false;
 };
 
-/// Decodes up to 6 minutes of local audio at @p path (respecting optional CUE bounds) and estimates
-/// a beat grid locked onto kick/bass transients so non-chart tracks sync cleanly to Beat Orb.
+/// Decodes up to 6 minutes of local audio (or up to 2 minutes of a finite, non-live HTTP(S) track)
+/// at @p path (respecting optional CUE bounds) and estimates a beat grid locked onto kick/bass
+/// transients so non-chart tracks sync cleanly to Beat Orb.
 /// [thread: worker]
 [[nodiscard]] Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double startSeconds = 0.0,
                                                 double endSeconds = -1.0,
-                                                const std::atomic_bool* cancel = nullptr);
+                                                const std::atomic_bool* cancel = nullptr,
+                                                std::string_view httpProxy = {});
 
 /// Cross-correlates zero-mean onset envelopes of @p localPath and @p referencePath to find their exact
 /// time offset (in ms) when both files are encodings of the same recording with different intro padding.

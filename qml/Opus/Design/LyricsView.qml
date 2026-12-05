@@ -27,6 +27,10 @@ Item {
     property int scrollDirection: 1
     property int lastJumpSpan: 1
     property bool awaitingClickSeek: false
+    property int pendingClickIndex: -1
+    property bool seekBlurHold: false
+    readonly property bool effectiveManualScroll: view.manualScroll
+        && !(view.awaitingClickSeek && view.pendingClickIndex >= 0 && view.activeIndex === view.pendingClickIndex)
     property var lineTops: []
     property real totalHeight: 0
     property bool snapNext: true
@@ -106,6 +110,9 @@ Item {
         view.manualScroll = false;
         view.manualOffset = 0;
         view.awaitingClickSeek = false;
+        view.pendingClickIndex = -1;
+        view.seekBlurHold = false;
+        seekBlurHoldTimer.stop();
         view.lastActiveIndex = -1;
         view.scrollDirection = 1;
         view.lastJumpSpan = 1;
@@ -117,6 +124,10 @@ Item {
             const delta = view.activeIndex - view.lastActiveIndex;
             view.scrollDirection = delta >= 0 ? 1 : -1;
             view.lastJumpSpan = Math.abs(delta);
+            if (view.lastJumpSpan > 2) {
+                view.seekBlurHold = true;
+                seekBlurHoldTimer.restart();
+            }
         } else {
             view.scrollDirection = 1;
             view.lastJumpSpan = 1;
@@ -124,10 +135,19 @@ Item {
         view.lastActiveIndex = view.activeIndex;
         if (view.awaitingClickSeek) {
             view.awaitingClickSeek = false;
+            view.pendingClickIndex = -1;
             clickSeekFallbackTimer.stop();
             view.manualScroll = false;
             view.manualOffset = 0;
         }
+    }
+
+    // Defer MultiEffect blur FBO allocation during rapid click-seek glides so jumping across many
+    // lines stays locked to VSync without GPU texture/FBO churn.
+    Timer {
+        id: seekBlurHoldTimer
+        interval: 260
+        onTriggered: view.seekBlurHold = false
     }
 
     // Fallback in case a clicked seek lands on the same activeIndex or is ignored while paused.
@@ -137,6 +157,7 @@ Item {
         onTriggered: {
             if (view.awaitingClickSeek) {
                 view.awaitingClickSeek = false;
+                view.pendingClickIndex = -1;
                 view.manualScroll = false;
                 view.manualOffset = 0;
             }
@@ -206,17 +227,17 @@ Item {
                     const activeTop = (view.activeIndex >= 0 && view.activeIndex < view.lineTops.length)
                         ? view.lineTops[view.activeIndex] : 0;
                     const myTop = lineItem.index < view.lineTops.length ? view.lineTops[lineItem.index] : 0;
-                    return view.height * 0.35 - activeTop + myTop - (view.manualScroll ? view.manualOffset : 0);
+                    return view.height * 0.35 - activeTop + myTop - (view.effectiveManualScroll ? view.manualOffset : 0);
                 }
                 readonly property real targetScale: {
                     if (lineItem.isInterlude)
                         return lineItem.isActive ? 1.0 : 0.6;
-                    return (lineItem.isActive || view.manualScroll || Motion.reduceMotion) ? 1.0 : 0.965;
+                    return (lineItem.isActive || view.effectiveManualScroll || Motion.reduceMotion) ? 1.0 : 0.965;
                 }
                 readonly property real baseOpacity: {
                     if (lineItem.isInterlude)
                         return lineItem.isActive ? 1.0 : 0.0;
-                    if (view.manualScroll)
+                    if (view.effectiveManualScroll)
                         return lineItem.isActive ? 1.0 : 0.70;
                     const raw = lineItem.isActive ? 1.0
                         : lineItem.absDistance === 1 ? 0.42
@@ -224,9 +245,10 @@ Item {
                     return lineItem.distance < 0 ? raw * 0.85 : raw;
                 }
                 // Optical depth-of-field blur for inactive lines (DESIGN_SYSTEM §9.3):
-                // d=0 -> 0px, d=1 -> 1px, d=2 -> 2px, d>=3 -> min(d, 5)px; 0px on hover/manualScroll/reduceMotion.
+                // d=0 -> 0px, d=1 -> 1px, d=2 -> 2px, d>=3 -> min(d, 5)px; 0px on hover/manualScroll/seek/reduceMotion.
                 readonly property real targetBlur: {
-                    if (lineItem.isActive || lineItem.isInterlude || view.manualScroll || view.compactStyle || Motion.reduceMotion || clickArea.containsMouse)
+                    if (lineItem.isActive || lineItem.isInterlude || view.effectiveManualScroll || view.seekBlurHold
+                        || view.compactStyle || Motion.reduceMotion || clickArea.containsMouse)
                         return 0.0;
                     return Math.min(lineItem.absDistance * 1.0, 5.0);
                 }
@@ -294,7 +316,7 @@ Item {
                     const stepMs = view.lastJumpSpan > 2 ? 22 : 45;
                     const maxSteps = view.lastJumpSpan > 2 ? 5 : 8;
                     const trailingDist = movingUp ? lineItem.distance : -lineItem.distance;
-                    if (!view.manualScroll && trailingDist > 0) {
+                    if (!view.effectiveManualScroll && trailingDist > 0) {
                         staggerTimer.interval = stepMs * Math.min(trailingDist, maxSteps);
                         staggerTimer.restart();
                     } else {
@@ -310,7 +332,7 @@ Item {
 
                 Spring {
                     id: ySpring
-                    spec: view.manualScroll ? Motion.interactive : Motion.lyric
+                    spec: view.effectiveManualScroll ? Motion.interactive : Motion.lyric
                 }
 
                 Spring {
@@ -373,7 +395,8 @@ Item {
                     spacing: Theme.spacing.s4
                     // Single-pass lightweight blur (blurMax: 8 -> blurLevel 1, no extra mip FBOs)
                     // with static scaled layer texture and fixed padding (no dynamic FBO resize).
-                    layer.enabled: lineItem.visible && !lineItem.isInterlude && lineItem.blurAmount > 0.05
+                    layer.enabled: lineItem.visible && !lineItem.isInterlude && !view.seekBlurHold
+                        && lineItem.absDistance <= 6 && lineItem.blurAmount > 0.05
                     layer.smooth: true
                     layer.textureSize: Qt.size(
                         Math.max(1, Math.round(textColumn.width * 0.65)),
@@ -552,12 +575,16 @@ Item {
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: {
                         resumeTimer.stop();
+                        view.seekBlurHold = true;
+                        seekBlurHoldTimer.restart();
                         if (view.manualScroll && lineItem.index !== view.activeIndex) {
                             // Keep the scrolled viewport pinned until the async audio seek updates
                             // activeIndex so the list glides once directly to the clicked line.
+                            view.pendingClickIndex = lineItem.index;
                             view.awaitingClickSeek = true;
                             clickSeekFallbackTimer.restart();
                         } else {
+                            view.pendingClickIndex = -1;
                             view.awaitingClickSeek = false;
                             clickSeekFallbackTimer.stop();
                             view.manualScroll = false;

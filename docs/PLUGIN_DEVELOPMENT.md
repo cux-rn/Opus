@@ -143,6 +143,43 @@ function importPlaylist(input) {
 }
 ```
 
+### Declarative Settings UI & Actions (`manifest.json`)
+Plugins that require user-supplied credentials, API keys, or quality preferences can declare a `"settings"` schema and optional `"actions"` in `manifest.json`. Opus renders a native **Configure** panel directly inside **Settings → Plugins** and stores values in the plugin's private `storage.json` (accessible via `opus.storageGet(key)`):
+
+```json
+{
+  "permissions": ["network", "storage"],
+  "settings": [
+    { "key": "api_key", "label": "API Key", "type": "secret", "placeholder": "Paste your key" },
+    {
+      "key": "quality",
+      "label": "Quality",
+      "type": "select",
+      "default": "high",
+      "options": [
+        { "value": "standard", "label": "Standard" },
+        { "value": "high", "label": "High" }
+      ]
+    }
+  ],
+  "actions": [
+    { "id": "verify", "label": "Verify Account" }
+  ]
+}
+```
+
+When the user clicks an action button, Opus saves any pending edits and calls `onConfigAction(actionId)` off the UI thread:
+
+```js
+function onConfigAction(actionId) {
+  if (actionId === "verify") {
+    var key = opus.storageGet("api_key");
+    return { ok: key.length > 0, message: key ? "Key configured." : "Missing key." };
+  }
+  return { ok: false, message: "Unknown action." };
+}
+```
+
 ---
 
 ## 3. Native Audio Container Plugins (Pure C ABI v1, ADR-0004)

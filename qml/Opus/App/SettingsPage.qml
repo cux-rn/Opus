@@ -18,6 +18,38 @@ Item {
     property bool migrationNoticeError: false
     property string settingsSnapshotNotice: ""
     property bool settingsSnapshotError: false
+    property string configuringPluginId: ""
+    property var pluginDraftValues: ({})
+    property bool pluginConfigSavedNotice: false
+
+    function openPluginConfig(pluginId: string, settingsSchema: var) {
+        if (page.configuringPluginId === pluginId) {
+            page.configuringPluginId = "";
+            page.pluginConfigSavedNotice = false;
+            PluginManager.clearPluginActionStatus();
+            return;
+        }
+        const stored = PluginManager.pluginStorageValues(pluginId) || ({});
+        const draft = {};
+        if (settingsSchema && settingsSchema.length) {
+            for (let i = 0; i < settingsSchema.length; ++i) {
+                const f = settingsSchema[i];
+                const k = f.key;
+                draft[k] = stored[k] !== undefined && stored[k] !== "" ? String(stored[k]) : String(f.defaultValue || "");
+            }
+        }
+        page.pluginDraftValues = draft;
+        page.pluginConfigSavedNotice = false;
+        PluginManager.clearPluginActionStatus();
+        page.configuringPluginId = pluginId;
+    }
+
+    function setPluginDraftValue(key: string, val: string) {
+        const next = Object.assign({}, page.pluginDraftValues);
+        next[key] = val;
+        page.pluginDraftValues = next;
+        page.pluginConfigSavedNotice = false;
+    }
 
     signal openAbxRequested()
     signal inspectDuplicatesRequested()
@@ -4205,72 +4237,277 @@ Item {
                                 delegate: Rectangle {
                                     id: plugRow
                                     required property var modelData
+                                    readonly property bool configOpen: page.configuringPluginId === plugRow.modelData.id
 
                                     width: parent.width
-                                    height: Math.max(plugTextCol.implicitHeight, plugToggle.implicitHeight) + 2 * Theme.spacing.s12
+                                    height: plugCardCol.implicitHeight + 2 * Theme.spacing.s12
                                     radius: Theme.radius.r8
                                     color: Theme.color.surfaceContent
 
                                     Column {
-                                        id: plugTextCol
+                                        id: plugCardCol
                                         anchors.left: parent.left
-                                        anchors.leftMargin: Theme.spacing.s12
-                                        anchors.right: plugToggle.left
-                                        anchors.rightMargin: Theme.spacing.s12
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: Theme.spacing.s2
-
-                                        Label {
-                                            width: parent.width
-                                            text: plugRow.modelData.name + "  v" + plugRow.modelData.version
-                                                + (plugRow.modelData.author ? " · " + plugRow.modelData.author : "")
-                                            textStyle: Theme.typography.callout
-                                            color: plugRow.modelData.loaded ? Theme.color.accent : Theme.color.labelPrimary
-                                            elide: Text.ElideRight
-                                        }
-                                        Label {
-                                            visible: (plugRow.modelData.description || "") !== ""
-                                            width: parent.width
-                                            wrapMode: Text.WordWrap
-                                            elide: Text.ElideNone
-                                            text: plugRow.modelData.description
-                                            textStyle: Theme.typography.caption
-                                            color: Theme.color.labelSecondary
-                                        }
-                                        Label {
-                                            width: parent.width
-                                            text: {
-                                                const perms = (plugRow.modelData.permissions && plugRow.modelData.permissions.length > 0)
-                                                    ? plugRow.modelData.permissions.join(", ")
-                                                    : qsTr("None");
-                                                const exts = (plugRow.modelData.extensions && plugRow.modelData.extensions.length > 0)
-                                                    ? (" · " + qsTr("Formats: %1").arg(plugRow.modelData.extensions.join(" ")))
-                                                    : "";
-                                                return qsTr("Permissions: %1").arg(perms) + exts;
-                                            }
-                                            textStyle: Theme.typography.caption
-                                            color: Theme.color.labelTertiary
-                                            elide: Text.ElideRight
-                                        }
-                                        Label {
-                                            visible: (plugRow.modelData.error || "") !== ""
-                                            width: parent.width
-                                            wrapMode: Text.WordWrap
-                                            elide: Text.ElideNone
-                                            text: plugRow.modelData.error
-                                            textStyle: Theme.typography.caption
-                                            color: Theme.color.danger
-                                        }
-                                    }
-
-                                    Toggle {
-                                        id: plugToggle
                                         anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.leftMargin: Theme.spacing.s12
                                         anchors.rightMargin: Theme.spacing.s12
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        checked: plugRow.modelData.enabled
-                                        accessibleName: plugRow.modelData.name
-                                        onToggled: on => PluginManager.setPluginEnabled(plugRow.modelData.id, on)
+                                        anchors.topMargin: Theme.spacing.s12
+                                        spacing: Theme.spacing.s12
+
+                                        Item {
+                                            width: parent.width
+                                            height: Math.max(plugTextCol.implicitHeight, plugActionsRow.implicitHeight)
+
+                                            Column {
+                                                id: plugTextCol
+                                                anchors.left: parent.left
+                                                anchors.right: plugActionsRow.left
+                                                anchors.rightMargin: Theme.spacing.s12
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                spacing: Theme.spacing.s2
+
+                                                Label {
+                                                    width: parent.width
+                                                    text: plugRow.modelData.name + "  v" + plugRow.modelData.version
+                                                        + (plugRow.modelData.author ? " · " + plugRow.modelData.author : "")
+                                                    textStyle: Theme.typography.callout
+                                                    color: plugRow.modelData.loaded ? Theme.color.accent : Theme.color.labelPrimary
+                                                    elide: Text.ElideRight
+                                                }
+                                                Label {
+                                                    visible: (plugRow.modelData.description || "") !== ""
+                                                    width: parent.width
+                                                    wrapMode: Text.WordWrap
+                                                    elide: Text.ElideNone
+                                                    text: plugRow.modelData.description
+                                                    textStyle: Theme.typography.caption
+                                                    color: Theme.color.labelSecondary
+                                                }
+                                                Label {
+                                                    width: parent.width
+                                                    text: {
+                                                        const perms = (plugRow.modelData.permissions && plugRow.modelData.permissions.length > 0)
+                                                            ? plugRow.modelData.permissions.join(", ")
+                                                            : qsTr("None");
+                                                        const exts = (plugRow.modelData.extensions && plugRow.modelData.extensions.length > 0)
+                                                            ? (" · " + qsTr("Formats: %1").arg(plugRow.modelData.extensions.join(" ")))
+                                                            : "";
+                                                        return qsTr("Permissions: %1").arg(perms) + exts;
+                                                    }
+                                                    textStyle: Theme.typography.caption
+                                                    color: Theme.color.labelTertiary
+                                                    elide: Text.ElideRight
+                                                }
+                                                Label {
+                                                    visible: (plugRow.modelData.error || "") !== ""
+                                                    width: parent.width
+                                                    wrapMode: Text.WordWrap
+                                                    elide: Text.ElideNone
+                                                    text: plugRow.modelData.error
+                                                    textStyle: Theme.typography.caption
+                                                    color: Theme.color.danger
+                                                }
+                                            }
+
+                                            Row {
+                                                id: plugActionsRow
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                spacing: Theme.spacing.s8
+
+                                                Button {
+                                                    visible: Boolean(plugRow.modelData.configurable)
+                                                    variant: plugRow.configOpen ? "primary" : "secondary"
+                                                    text: plugRow.configOpen ? qsTr("Close") : qsTr("Configure")
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    onClicked: page.openPluginConfig(plugRow.modelData.id, plugRow.modelData.settings)
+                                                }
+
+                                                Toggle {
+                                                    id: plugToggle
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    checked: plugRow.modelData.enabled
+                                                    accessibleName: plugRow.modelData.name
+                                                    onToggled: on => PluginManager.setPluginEnabled(plugRow.modelData.id, on)
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: plugRow.configOpen
+                                            width: parent.width
+                                            height: plugConfigCol.implicitHeight + 2 * Theme.spacing.s12
+                                            radius: Theme.radius.r8
+                                            color: Theme.color.surfaceSunken
+                                            border.width: 1
+                                            border.color: Theme.color.separator
+
+                                            Column {
+                                                id: plugConfigCol
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: Theme.spacing.s12
+                                                spacing: Theme.spacing.s12
+
+                                                Repeater {
+                                                    model: plugRow.configOpen ? (plugRow.modelData.settings || []) : []
+
+                                                    delegate: Column {
+                                                        id: fieldCol
+                                                        required property var modelData
+                                                        property bool revealSecret: false
+                                                        readonly property string fieldKey: String(modelData.key || "")
+                                                        readonly property string currentVal: page.pluginDraftValues[fieldKey] !== undefined
+                                                            ? String(page.pluginDraftValues[fieldKey])
+                                                            : String(modelData.defaultValue || "")
+
+                                                        width: plugConfigCol.width
+                                                        spacing: Theme.spacing.s4
+
+                                                        Label {
+                                                            width: parent.width
+                                                            text: String(fieldCol.modelData.label || fieldCol.fieldKey)
+                                                            textStyle: Theme.typography.callout
+                                                            color: Theme.color.labelPrimary
+                                                        }
+
+                                                        Label {
+                                                            visible: String(fieldCol.modelData.description || "") !== ""
+                                                            width: parent.width
+                                                            wrapMode: Text.WordWrap
+                                                            elide: Text.ElideNone
+                                                            text: String(fieldCol.modelData.description || "")
+                                                            textStyle: Theme.typography.caption
+                                                            color: Theme.color.labelSecondary
+                                                        }
+
+                                                        Flow {
+                                                            visible: fieldCol.modelData.type === "select"
+                                                            width: parent.width
+                                                            spacing: Theme.spacing.s8
+
+                                                            Repeater {
+                                                                model: fieldCol.modelData.type === "select" ? (fieldCol.modelData.options || []) : []
+
+                                                                delegate: Button {
+                                                                    required property var modelData
+                                                                    readonly property string optVal: String(modelData.value || "")
+                                                                    variant: fieldCol.currentVal === optVal ? "primary" : "secondary"
+                                                                    text: String(modelData.label || optVal)
+                                                                    onClicked: page.setPluginDraftValue(fieldCol.fieldKey, optVal)
+                                                                }
+                                                            }
+                                                        }
+
+                                                        Row {
+                                                            visible: fieldCol.modelData.type !== "select"
+                                                            width: parent.width
+                                                            spacing: Theme.spacing.s8
+
+                                                            Rectangle {
+                                                                width: parent.width - (fieldCol.modelData.type === "secret" ? (revealBtn.width + Theme.spacing.s8) : 0)
+                                                                height: 34
+                                                                radius: Theme.radius.r8
+                                                                color: Theme.color.surfaceRaised
+                                                                border.width: 1
+                                                                border.color: fieldInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                                                TextInput {
+                                                                    id: fieldInput
+                                                                    anchors.fill: parent
+                                                                    anchors.leftMargin: Theme.spacing.s12
+                                                                    anchors.rightMargin: Theme.spacing.s12
+                                                                    verticalAlignment: TextInput.AlignVCenter
+                                                                    echoMode: (fieldCol.modelData.type === "secret" && !fieldCol.revealSecret)
+                                                                        ? TextInput.Password : TextInput.Normal
+                                                                    color: Theme.color.labelPrimary
+                                                                    selectionColor: Theme.color.fillSelected
+                                                                    selectedTextColor: Theme.color.labelPrimary
+                                                                    font.family: Theme.fontFamily
+                                                                    font.pixelSize: Theme.typography.callout.size
+                                                                    clip: true
+                                                                    Component.onCompleted: text = fieldCol.currentVal
+                                                                    onTextEdited: page.setPluginDraftValue(fieldCol.fieldKey, text)
+
+                                                                    Label {
+                                                                        anchors.fill: parent
+                                                                        verticalAlignment: Text.AlignVCenter
+                                                                        visible: fieldInput.text.length === 0
+                                                                        text: String(fieldCol.modelData.placeholder || "")
+                                                                        textStyle: Theme.typography.caption
+                                                                        color: Theme.color.labelTertiary
+                                                                        elide: Text.ElideRight
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            Button {
+                                                                id: revealBtn
+                                                                visible: fieldCol.modelData.type === "secret"
+                                                                variant: "secondary"
+                                                                text: fieldCol.revealSecret ? qsTr("Hide") : qsTr("Show")
+                                                                onClicked: fieldCol.revealSecret = !fieldCol.revealSecret
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Flow {
+                                                    width: parent.width
+                                                    spacing: Theme.spacing.s8
+
+                                                    Button {
+                                                        variant: "primary"
+                                                        text: qsTr("Save")
+                                                        onClicked: {
+                                                            if (PluginManager.savePluginStorageValues(plugRow.modelData.id, page.pluginDraftValues)) {
+                                                                page.pluginConfigSavedNotice = true;
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Repeater {
+                                                        model: plugRow.configOpen ? (plugRow.modelData.actions || []) : []
+
+                                                        delegate: Button {
+                                                            required property var modelData
+                                                            variant: "secondary"
+                                                            enabled: !PluginManager.pluginActionRunning
+                                                            text: String(modelData.label || modelData.id || "")
+                                                            onClicked: {
+                                                                PluginManager.savePluginStorageValues(plugRow.modelData.id, page.pluginDraftValues);
+                                                                PluginManager.runPluginAction(plugRow.modelData.id, String(modelData.id || ""));
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Label {
+                                                        visible: page.pluginConfigSavedNotice
+                                                        height: 32
+                                                        verticalAlignment: Text.AlignVCenter
+                                                        text: qsTr("Saved")
+                                                        textStyle: Theme.typography.caption
+                                                        color: Theme.color.accent
+                                                    }
+                                                }
+
+                                                Label {
+                                                    visible: PluginManager.pluginActionPluginId === plugRow.modelData.id
+                                                        && (PluginManager.pluginActionRunning || PluginManager.pluginActionMessage !== "")
+                                                    width: parent.width
+                                                    wrapMode: Text.WordWrap
+                                                    elide: Text.ElideNone
+                                                    text: PluginManager.pluginActionRunning
+                                                        ? qsTr("Running…")
+                                                        : PluginManager.pluginActionMessage
+                                                    textStyle: Theme.typography.caption
+                                                    color: PluginManager.pluginActionRunning
+                                                        ? Theme.color.labelSecondary
+                                                        : (PluginManager.pluginActionOk ? Theme.color.accent : Theme.color.danger)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

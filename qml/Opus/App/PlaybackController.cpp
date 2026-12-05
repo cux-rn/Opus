@@ -3817,6 +3817,7 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
 
     const int generation = ++m_generation;
     const QString proxy = proxyUrl.trimmed();
+    m_streamHttpProxyUrl = proxy;
     QMetaObject::invokeMethod(
         m_engine,
         [e = m_engine, items = std::move(items), generation, proxy]() mutable {
@@ -4887,7 +4888,8 @@ void PlaybackController::updateKiaiIntervalsAsync() {
     m_companionStoryboardPath.clear();
     m_companionStoryboardOffsetMs = 0;
 
-    if (path.isEmpty() || audio::Decoder::isStreamUrl(path.toStdString())) {
+    const bool isHttpStream = audio::Decoder::isStreamUrl(path.toStdString());
+    if (path.isEmpty() || (isHttpStream && m_state.liveStream)) {
         m_hasManualBeatOverride = false;
         if (!m_beatTimingPoints.isEmpty()) {
             m_beatTimingPoints.clear();
@@ -4907,7 +4909,7 @@ void PlaybackController::updateKiaiIntervalsAsync() {
     // folder track (e.g. lossless FLAC / WAV), borrow exact osu!/Malody timing, Kiai, video & storyboard,
     // shifted by the measured cross-correlation audio offset so every borrowed asset stays locked in sync.
     std::optional<LibraryModel::CompanionChart> candidateComp;
-    {
+    if (!isHttpStream) {
         QSettings settings(settingsFile(), QSettings::IniFormat);
         const bool companionEnabled =
             settings.value(QStringLiteral("library/crossSourceCompanion"), true).toBool();
@@ -4983,26 +4985,31 @@ void PlaybackController::updateKiaiIntervalsAsync() {
         }
     }
 
-    const std::filesystem::path dbPath = libraryDbPathFor(m_companionLibrary.data());
-    const std::string normPath = normalizePathKey(path);
+    const std::filesystem::path dbPath =
+        isHttpStream ? std::filesystem::path{} : libraryDbPathFor(m_companionLibrary.data());
+    const std::string normPath = isHttpStream ? std::string{} : normalizePathKey(path);
     const std::string gridCacheKey = beatGridCacheKeyFor(path, cueStart, cueEnd);
-    const QFileInfo fi(path);
-    const std::int64_t fileMtime = fi.exists() ? fi.lastModified().toSecsSinceEpoch() : 0;
-    const std::int64_t fileSize = fi.exists() ? fi.size() : 0;
+    const std::int64_t fileMtime =
+        (!isHttpStream && QFileInfo::exists(path)) ? QFileInfo(path).lastModified().toSecsSinceEpoch() : 0;
+    const std::int64_t fileSize = (!isHttpStream && QFileInfo::exists(path)) ? QFileInfo(path).size() : 0;
+    const std::string streamProxyUtf8 = isHttpStream ? m_streamHttpProxyUrl.toStdString() : std::string{};
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
     m_beatTimingCancel = cancel;
     const std::filesystem::path audioFsPath(path.toStdWString());
     const std::filesystem::path chartFsPath =
-        (candidateComp && !(preAligned && !preAlignedReliable))
+        (!isHttpStream && candidateComp && !(preAligned && !preAlignedReliable))
             ? std::filesystem::path(candidateComp->audioPath.toStdWString())
             : audioFsPath;
     QPointer<PlaybackController> self(this);
-    QThreadPool::globalInstance()->start([self, gen, cancel, path, audioFsPath, chartFsPath, cueStart, cueEnd,
-                                          timingCacheKey, hasCachedTiming, dbPath, normPath, gridCacheKey,
-                                          fileMtime, fileSize, candidateComp, alignCacheKey, preAligned,
-                                          preAlignedReliable, preAlignedOffsetMs] {
-        auto timingAndKiai = sources::findOsuTimingAndKiaiForAudio(audioFsPath);
+    QThreadPool::globalInstance()->start([self, gen, cancel, isHttpStream, streamProxyUtf8, path, audioFsPath,
+                                          chartFsPath, cueStart, cueEnd, timingCacheKey, hasCachedTiming,
+                                          dbPath, normPath, gridCacheKey, fileMtime, fileSize, candidateComp,
+                                          alignCacheKey, preAligned, preAlignedReliable, preAlignedOffsetMs] {
+        sources::OsuBeatmapTimingData timingAndKiai;
+        if (!isHttpStream) {
+            timingAndKiai = sources::findOsuTimingAndKiaiForAudio(audioFsPath);
+        }
         bool usedCompanionChart = preAligned && preAlignedReliable;
         double companionShiftMs = preAlignedReliable ? preAlignedOffsetMs : 0.0;
         bool companionAligned = preAligned;
@@ -5068,38 +5075,40 @@ void PlaybackController::updateKiaiIntervalsAsync() {
                     }
                 }
                 computedBeatPoints = true;
-            } else if (auto malodyPts = sources::findMalodyTimingPointsForAudio(audioFsPath);
-                       !malodyPts.empty()) {
-                beatPoints.reserve(static_cast<qsizetype>(malodyPts.size()));
-                for (const auto& tp : malodyPts) {
-                    beatPoints.append(QVariantMap{{QStringLiteral("timeMs"), tp.timeMs},
-                                                  {QStringLiteral("beatLengthMs"), tp.beatLengthMs},
-                                                  {QStringLiteral("meter"), tp.meter}});
-                }
-                computedBeatPoints = true;
-            } else if (chartFsPath != audioFsPath) {
-                if (auto compMalody = sources::findMalodyTimingPointsForAudio(chartFsPath);
-                    !compMalody.empty() && ensureCompanionAligned()) {
-                    beatPoints.reserve(static_cast<qsizetype>(compMalody.size()));
-                    for (const auto& tp : compMalody) {
-                        beatPoints.append(
-                            QVariantMap{{QStringLiteral("timeMs"), tp.timeMs + companionShiftMs},
-                                        {QStringLiteral("beatLengthMs"), tp.beatLengthMs},
-                                        {QStringLiteral("meter"), tp.meter}});
-                    }
-                    if (compMalody.front().beatLengthMs >= 200.0 &&
-                        compMalody.front().beatLengthMs <= 1500.0) {
-                        analyzedPrimaryBpm = 60000.0 / compMalody.front().beatLengthMs;
-                        if (auto db = library::LibraryDatabase::open(dbPath)) {
-                            (void)db->backfillTrackBpm(normPath, cueStart, analyzedPrimaryBpm);
-                        }
+            } else if (!isHttpStream) {
+                if (auto malodyPts = sources::findMalodyTimingPointsForAudio(audioFsPath);
+                    !malodyPts.empty()) {
+                    beatPoints.reserve(static_cast<qsizetype>(malodyPts.size()));
+                    for (const auto& tp : malodyPts) {
+                        beatPoints.append(QVariantMap{{QStringLiteral("timeMs"), tp.timeMs},
+                                                      {QStringLiteral("beatLengthMs"), tp.beatLengthMs},
+                                                      {QStringLiteral("meter"), tp.meter}});
                     }
                     computedBeatPoints = true;
+                } else if (chartFsPath != audioFsPath) {
+                    if (auto compMalody = sources::findMalodyTimingPointsForAudio(chartFsPath);
+                        !compMalody.empty() && ensureCompanionAligned()) {
+                        beatPoints.reserve(static_cast<qsizetype>(compMalody.size()));
+                        for (const auto& tp : compMalody) {
+                            beatPoints.append(
+                                QVariantMap{{QStringLiteral("timeMs"), tp.timeMs + companionShiftMs},
+                                            {QStringLiteral("beatLengthMs"), tp.beatLengthMs},
+                                            {QStringLiteral("meter"), tp.meter}});
+                        }
+                        if (compMalody.front().beatLengthMs >= 200.0 &&
+                            compMalody.front().beatLengthMs <= 1500.0) {
+                            analyzedPrimaryBpm = 60000.0 / compMalody.front().beatLengthMs;
+                            if (auto db = library::LibraryDatabase::open(dbPath)) {
+                                (void)db->backfillTrackBpm(normPath, cueStart, analyzedPrimaryBpm);
+                            }
+                        }
+                        computedBeatPoints = true;
+                    }
                 }
             }
             if (!computedBeatPoints && !cancel->load(std::memory_order_relaxed)) {
                 bool loadedFromDb = false;
-                if (fileMtime != 0 && fileSize > 0) {
+                if (!isHttpStream && fileMtime != 0 && fileSize > 0) {
                     if (auto db = library::LibraryDatabase::open(dbPath)) {
                         if (auto cached = db->loadBeatGrid(gridCacheKey);
                             cached && cached->fileMtime == fileMtime && cached->fileSize == fileSize &&
@@ -5113,8 +5122,8 @@ void PlaybackController::updateKiaiIntervalsAsync() {
                     }
                 }
                 if (!loadedFromDb && !cancel->load(std::memory_order_relaxed)) {
-                    if (const auto grid =
-                            audio::estimateBeatGrid(audioFsPath, cueStart, cueEnd, cancel.get());
+                    if (const auto grid = audio::estimateBeatGrid(audioFsPath, cueStart, cueEnd, cancel.get(),
+                                                                  streamProxyUtf8);
                         grid) {
                         if (grid->beatLengthMs >= 200.0 && grid->beatLengthMs <= 1200.0 &&
                             grid->confidence >= 0.08) {
@@ -5156,7 +5165,10 @@ void PlaybackController::updateKiaiIntervalsAsync() {
             }
         }
 
-        auto beatmapHits = sources::findOsuBeatmapHitsoundsForAudio(audioFsPath);
+        sources::OsuBeatmapHitsounds beatmapHits;
+        if (!isHttpStream) {
+            beatmapHits = sources::findOsuBeatmapHitsoundsForAudio(audioFsPath);
+        }
         double hitShiftSec = 0.0;
         if (beatmapHits.events.empty() && chartFsPath != audioFsPath && ensureCompanionAligned()) {
             beatmapHits = sources::findOsuBeatmapHitsoundsForAudio(chartFsPath);
