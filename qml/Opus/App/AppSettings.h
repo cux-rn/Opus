@@ -81,6 +81,8 @@ class AppSettings : public QObject {
     /// Whether to display generated Japanese Romaji readings alongside Japanese lyric lines for sing-along.
     Q_PROPERTY(
         bool showRomajiLyrics READ showRomajiLyrics WRITE setShowRomajiLyrics NOTIFY lyricsStyleChanged)
+    /// Whether Japanese Romaji is aligned word-by-word above each Japanese word (Ruby/Furigana) vs flat line.
+    Q_PROPERTY(bool romajiAligned READ romajiAligned WRITE setRomajiAligned NOTIFY lyricsStyleChanged)
     /// Active Now Playing cover/visual theme id ("square", "orb", "vinyl", or an extension-registered id).
     Q_PROPERTY(QString coverStyle READ coverStyle WRITE setCoverStyle NOTIFY coverStyleChanged)
     /// Data-driven list of all built-in and extension-registered Now Playing cover/visual themes.
@@ -290,6 +292,8 @@ public:
     void setNowPlayingLyricsOpen(bool open);
     [[nodiscard]] bool showRomajiLyrics() const;
     void setShowRomajiLyrics(bool show);
+    [[nodiscard]] bool romajiAligned() const;
+    void setRomajiAligned(bool aligned);
     [[nodiscard]] QString coverStyle() const;
     void setCoverStyle(const QString& style);
     [[nodiscard]] QVariantList availableCoverStyles() const;

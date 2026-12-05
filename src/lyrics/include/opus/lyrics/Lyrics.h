@@ -14,13 +14,20 @@ struct LyricWord {
     std::string text; ///< UTF-8.
 };
 
+/// One aligned Japanese word/clause paired with its Hepburn Romaji reading for Ruby/Furigana display.
+struct RubySegment {
+    std::string text;   ///< UTF-8 original lyric segment (e.g. "青い").
+    std::string romaji; ///< UTF-8 Romaji reading (e.g. "aoi"), empty for pure Latin/punctuation/spaces.
+};
+
 /// One lyric line (or an instrumental interlude placeholder when `isInterlude` is true).
 struct LyricLine {
     std::int64_t startMs = 0;
-    std::int64_t endMs = 0;  ///< 0 when unknown (e.g. unsynced or open-ended final line).
-    std::string text;        ///< UTF-8 primary lyric text.
-    std::string translation; ///< Optional translated line paired by identical timestamp.
-    std::string romaji;      ///< Optional Hepburn Romaji reading for Japanese sing-along.
+    std::int64_t endMs = 0;                  ///< 0 when unknown (e.g. unsynced or open-ended final line).
+    std::string text;                        ///< UTF-8 primary lyric text.
+    std::string translation;                 ///< Optional translated line paired by identical timestamp.
+    std::string romaji;                      ///< Optional Hepburn Romaji reading for Japanese sing-along.
+    std::vector<RubySegment> romajiSegments; ///< Optional word-aligned {text, romaji} Ruby pairs.
     std::vector<LyricWord> words;
     bool isInterlude = false;
 };

@@ -395,23 +395,46 @@ Lyrics parseLrc(std::string_view text) {
         return a.startMs != b.startMs ? a.startMs < b.startMs : a.order < b.order;
     });
 
-    // Collapse identical-timestamp pairs into primary + translation, keeping empty timestamps as
-    // explicit section/instrumental breaks so endMs stays accurate.
+    // Collapse identical-timestamp pairs into primary + translation (+ optional [roma] Romaji),
+    // keeping empty timestamps as explicit section/instrumental breaks so endMs stays accurate.
     struct Merged {
         std::int64_t startMs = 0;
         std::string text;
         std::string translation;
+        std::string romaji;
         std::vector<LyricWord> words;
     };
     std::vector<Merged> merged;
     merged.reserve(timed.size());
     for (RawEntry& entry : timed) {
+        constexpr std::string_view kRomaTag = "[roma]";
+        const bool explicitRoma = entry.text.starts_with(kRomaTag);
         if (!merged.empty() && std::abs(entry.startMs - merged.back().startMs) <= 50 &&
-            !merged.back().text.empty() && !entry.text.empty() && merged.back().translation.empty()) {
-            merged.back().translation = std::move(entry.text);
-        } else {
-            merged.push_back({entry.startMs, std::move(entry.text), {}, std::move(entry.words)});
+            !merged.back().text.empty() && !entry.text.empty()) {
+            if (explicitRoma) {
+                if (merged.back().romaji.empty()) {
+                    merged.back().romaji =
+                        std::string(trim(std::string_view(entry.text).substr(kRomaTag.size())));
+                }
+                continue;
+            }
+            if (merged.back().translation.empty()) {
+                merged.back().translation = std::move(entry.text);
+                continue;
+            }
+            if (merged.back().romaji.empty()) {
+                const bool pureAscii = std::all_of(entry.text.begin(), entry.text.end(),
+                                                   [](unsigned char c) { return c < 0x80; });
+                if (pureAscii) {
+                    merged.back().romaji = std::move(entry.text);
+                    continue;
+                }
+            }
         }
+        if (explicitRoma) {
+            continue;
+        }
+        merged.push_back({entry.startMs, std::move(entry.text), {}, {}, std::move(entry.words)});
     }
 
     // Compute end times and drop blank break markers after they cap the preceding line.
@@ -427,6 +450,7 @@ Lyrics parseLrc(std::string_view text) {
             (i + 1 < merged.size()) ? merged[i + 1].startMs : (merged[i].startMs + kDefaultTailDurationMs);
         line.text = std::move(merged[i].text);
         line.translation = std::move(merged[i].translation);
+        line.romaji = std::move(merged[i].romaji);
         line.words = std::move(merged[i].words);
         spoken.push_back(std::move(line));
     }

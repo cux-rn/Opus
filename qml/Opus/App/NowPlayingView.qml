@@ -2182,6 +2182,7 @@ Item {
                 styleMode: AppSettings.lyricsStyle
                 fontScale: AppSettings.lyricsFontScale
                 showRomaji: AppSettings.showRomajiLyrics
+                romajiAligned: AppSettings.romajiAligned
                 onSeekRequested: seconds => PlaybackController.seek(Math.max(0, seconds - LyricsModel.offsetMs / 1000.0))
 
                 Behavior on opacity {
@@ -2639,6 +2640,28 @@ Item {
                         checked: AppSettings.showRomajiLyrics
                         accessibleName: qsTr("Japanese Romaji")
                         onToggled: checked => AppSettings.showRomajiLyrics = checked
+                    }
+                }
+
+                Item {
+                    visible: AppSettings.showRomajiLyrics
+                    width: parent.width
+                    height: 30
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s4
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Align Romaji to Words")
+                        textStyle: Theme.typography.callout
+                        color: Theme.darkPalette.labelPrimary
+                    }
+                    Toggle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: AppSettings.romajiAligned
+                        accessibleName: qsTr("Align Romaji to Words")
+                        onToggled: checked => AppSettings.romajiAligned = checked
                     }
                 }
 
@@ -5160,6 +5183,9 @@ Item {
             readonly property string primaryText: String(activeLine.text ?? "")
             readonly property string transText: String(activeLine.translation ?? "")
             readonly property string romajiText: AppSettings.showRomajiLyrics ? String(activeLine.romaji ?? "") : ""
+            readonly property var romajiSegments: (AppSettings.showRomajiLyrics && AppSettings.romajiAligned && activeLine.romajiSegments)
+                ? activeLine.romajiSegments : []
+            readonly property bool useAlignedCinemaRuby: romajiSegments.length > 0
 
             readonly property bool hasActiveLine: overlay.immersiveStage && primaryText !== ""
                 && !Boolean(activeLine.isInterlude) && !orbitalLyricsBack.currentLineExpired
@@ -5195,7 +5221,55 @@ Item {
                 spacing: Theme.spacing.s4
 
                 Item {
-                    visible: cinemaSubtitle.romajiText !== ""
+                    visible: cinemaSubtitle.useAlignedCinemaRuby
+                    width: parent.width
+                    height: cinemaRubyRow.implicitHeight
+
+                    Flow {
+                        id: cinemaRubyRow
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width, implicitWidth)
+                        spacing: 6
+
+                        Repeater {
+                            model: cinemaSubtitle.useAlignedCinemaRuby ? cinemaSubtitle.romajiSegments : []
+
+                            delegate: Column {
+                                id: cRuby
+                                required property var modelData
+                                readonly property string segText: String(cRuby.modelData.text ?? "")
+                                readonly property string segRomaji: String(cRuby.modelData.romaji ?? "")
+                                width: Math.max(cRubyTop.implicitWidth, cRubyBot.implicitWidth)
+                                spacing: 1
+
+                                Text {
+                                    id: cRubyTop
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: cRuby.segRomaji !== "" ? cRuby.segRomaji : " "
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    font.letterSpacing: 0.25
+                                    color: Qt.rgba(1, 1, 1, cRuby.segRomaji !== "" ? 0.84 : 0.0)
+                                }
+                                Text {
+                                    id: cRubyBot
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: cRuby.segText
+                                    font.family: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
+                                    font.pixelSize: 22
+                                    font.weight: Font.DemiBold
+                                    color: "#FFFFFF"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    visible: !cinemaSubtitle.useAlignedCinemaRuby && cinemaSubtitle.romajiText !== ""
                     width: parent.width
                     height: subRomajiText.implicitHeight
 
@@ -5231,6 +5305,7 @@ Item {
                 }
 
                 Item {
+                    visible: !cinemaSubtitle.useAlignedCinemaRuby
                     width: parent.width
                     height: subPrimaryText.implicitHeight
 

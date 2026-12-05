@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ChartNotesItem.h"
 
+#include "opus/audio/PlaybackClock.h"
+
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QThreadPool>
@@ -171,12 +173,14 @@ void ChartNotesItem::setCompanionOffsetMs(double offsetMs) {
 }
 
 void ChartNotesItem::setTrackPositionMs(double ms) {
-    if (std::abs(m_trackPositionMs - ms) < 0.05) {
-        return;
+    const bool changed = std::abs(m_trackPositionMs - ms) >= 0.05;
+    if (changed) {
+        m_trackPositionMs = ms;
+        emit positionChanged();
     }
-    m_trackPositionMs = ms;
-    emit positionChanged();
-    if (m_active && hasNotes()) {
+    // Always schedule a repaint while playing so the render-thread QPC PLL keeps gliding smoothly
+    // even if a WASAPI jitter frame temporarily holds `ms` constant.
+    if (m_active && hasNotes() && (changed || m_playing)) {
         update();
     }
 }
@@ -383,6 +387,7 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         node = new QSGGeometryNode();
         auto* geom = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
         geom->setDrawingMode(QSGGeometry::DrawTriangles);
+        geom->setVertexDataPattern(QSGGeometry::StreamPattern);
         node->setGeometry(geom);
         node->setFlag(QSGNode::OwnsGeometry);
 
@@ -396,6 +401,7 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     const float w = static_cast<float>(width());
     const float h = static_cast<float>(height());
     if (!m_active || tl.empty() || w < 32.0f || h < 80.0f) {
+        m_pllInitialized = false;
         QSGGeometry* geom = node->geometry();
         if (geom->vertexCount() != 0) {
             geom->allocate(0);
@@ -411,10 +417,31 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
 
     // Intuitive osu!mania scroll speed: speed 10 -> ~1372 ms approach, 22 -> ~624 ms, 40 -> ~343 ms.
     // Multiply by playbackRate so real-time visual scroll velocity stays steady at 0.8x / 1.2x rates!
-    const double approachMs =
-        (13720.0 / std::clamp(m_scrollSpeed, 10.0, 40.0)) * std::clamp(m_playbackRate, 0.25, 3.0);
+    const double rate = std::clamp(m_playbackRate, 0.25, 3.0);
+    const double approachMs = (13720.0 / std::clamp(m_scrollSpeed, 10.0, 40.0)) * rate;
     const double pxPerMs = static_cast<double>(judgeY) / std::max(120.0, approachMs);
-    const double nowMs = m_trackPositionMs - m_companionOffsetMs;
+
+    // Render-thread QPC Phase-Locked Loop (PLL) clock: advances at silky constant velocity between
+    // VSync frames and gently absorbs +/-2-15 ms WASAPI buffer jitter without freezes or jumps, while
+    // snapping immediately on seeks, pauses, or track switches (> 60 ms).
+    const double rawNowMs = m_trackPositionMs - m_companionOffsetMs;
+    const double hostNowSec = audio::PlaybackClock::monotonicHostSeconds();
+    if (!m_playing || !m_pllInitialized) {
+        m_pllClockMs = rawNowMs;
+        m_lastHostSec = hostNowSec;
+        m_pllInitialized = true;
+    } else {
+        const double dtSec = std::clamp(hostNowSec - m_lastHostSec, 0.0, 0.050);
+        m_lastHostSec = hostNowSec;
+        m_pllClockMs += dtSec * 1000.0 * rate;
+        const double errMs = rawNowMs - m_pllClockMs;
+        if (std::abs(errMs) > 60.0) {
+            m_pllClockMs = rawNowMs;
+        } else {
+            m_pllClockMs += errMs * std::min(1.0, dtSec * 6.0);
+        }
+    }
+    const double nowMs = m_pllClockMs;
     const double pastGraceMs = (static_cast<double>(h - judgeY) / pxPerMs) + 40.0;
 
     float accR = 0.96f;
@@ -422,8 +449,27 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     float accB = 0.60f;
     harmonicAccent(m_accentColor, 0.0f, 0.08f, accR, accG, accB);
 
-    std::vector<QSGGeometry::ColoredPoint2D> verts;
-    verts.reserve(2400);
+    // Precompute lane & special note colors once per frame (zero per-note QColor conversions).
+    struct Rgb {
+        float r = 1.0f;
+        float g = 1.0f;
+        float b = 1.0f;
+    };
+    std::array<std::array<Rgb, 3>, 9> palette{};
+    for (int c = 0; c < lanes; ++c) {
+        for (int k = 0; k < 3; ++k) {
+            laneColor(c, lanes, tl.isTaiko, static_cast<std::uint8_t>(k), m_accentColor,
+                      palette[static_cast<std::size_t>(c)][static_cast<std::size_t>(k)].r,
+                      palette[static_cast<std::size_t>(c)][static_cast<std::size_t>(k)].g,
+                      palette[static_cast<std::size_t>(c)][static_cast<std::size_t>(k)].b);
+        }
+    }
+
+    auto& verts = m_verts;
+    verts.clear();
+    if (verts.capacity() < 3072) {
+        verts.reserve(3072);
+    }
 
     // -------------------------------------------------------------------------
     // Layer 1: Sleek Frosted Translucent Glass Playfield + Top/Bottom Vignette
@@ -490,8 +536,11 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
                                           [](const sources::ChartNote& n, double t) { return n.timeMs < t; });
 
     // Collect visible notes once so we draw LN ribbons beneath crisp note heads.
-    std::vector<const sources::ChartNote*> visibleNotes;
-    visibleNotes.reserve(128);
+    auto& visibleNotes = m_visibleNotes;
+    visibleNotes.clear();
+    if (visibleNotes.capacity() < 128) {
+        visibleNotes.reserve(128);
+    }
     for (auto it = itFirst; it != tl.notes.end(); ++it) {
         const sources::ChartNote& n = *it;
         if (n.timeMs > nowMs + approachMs + 40.0) {
@@ -528,11 +577,11 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         if (flash <= 0.02f) {
             continue;
         }
-        float cr = 1.0f;
-        float cg = 1.0f;
-        float cb = 1.0f;
-        laneColor(c, lanes, tl.isTaiko, (tl.isTaiko && (c == 0 || c == 3)) ? 1 : 0, m_accentColor, cr, cg,
-                  cb);
+        const Rgb& cRgb = palette[static_cast<std::size_t>(c)]
+                                 [static_cast<std::size_t>((tl.isTaiko && (c == 0 || c == 3)) ? 1 : 0)];
+        const float cr = cRgb.r;
+        const float cg = cRgb.g;
+        const float cb = cRgb.b;
         const float x0 = static_cast<float>(c) * laneW + 1.5f;
         const float x1 = static_cast<float>(c + 1) * laneW - 1.5f;
         const float beamH = h * (colHolding[static_cast<std::size_t>(c)] ? 0.30f : 0.24f);
@@ -553,10 +602,11 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
             continue;
         }
         const int col = std::clamp<int>(n.column, 0, lanes - 1);
-        float cr = 1.0f;
-        float cg = 1.0f;
-        float cb = 1.0f;
-        laneColor(col, lanes, tl.isTaiko, n.kind, m_accentColor, cr, cg, cb);
+        const std::size_t kindIdx = static_cast<std::size_t>(std::clamp<int>(n.kind, 0, 2));
+        const Rgb& cRgb = palette[static_cast<std::size_t>(col)][kindIdx];
+        const float cr = cRgb.r;
+        const float cg = cRgb.g;
+        const float cb = cRgb.b;
 
         const float yHeadRaw = judgeY - static_cast<float>((n.timeMs - nowMs) * pxPerMs);
         const float yTailRaw = judgeY - static_cast<float>((n.endTimeMs - nowMs) * pxPerMs);
@@ -612,10 +662,11 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
             continue;
         }
 
-        float cr = 1.0f;
-        float cg = 1.0f;
-        float cb = 1.0f;
-        laneColor(col, lanes, tl.isTaiko, n.kind, m_accentColor, cr, cg, cb);
+        const std::size_t kindIdx = static_cast<std::size_t>(std::clamp<int>(n.kind, 0, 2));
+        const Rgb& cRgb = palette[static_cast<std::size_t>(col)][kindIdx];
+        const float cr = cRgb.r;
+        const float cg = cRgb.g;
+        const float cb = cRgb.b;
 
         const float x0 = static_cast<float>(col) * laneW + notePad;
         const float x1 = static_cast<float>(col + 1) * laneW - notePad;
@@ -672,11 +723,20 @@ QSGNode* ChartNotesItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
 
     QSGGeometry* geom = node->geometry();
     const int totalVerts = static_cast<int>(verts.size());
-    if (geom->vertexCount() != totalVerts) {
-        geom->allocate(totalVerts);
+    int cap = geom->vertexCount();
+    if (totalVerts > cap) {
+        // Bucket-grow in 1024-vertex chunks so the GPU vertex buffer is never reallocated mid-song.
+        cap = ((totalVerts + 1023) / 1024) * 1024;
+        geom->allocate(cap);
     }
+    auto* dst = geom->vertexDataAsColoredPoint2D();
     if (totalVerts > 0) {
-        std::copy(verts.begin(), verts.end(), geom->vertexDataAsColoredPoint2D());
+        std::copy(verts.begin(), verts.end(), dst);
+    }
+    if (cap > totalVerts) {
+        QSGGeometry::ColoredPoint2D zero{};
+        zero.set(0.0f, 0.0f, 0u, 0u, 0u, 0u);
+        std::fill(dst + totalVerts, dst + cap, zero);
     }
     node->markDirty(QSGNode::DirtyGeometry);
     return node;

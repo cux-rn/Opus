@@ -36,7 +36,10 @@ Item {
     property real fontScale: 1.0
     /// Show Japanese Romaji sing-along guide above Japanese lyric lines when available.
     property bool showRomaji: false
+    /// Align each Romaji reading directly above its matching Japanese word (Ruby/Furigana layout).
+    property bool romajiAligned: true
     onShowRomajiChanged: view.scheduleLayout()
+    onRomajiAlignedChanged: view.scheduleLayout()
 
     readonly property bool centeredStyle: styleMode === "centered"
     readonly property bool compactStyle: styleMode === "compact"
@@ -192,6 +195,9 @@ Item {
                 readonly property var lineWords: (lineItem.model && lineItem.model.words) ? lineItem.model.words : []
                 readonly property bool hasWords: lineItem.lineWords.length > 0
                 readonly property string lineRomaji: (lineItem.model && lineItem.model.romaji) ? String(lineItem.model.romaji) : ""
+                readonly property var lineRomajiSegments: (lineItem.model && lineItem.model.romajiSegments) ? lineItem.model.romajiSegments : []
+                readonly property bool useAlignedRuby: view.showRomaji && view.romajiAligned
+                    && lineItem.lineRomajiSegments.length > 0 && !(lineItem.isActive && lineItem.hasWords)
 
                 readonly property int distance: lineItem.index - view.activeIndex
                 readonly property int absDistance: Math.abs(distance)
@@ -381,7 +387,7 @@ Item {
 
                     Text {
                         width: parent.width
-                        visible: view.showRomaji && lineItem.lineRomaji.length > 0
+                        visible: view.showRomaji && !lineItem.useAlignedRuby && lineItem.lineRomaji.length > 0
                         text: lineItem.lineRomaji
                         horizontalAlignment: view.centeredStyle ? Text.AlignHCenter : Text.AlignLeft
                         font.family: Theme.fontFamily
@@ -393,6 +399,54 @@ Item {
                         textFormat: Text.PlainText
                         color: Theme.darkPalette.labelSecondary
                         opacity: lineItem.isActive ? 0.92 : 0.72
+                    }
+
+                    // Ruby / Furigana word-aligned Romaji layout (each reading centered above its Japanese word)
+                    Flow {
+                        width: parent.width
+                        visible: lineItem.useAlignedRuby
+                        spacing: Math.max(4, Math.round(view.lyricSize * 0.14))
+
+                        Repeater {
+                            model: lineItem.useAlignedRuby ? lineItem.lineRomajiSegments : []
+
+                            delegate: Column {
+                                id: rubyUnit
+                                required property var modelData
+                                readonly property string segText: String(rubyUnit.modelData.text ?? "")
+                                readonly property string segRomaji: String(rubyUnit.modelData.romaji ?? "")
+                                width: Math.max(rubyReading.implicitWidth, rubyBase.implicitWidth)
+                                spacing: 1
+
+                                Text {
+                                    id: rubyReading
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: rubyUnit.segRomaji !== "" ? rubyUnit.segRomaji : " "
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.max(10, Math.round(view.subSize * 0.72))
+                                    font.weight: Font.Medium
+                                    font.letterSpacing: 0.2
+                                    textFormat: Text.PlainText
+                                    color: Theme.darkPalette.labelSecondary
+                                    opacity: rubyUnit.segRomaji !== "" ? (lineItem.isActive ? 0.92 : 0.70) : 0.0
+                                }
+
+                                Text {
+                                    id: rubyBase
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: rubyUnit.segText
+                                    font.family: lineItem.textFont !== "" ? lineItem.textFont : Fonts.familyFor(lineItem.text)
+                                    font.pixelSize: view.lyricSize
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: -0.5
+                                    lineHeight: 1.2
+                                    textFormat: Text.PlainText
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                            }
+                        }
                     }
 
                     Flow {
@@ -461,7 +515,7 @@ Item {
 
                     Text {
                         width: parent.width
-                        visible: !(lineItem.isActive && lineItem.hasWords)
+                        visible: !(lineItem.isActive && lineItem.hasWords) && !lineItem.useAlignedRuby
                         text: lineItem.text
                         horizontalAlignment: view.centeredStyle ? Text.AlignHCenter : Text.AlignLeft
                         font.family: lineItem.textFont !== "" ? lineItem.textFont : Fonts.familyFor(lineItem.text)

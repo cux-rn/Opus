@@ -1814,6 +1814,10 @@
         <translation>日本語ローマ字</translation>
     </message>
     <message>
+        <source>Align Romaji to Words</source>
+        <translation>ローマ字を単語に揃える</translation>
+    </message>
+    <message>
         <source>Visual Theme</source>
         <translation>ビジュアルテーマ</translation>
     </message>

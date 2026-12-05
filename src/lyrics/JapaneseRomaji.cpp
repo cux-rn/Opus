@@ -86,6 +86,55 @@ bool isKanaCp(char32_t cp) noexcept {
     return (cp >= 0x3041 && cp <= 0x309F) || (cp >= 0x30A1 && cp <= 0x30FF) || (cp >= 0x31F0 && cp <= 0x31FF);
 }
 
+bool isJapaneseScriptCp(char32_t cp) noexcept {
+    return isKanaCp(cp) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
+           cp == 0x3005; // 々
+}
+
+bool hasJapaneseScript(std::wstring_view w) noexcept {
+    for (const wchar_t ch : w) {
+        if (isJapaneseScriptCp(static_cast<char32_t>(ch))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<RubySegment> buildFallbackRubySegments(std::string_view utf8) {
+    std::vector<RubySegment> out;
+    std::size_t pos = 0;
+    std::string cur;
+    bool curKana = false;
+    bool started = false;
+    auto flush = [&]() {
+        if (cur.empty()) {
+            return;
+        }
+        if (curKana) {
+            out.push_back({cur, kanaToRomaji(cur)});
+        } else {
+            out.push_back({cur, {}});
+        }
+        cur.clear();
+    };
+    while (pos < utf8.size()) {
+        const std::size_t start = pos;
+        char32_t cp = 0;
+        if (!decodeUtf8(utf8, pos, cp)) {
+            break;
+        }
+        const bool isK = isKanaCp(cp) || cp == 0x30FC;
+        if (started && isK != curKana) {
+            flush();
+        }
+        curKana = isK;
+        started = true;
+        cur.append(utf8.substr(start, pos - start));
+    }
+    flush();
+    return out;
+}
+
 std::string_view kanaDigraph(char32_t a, char32_t b) noexcept {
     switch (a) {
     case 0x304D: // き
@@ -566,12 +615,30 @@ std::string wideToUtf8(std::wstring_view w) {
 }
 
 bool isSuffixGlueKana(std::wstring_view seg) noexcept {
-    if (seg.size() != 1) {
-        return false;
+    if (seg.size() == 1) {
+        const wchar_t c = seg[0];
+        return c == L'い' || c == L'る' || c == L'う' || c == L'た' || c == L'て' || c == L'ん' ||
+               c == L'っ' || c == L'く' || c == L'す' || c == L'む' || c == L'ぶ' || c == L'ぬ' ||
+               c == L'り' || c == L'だ' || c == L'え';
     }
-    const wchar_t c = seg[0];
-    return c == L'い' || c == L'る' || c == L'う' || c == L'た' || c == L'て' || c == L'ん' || c == L'っ' ||
-           c == L'く' || c == L'す' || c == L'む' || c == L'ぶ' || c == L'ぬ';
+    return seg == L"りて" || seg == L"って" || seg == L"ない" || seg == L"ます" || seg == L"ませ" ||
+           seg == L"ましょう" || seg == L"れた" || seg == L"めた" || seg == L"いて" || seg == L"して" ||
+           seg == L"てる" || seg == L"なきゃ" || seg == L"ましょ";
+}
+
+bool isCreditHeaderLine(std::string_view text) noexcept {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
+        text.remove_prefix(1);
+    }
+    static constexpr std::string_view kPrefixes[] = {
+        "作词", "作詞", "作曲", "编曲", "編曲", "混音", "母带", "制作人", "演唱", "歌手",
+    };
+    for (const std::string_view p : kPrefixes) {
+        if (text.starts_with(p)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 class MsImeSession {
@@ -610,26 +677,34 @@ public:
 
     [[nodiscard]] bool available() const noexcept { return m_lang != nullptr; }
 
-    [[nodiscard]] std::string toRomaji(std::string_view utf8Line) const {
+    struct MorphResult {
+        std::string flatRomaji;
+        std::vector<RubySegment> segments;
+    };
+
+    [[nodiscard]] MorphResult analyze(std::string_view utf8Line) const {
+        MorphResult result;
         if (m_lang == nullptr) {
-            return {};
+            return result;
         }
         const std::wstring wInput = utf8ToWide(utf8Line);
         if (wInput.empty()) {
-            return {};
+            return result;
         }
+        const std::wstring_view wInputView(wInput);
         OpusMorrslt* res = nullptr;
         const HRESULT hr =
             m_lang->GetJMorphResult(kFelangReqRev, kFelangCmodeHiraganaOut, static_cast<INT>(wInput.size()),
                                     wInput.c_str(), nullptr, &res);
         if (FAILED(hr) || res == nullptr) {
-            return {};
+            return result;
         }
 
         std::string assembled;
         if (res->pwchOutput != nullptr && res->cchOutput > 0) {
             const std::wstring_view fullOut(res->pwchOutput, res->cchOutput);
             if (res->pWDD != nullptr && res->cWDD > 0) {
+                std::size_t lastSrcEnd = 0;
                 for (int i = 0; i < res->cWDD; ++i) {
                     const OpusWdd& w = res->pWDD[i];
                     if (w.wDispPos >= fullOut.size() || w.cchDisp == 0) {
@@ -637,38 +712,73 @@ public:
                     }
                     const std::size_t len = std::min<std::size_t>(
                         w.cchDisp, fullOut.size() - static_cast<std::size_t>(w.wDispPos));
-                    const std::wstring_view seg = fullOut.substr(w.wDispPos, len);
-                    if (seg == L" " || seg == L"\u3000") {
+                    const std::wstring_view readSeg = fullOut.substr(w.wDispPos, len);
+
+                    std::wstring_view srcSeg;
+                    if (w.wReadPos < wInputView.size() && w.cchRead > 0) {
+                        const std::size_t sLen = std::min<std::size_t>(
+                            w.cchRead, wInputView.size() - static_cast<std::size_t>(w.wReadPos));
+                        if (w.wReadPos > lastSrcEnd) {
+                            const std::wstring_view gap =
+                                wInputView.substr(lastSrcEnd, w.wReadPos - lastSrcEnd);
+                            result.segments.push_back({wideToUtf8(gap), {}});
+                        }
+                        srcSeg = wInputView.substr(w.wReadPos, sLen);
+                        lastSrcEnd = std::max(lastSrcEnd, static_cast<std::size_t>(w.wReadPos) + sLen);
+                    }
+
+                    if (readSeg == L" " || readSeg == L"\u3000" || srcSeg == L" " || srcSeg == L"\u3000") {
                         if (!assembled.empty() && assembled.back() != ' ') {
                             assembled.push_back(' ');
                         }
+                        if (!srcSeg.empty()) {
+                            result.segments.push_back({wideToUtf8(srcSeg), {}});
+                        }
                         continue;
                     }
+
                     std::string roma;
                     // Common standalone grammatical particles: は -> wa, へ -> e, を -> o.
-                    if (seg == L"は") {
+                    if (readSeg == L"は") {
                         roma = "wa";
-                    } else if (seg == L"へ") {
+                    } else if (readSeg == L"へ") {
                         roma = "e";
-                    } else if (seg == L"を") {
+                    } else if (readSeg == L"を") {
                         roma = "o";
                     } else {
-                        roma = kanaToRomaji(wideToUtf8(seg));
+                        roma = kanaToRomaji(wideToUtf8(readSeg));
                     }
-                    if (roma.empty()) {
-                        continue;
+
+                    const bool glue = isSuffixGlueKana(readSeg);
+                    if (!roma.empty()) {
+                        if (!assembled.empty() && assembled.back() != ' ' && !glue) {
+                            assembled.push_back(' ');
+                        }
+                        assembled.append(roma);
                     }
-                    if (!assembled.empty() && assembled.back() != ' ' && !isSuffixGlueKana(seg)) {
-                        assembled.push_back(' ');
+
+                    if (!srcSeg.empty()) {
+                        const std::string srcUtf8 = wideToUtf8(srcSeg);
+                        const std::string rubyRoma = hasJapaneseScript(srcSeg) ? roma : std::string{};
+                        if (glue && !result.segments.empty() && !result.segments.back().romaji.empty() &&
+                            !rubyRoma.empty()) {
+                            result.segments.back().text.append(srcUtf8);
+                            result.segments.back().romaji.append(rubyRoma);
+                        } else {
+                            result.segments.push_back({srcUtf8, rubyRoma});
+                        }
                     }
-                    assembled.append(roma);
+                }
+                if (lastSrcEnd < wInputView.size()) {
+                    result.segments.push_back({wideToUtf8(wInputView.substr(lastSrcEnd)), {}});
                 }
             } else {
                 assembled = kanaToRomaji(wideToUtf8(fullOut));
             }
         }
         CoTaskMemFree(res);
-        return normalizeSpaces(assembled);
+        result.flatRomaji = normalizeSpaces(assembled);
+        return result;
     }
 
 private:
@@ -779,16 +889,22 @@ void populateJapaneseRomaji(Lyrics& lyrics) {
     MsImeSession ime;
 #endif
     for (LyricLine& line : lyrics.lines) {
-        if (line.isInterlude || !line.romaji.empty() || !containsJapaneseKana(line.text)) {
+        if (line.isInterlude || !line.romaji.empty() || isCreditHeaderLine(line.text) ||
+            !containsJapaneseKana(line.text)) {
             continue;
         }
 #ifdef _WIN32
         if (ime.available()) {
-            line.romaji = ime.toRomaji(line.text);
+            auto morph = ime.analyze(line.text);
+            line.romaji = std::move(morph.flatRomaji);
+            line.romajiSegments = std::move(morph.segments);
         }
 #endif
         if (line.romaji.empty()) {
             line.romaji = kanaToRomaji(line.text);
+        }
+        if (line.romajiSegments.empty() && !line.romaji.empty()) {
+            line.romajiSegments = buildFallbackRubySegments(line.text);
         }
     }
 }

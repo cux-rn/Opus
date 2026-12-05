@@ -1814,6 +1814,10 @@
         <translation>日语罗马音</translation>
     </message>
     <message>
+        <source>Align Romaji to Words</source>
+        <translation>罗马音逐词对齐</translation>
+    </message>
+    <message>
         <source>Visual Theme</source>
         <translation>视觉主题</translation>
     </message>

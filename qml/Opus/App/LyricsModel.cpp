@@ -60,6 +60,15 @@ QVariant LyricsModel::data(const QModelIndex& index, int role) const {
         return fromUtf8(line.translation);
     case RomajiRole:
         return fromUtf8(line.romaji);
+    case RomajiSegmentsRole: {
+        QVariantList segs;
+        segs.reserve(static_cast<qsizetype>(line.romajiSegments.size()));
+        for (const lyrics::RubySegment& s : line.romajiSegments) {
+            segs.append(QVariantMap{{QStringLiteral("text"), fromUtf8(s.text)},
+                                    {QStringLiteral("romaji"), fromUtf8(s.romaji)}});
+        }
+        return segs;
+    }
     case TextFontRole:
         return design::Fonts::familyForText(fromUtf8(line.text));
     case TranslationFontRole:
@@ -90,6 +99,7 @@ QHash<int, QByteArray> LyricsModel::roleNames() const {
     return {{TextRole, "text"},
             {TranslationRole, "translation"},
             {RomajiRole, "romaji"},
+            {RomajiSegmentsRole, "romajiSegments"},
             {TextFontRole, "textFont"},
             {TranslationFontRole, "translationFont"},
             {StartSecondsRole, "startSeconds"},
@@ -310,9 +320,16 @@ QVariantMap LyricsModel::lineAt(int row) const {
                                  {QStringLiteral("startSeconds"), static_cast<double>(w.startMs) / 1000.0},
                                  {QStringLiteral("endSeconds"), static_cast<double>(w.endMs) / 1000.0}});
     }
+    QVariantList segs;
+    segs.reserve(static_cast<qsizetype>(line.romajiSegments.size()));
+    for (const lyrics::RubySegment& s : line.romajiSegments) {
+        segs.append(QVariantMap{{QStringLiteral("text"), fromUtf8(s.text)},
+                                {QStringLiteral("romaji"), fromUtf8(s.romaji)}});
+    }
     return QVariantMap{{QStringLiteral("text"), text},
                        {QStringLiteral("translation"), translation},
                        {QStringLiteral("romaji"), fromUtf8(line.romaji)},
+                       {QStringLiteral("romajiSegments"), segs},
                        {QStringLiteral("textFont"), design::Fonts::familyForText(text)},
                        {QStringLiteral("translationFont"), design::Fonts::familyForText(translation)},
                        {QStringLiteral("startSeconds"), static_cast<double>(line.startMs) / 1000.0},

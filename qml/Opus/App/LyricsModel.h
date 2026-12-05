@@ -44,6 +44,7 @@ public:
         TextRole = Qt::UserRole + 1,
         TranslationRole,
         RomajiRole,
+        RomajiSegmentsRole,
         TextFontRole,
         TranslationFontRole,
         StartSecondsRole,

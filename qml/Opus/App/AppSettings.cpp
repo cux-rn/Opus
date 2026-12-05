@@ -70,6 +70,7 @@ struct SettingsState {
     double lyricsFontScale = 1.0;
     bool nowPlayingLyricsOpen = true;
     bool showRomajiLyrics = false;
+    bool romajiAligned = true;
     QString coverStyle = QStringLiteral("square");
     QVariantList diskCoverStyles;
     QVariantList extensionCoverStyles;
@@ -327,6 +328,7 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
         std::clamp(settings.value(QStringLiteral("ui/lyricsFontScale"), 1.0).toDouble(), 0.75, 1.50);
     s.nowPlayingLyricsOpen = settings.value(QStringLiteral("ui/nowPlayingLyricsOpen"), true).toBool();
     s.showRomajiLyrics = settings.value(QStringLiteral("ui/showRomajiLyrics"), false).toBool();
+    s.romajiAligned = settings.value(QStringLiteral("ui/romajiAligned"), true).toBool();
     const QString rawCover =
         settings.value(QStringLiteral("ui/coverStyle"), QStringLiteral("square")).toString().trimmed();
     s.coverStyle = rawCover.isEmpty() ? QStringLiteral("square") : rawCover;
@@ -451,6 +453,7 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.lyricsFontScale = 1.0;
     s.nowPlayingLyricsOpen = true;
     s.showRomajiLyrics = false;
+    s.romajiAligned = true;
     s.coverStyle = QStringLiteral("square");
     s.diskCoverStyles.clear();
     s.extensionCoverStyles.clear();
@@ -1235,6 +1238,21 @@ void AppSettings::setShowRomajiLyrics(bool show) {
     state().showRomajiLyrics = show;
     QSettings settings(settingsFile(), QSettings::IniFormat);
     settings.setValue(QStringLiteral("ui/showRomajiLyrics"), show);
+    settings.sync();
+    emit lyricsStyleChanged();
+}
+
+bool AppSettings::romajiAligned() const {
+    return state().romajiAligned;
+}
+
+void AppSettings::setRomajiAligned(bool aligned) {
+    if (aligned == state().romajiAligned) {
+        return;
+    }
+    state().romajiAligned = aligned;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("ui/romajiAligned"), aligned);
     settings.sync();
     emit lyricsStyleChanged();
 }

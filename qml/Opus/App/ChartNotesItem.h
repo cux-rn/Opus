@@ -7,9 +7,11 @@
 #include <QtGui/QColor>
 #include <QtQml/qqmlregistration.h>
 #include <QtQuick/QQuickItem>
+#include <QtQuick/QSGGeometry>
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace opus::ui {
 
@@ -134,6 +136,13 @@ private:
     std::uint64_t m_loadGeneration = 0;
     std::vector<sources::ChartNotesTimeline> m_charts;
     int m_selectedChartIndex = 0;
+
+    // Render-thread VSync Phase-Locked Loop (PLL) clock & persistent zero-alloc geometry buffers.
+    bool m_pllInitialized = false;
+    double m_pllClockMs = 0.0;
+    double m_lastHostSec = 0.0;
+    std::vector<QSGGeometry::ColoredPoint2D> m_verts;
+    std::vector<const sources::ChartNote*> m_visibleNotes;
 };
 
 } // namespace opus::ui

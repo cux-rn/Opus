@@ -243,8 +243,31 @@ TEST(LrcParser, MergesBilingualLinesWithinSmallTimestampJitterAndGeneratesJapane
     populateJapaneseRomaji(copy);
     EXPECT_FALSE(copy.lines[1].romaji.empty());
     EXPECT_NE(copy.lines[1].romaji.find("sakura"), std::string::npos);
+    ASSERT_FALSE(copy.lines[1].romajiSegments.empty());
+    std::string rebuilt;
+    bool hasNonEmptyRuby = false;
+    for (const RubySegment& seg : copy.lines[1].romajiSegments) {
+        rebuilt += seg.text;
+        if (!seg.romaji.empty()) {
+            hasNonEmptyRuby = true;
+        }
+    }
+    EXPECT_EQ(rebuilt, copy.lines[1].text);
+    EXPECT_TRUE(hasNonEmptyRuby);
     // Pure Chinese line (no Kana) must NOT be converted as Japanese.
     EXPECT_TRUE(copy.lines[2].romaji.empty());
+    EXPECT_TRUE(copy.lines[2].romajiSegments.empty());
+
+    // Explicit [roma] track (e.g. curated romalrc) takes precedence over machine Romaji, and credit headers
+    // are skipped.
+    Lyrics curated = parseLyrics("[00:00.84]编曲 : 井ノ原智\n[03:19.44]故 刀となり花と生きて\n"
+                                 "[03:19.44]故化作刀刃与花共生\n"
+                                 "[03:19.44][roma]yu e ka ta na to na ri ha na to i ki te\n");
+    populateJapaneseRomaji(curated);
+    ASSERT_EQ(curated.lines.size(), 2u);
+    EXPECT_TRUE(curated.lines[0].romaji.empty());
+    EXPECT_EQ(curated.lines[1].translation, "故化作刀刃与花共生");
+    EXPECT_EQ(curated.lines[1].romaji, "yu e ka ta na to na ri ha na to i ki te");
 
     EXPECT_TRUE(containsJapaneseKana("青い空の向こうへ"));
     EXPECT_FALSE(containsJapaneseKana("纯中文歌词"));
