@@ -17,7 +17,6 @@ Item {
     property bool crossfade: false
     /// Forces the dark obsidian Opus default cover on always-dark stages (e.g. Now Playing / Beat Orb / Vinyl).
     property bool forceDarkPlaceholder: false
-    readonly property bool loaded: image.status === Image.Ready
     readonly property string resolvedUrl: {
         const url = art.source.toString();
         return url.startsWith("image://cover/")
@@ -25,39 +24,159 @@ Item {
             : url;
     }
 
-    property string previousUrl: ""
+    property bool activeIsA: true
     property string committedUrl: ""
+    property bool hasReadyBuffer: false
+    readonly property bool loaded: art.crossfade ? art.hasReadyBuffer : (imgA.status === Image.Ready)
 
     implicitWidth: 36
     implicitHeight: 36
 
+    function activeImg(): Image { return art.activeIsA ? imgA : imgB; }
+    function standbyImg(): Image { return art.activeIsA ? imgB : imgA; }
+
     function applySource(): void {
         const next = art.resolvedUrl;
-        if (next === image.source.toString())
-            return;
-        if (art.crossfade && art.committedUrl !== "" && next !== "") {
-            art.previousUrl = art.committedUrl;
+        if (!art.crossfade) {
+            if (next === imgA.source.toString())
+                return;
             crossfadeAnim.stop();
-            image.source = next;
-            if (image.status === Image.Ready) {
-                image.opacity = 0;
-                crossfadeAnim.restart();
-            } else {
-                image.opacity = 0;
+            simpleFadeAnim.stop();
+            imgB.source = "";
+            imgB.opacity = 0;
+            imgA.opacity = 0;
+            imgA.source = next;
+            if (imgA.status === Image.Ready) {
+                art.committedUrl = next;
+                art.hasReadyBuffer = true;
+                imgA.opacity = 1;
+            } else if (next === "") {
+                art.committedUrl = "";
+                art.hasReadyBuffer = false;
+            }
+            return;
+        }
+
+        const cur = activeImg();
+        if (next === cur.source.toString() && cur.status === Image.Ready)
+            return;
+        if (next === "") {
+            crossfadeAnim.stop();
+            simpleFadeAnim.stop();
+            imgA.source = "";
+            imgB.source = "";
+            imgA.opacity = 0;
+            imgB.opacity = 0;
+            art.committedUrl = "";
+            art.hasReadyBuffer = false;
+            return;
+        }
+
+        // True double-buffered ping-pong crossfade: keep the currently visible GPU texture intact
+        // while the standby Image decodes the new cover, eliminating any 1-frame blank flicker.
+        crossfadeAnim.stop();
+        simpleFadeAnim.stop();
+        if (art.hasReadyBuffer && cur.status === Image.Ready) {
+            cur.opacity = 1.0;
+        }
+        const nextBuf = standbyImg();
+        nextBuf.z = 2;
+        cur.z = 1;
+        nextBuf.opacity = 0;
+        nextBuf.source = next;
+        if (nextBuf.status === Image.Ready) {
+            art.commitStandby();
+        }
+    }
+
+    function commitStandby(): void {
+        const prevBuf = activeImg();
+        const nextBuf = standbyImg();
+        art.activeIsA = !art.activeIsA;
+        art.committedUrl = nextBuf.source.toString();
+        art.hasReadyBuffer = true;
+        nextBuf.z = 2;
+        prevBuf.z = 1;
+        crossfadeAnim.stop();
+        simpleFadeAnim.stop();
+        if (Motion.reduceMotion) {
+            nextBuf.opacity = 1.0;
+            prevBuf.opacity = 0.0;
+            return;
+        }
+        if (prevBuf.opacity < 0.05) {
+            prevBuf.opacity = 0.0;
+            simpleFadeAnim.target = nextBuf;
+            simpleFadeAnim.restart();
+            return;
+        }
+        // Keep prevBuf at full opacity underneath while nextBuf fades 0 -> 1 on top so
+        // Porter-Duff compositing produces an exact lerp(prev, next, t) with zero mid-fade dim.
+        prevBuf.opacity = 1.0;
+        crossfadeAnim.outgoing = prevBuf;
+        crossfadeAnim.target = nextBuf;
+        crossfadeAnim.restart();
+    }
+
+    function handleBufferStatus(buf: Image, isA: bool): void {
+        if (!art.crossfade) {
+            if (!isA)
+                return;
+            if (buf.status === Image.Ready) {
+                art.committedUrl = buf.source.toString();
+                art.hasReadyBuffer = true;
+                if (Motion.reduceMotion) {
+                    buf.opacity = 1.0;
+                } else {
+                    simpleFadeAnim.target = buf;
+                    simpleFadeAnim.restart();
+                }
+            } else if (buf.status === Image.Null || buf.status === Image.Error) {
+                art.committedUrl = "";
+                art.hasReadyBuffer = false;
+                buf.opacity = 0.0;
+            }
+            return;
+        }
+
+        if (isA === art.activeIsA) {
+            if (buf.status === Image.Ready && buf.source.toString() === art.resolvedUrl) {
+                art.committedUrl = buf.source.toString();
+                art.hasReadyBuffer = true;
+                if (Motion.reduceMotion) {
+                    buf.opacity = 1.0;
+                } else {
+                    simpleFadeAnim.target = buf;
+                    simpleFadeAnim.restart();
+                }
+            } else if (buf.status === Image.Null || buf.status === Image.Error) {
+                art.committedUrl = "";
+                art.hasReadyBuffer = false;
+                buf.opacity = 0.0;
             }
         } else {
-            art.previousUrl = "";
-            crossfadeAnim.stop();
-            image.source = next;
-            image.opacity = image.status === Image.Ready ? 1 : 0;
+            if (buf.source.toString() !== art.resolvedUrl)
+                return;
+            if (buf.status === Image.Ready) {
+                art.commitStandby();
+            } else if (buf.status === Image.Error) {
+                crossfadeAnim.stop();
+                simpleFadeAnim.stop();
+                const cur = activeImg();
+                cur.opacity = 0.0;
+                buf.opacity = 0.0;
+                art.committedUrl = "";
+                art.hasReadyBuffer = false;
+            }
         }
     }
 
     Component.onCompleted: {
-        image.source = art.resolvedUrl;
-        if (image.status === Image.Ready) {
+        imgA.source = art.resolvedUrl;
+        if (imgA.status === Image.Ready) {
             art.committedUrl = art.resolvedUrl;
-            image.opacity = 1;
+            art.hasReadyBuffer = true;
+            imgA.opacity = 1;
         }
     }
     onResolvedUrlChanged: art.applySource()
@@ -71,7 +190,7 @@ Item {
         readonly property color accentTone: darkLook ? Theme.darkPalette.accent : Theme.lightPalette.accent
         anchors.fill: parent
         radius: art.radius
-        visible: !art.loaded && art.previousUrl === ""
+        visible: !art.loaded
         antialiasing: true
         gradient: Gradient {
             orientation: Gradient.Vertical
@@ -142,55 +261,58 @@ Item {
     }
 
     Image {
-        id: prevImage
-        anchors.fill: parent
-        visible: art.crossfade && art.previousUrl !== ""
-        source: visible ? art.previousUrl : ""
-        asynchronous: false
-        cache: true
-        fillMode: Image.PreserveAspectCrop
-        sourceSize.width: Math.ceil(art.width)
-        sourceSize.height: Math.ceil(art.height)
-    }
-
-    Image {
-        id: image
+        id: imgA
         anchors.fill: parent
         asynchronous: true
         cache: true
+        smooth: true
         fillMode: Image.PreserveAspectCrop
         // In logical pixels: Image asks the provider for sourceSize × devicePixelRatio itself.
         // The radius in the URL is in the requested image's pixels, so it is scaled above.
         sourceSize.width: Math.ceil(art.width)
         sourceSize.height: Math.ceil(art.height)
         opacity: 0
+        onStatusChanged: art.handleBufferStatus(imgA, true)
+    }
 
-        onStatusChanged: {
-            if (status === Image.Ready) {
-                art.committedUrl = source.toString();
-                if (Motion.reduceMotion) {
-                    opacity = 1;
-                    art.previousUrl = "";
-                } else {
-                    crossfadeAnim.restart();
-                }
-            } else if (status === Image.Null || status === Image.Error) {
-                art.committedUrl = "";
-                art.previousUrl = "";
-                opacity = 0;
-            }
-        }
+    Image {
+        id: imgB
+        anchors.fill: parent
+        visible: art.crossfade
+        asynchronous: true
+        cache: true
+        smooth: true
+        fillMode: Image.PreserveAspectCrop
+        sourceSize.width: Math.ceil(art.width)
+        sourceSize.height: Math.ceil(art.height)
+        opacity: 0
+        onStatusChanged: art.handleBufferStatus(imgB, false)
     }
 
     NumberAnimation {
-        id: crossfadeAnim
-        target: image
+        id: simpleFadeAnim
+        target: imgA
         property: "opacity"
         from: 0
         to: 1
         duration: art.crossfade ? Motion.durationMedium : Motion.durationShort
         easing.type: Easing.BezierSpline
         easing.bezierCurve: Motion.easeStandard
-        onFinished: art.previousUrl = ""
+    }
+
+    NumberAnimation {
+        id: crossfadeAnim
+        property Image outgoing: null
+        target: imgB
+        property: "opacity"
+        from: 0.0
+        to: 1.0
+        duration: 340
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Motion.easeStandard
+        onFinished: {
+            if (outgoing)
+                outgoing.opacity = 0.0;
+        }
     }
 }

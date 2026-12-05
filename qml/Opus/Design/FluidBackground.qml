@@ -17,8 +17,92 @@ Item {
     property real audioEnergy: 0.0
     readonly property real effectiveEnergy: (!active || Motion.reduceMotion)
         ? 0.0 : Math.max(0.0, Math.min(1.0, audioEnergy))
-    readonly property bool hasArt: art.status === Image.Ready
+    property bool activeIsA: true
+    property bool hasArt: false
     property real driftSeconds: 0
+
+    function activeArt(): Image { return bg.activeIsA ? artA : artB; }
+    function standbyArt(): Image { return bg.activeIsA ? artB : artA; }
+
+    function applySource(): void {
+        const next = bg.source.toString();
+        const cur = activeArt();
+        if (next === cur.source.toString() && cur.status === Image.Ready)
+            return;
+        if (next === "") {
+            backdropCrossfade.stop();
+            artA.source = "";
+            artB.source = "";
+            artA.opacity = 0.0;
+            artB.opacity = 0.0;
+            bg.hasArt = false;
+            return;
+        }
+        backdropCrossfade.stop();
+        if (bg.hasArt && cur.status === Image.Ready) {
+            cur.opacity = 1.0;
+        }
+        const nextBuf = standbyArt();
+        nextBuf.z = 2;
+        cur.z = 1;
+        nextBuf.opacity = 0.0;
+        nextBuf.source = next;
+        if (nextBuf.status === Image.Ready)
+            bg.commitStandby();
+    }
+
+    function commitStandby(): void {
+        const prevBuf = activeArt();
+        const nextBuf = standbyArt();
+        bg.activeIsA = !bg.activeIsA;
+        bg.hasArt = true;
+        nextBuf.z = 2;
+        prevBuf.z = 1;
+        backdropCrossfade.stop();
+        if (Motion.reduceMotion || prevBuf.opacity < 0.05) {
+            nextBuf.opacity = 1.0;
+            prevBuf.opacity = 0.0;
+            return;
+        }
+        prevBuf.opacity = 1.0;
+        backdropCrossfade.outgoing = prevBuf;
+        backdropCrossfade.target = nextBuf;
+        backdropCrossfade.restart();
+    }
+
+    function handleArtStatus(buf: Image, isA: bool): void {
+        const want = bg.source.toString();
+        if (isA === bg.activeIsA) {
+            if (buf.status === Image.Ready && buf.source.toString() === want) {
+                buf.opacity = 1.0;
+                bg.hasArt = true;
+            } else if (buf.status === Image.Null || buf.status === Image.Error) {
+                buf.opacity = 0.0;
+                bg.hasArt = false;
+            }
+        } else {
+            if (buf.source.toString() !== want)
+                return;
+            if (buf.status === Image.Ready) {
+                bg.commitStandby();
+            } else if (buf.status === Image.Error) {
+                backdropCrossfade.stop();
+                const cur = activeArt();
+                cur.opacity = 0.0;
+                buf.opacity = 0.0;
+                bg.hasArt = false;
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        artA.source = bg.source;
+        if (artA.status === Image.Ready) {
+            artA.opacity = 1.0;
+            bg.hasArt = true;
+        }
+    }
+    onSourceChanged: bg.applySource()
 
     // Single GUI-thread FrameAnimation drives all 3 slow drift layers without Qt Quick
     // render-thread RotationAnimator (which halves refresh rate under Qt 6.11 D3D11
@@ -53,18 +137,54 @@ Item {
         }
     }
 
-    // Decode the cover at 64×64 once (DESIGN_SYSTEM §9.4); all 3 drifting layers share its texture.
-    Image {
-        id: art
+    // Decode the cover at 64×64 once into a ping-pong pair (DESIGN_SYSTEM §9.4); all 3 drifting
+    // layers share this composite texture so track switches melt seamlessly like oil paint with
+    // zero hard cut and zero extra MultiEffect blur cost.
+    Item {
+        id: artComposite
         width: 64
         height: 64
         visible: false
-        asynchronous: true
-        cache: true
-        smooth: true
-        fillMode: Image.PreserveAspectCrop
-        source: bg.source
-        sourceSize: Qt.size(64, 64)
+
+        Image {
+            id: artA
+            anchors.fill: parent
+            asynchronous: true
+            cache: true
+            smooth: true
+            fillMode: Image.PreserveAspectCrop
+            sourceSize: Qt.size(64, 64)
+            opacity: 0.0
+            onStatusChanged: bg.handleArtStatus(artA, true)
+        }
+
+        Image {
+            id: artB
+            anchors.fill: parent
+            asynchronous: true
+            cache: true
+            smooth: true
+            fillMode: Image.PreserveAspectCrop
+            sourceSize: Qt.size(64, 64)
+            opacity: 0.0
+            onStatusChanged: bg.handleArtStatus(artB, false)
+        }
+    }
+
+    NumberAnimation {
+        id: backdropCrossfade
+        property Image outgoing: null
+        target: artB
+        property: "opacity"
+        from: 0.0
+        to: 1.0
+        duration: 760
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Motion.easeStandard
+        onFinished: {
+            if (outgoing)
+                outgoing.opacity = 0.0;
+        }
     }
 
     // Aspect-matched low-resolution (256 px wide) swirl composite blurred live by a single MultiEffect.
@@ -83,7 +203,7 @@ Item {
         }
 
         ShaderEffectSource {
-            sourceItem: art
+            sourceItem: artComposite
             anchors.centerIn: parent
             anchors.horizontalCenterOffset: -swirl.width * 0.16
             anchors.verticalCenterOffset: -swirl.height * 0.12
@@ -94,7 +214,7 @@ Item {
         }
 
         ShaderEffectSource {
-            sourceItem: art
+            sourceItem: artComposite
             anchors.centerIn: parent
             anchors.horizontalCenterOffset: swirl.width * 0.18
             anchors.verticalCenterOffset: swirl.height * 0.14
@@ -106,7 +226,7 @@ Item {
         }
 
         ShaderEffectSource {
-            sourceItem: art
+            sourceItem: artComposite
             anchors.centerIn: parent
             width: Math.max(swirl.width, swirl.height) * 1.45
             height: width

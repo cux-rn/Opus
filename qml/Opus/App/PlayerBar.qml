@@ -168,6 +168,39 @@ Item {
             suppressed: coverClickArea.pressed
         }
 
+        property real metaOpacity: 1.0
+        property real metaSlideY: 0.0
+
+        ParallelAnimation {
+            id: barTrackAnim
+            NumberAnimation {
+                target: lcd
+                property: "metaOpacity"
+                from: 0.0
+                to: 1.0
+                duration: 220
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
+            NumberAnimation {
+                target: lcd
+                property: "metaSlideY"
+                from: 4.0
+                to: 0.0
+                duration: 240
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
+        }
+
+        Connections {
+            target: PlaybackController
+            function onTrackChanged(): void {
+                if (bar.visible && !Motion.reduceMotion)
+                    barTrackAnim.restart();
+            }
+        }
+
         Column {
             id: text
             anchors.left: cover.right
@@ -175,6 +208,8 @@ Item {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.topMargin: Theme.spacing.s8
+            opacity: lcd.metaOpacity
+            transform: Translate { y: lcd.metaSlideY }
 
             Label {
                 width: parent.width

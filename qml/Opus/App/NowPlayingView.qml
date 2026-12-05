@@ -336,6 +336,63 @@ Item {
         return false;
     }
 
+    // Choreographed track-switch transition channels (settled softly over ~260–360 ms).
+    property real trackCoverScale: 1.0
+    property real trackMetaOpacity: 1.0
+    property real trackMetaSlideY: 0.0
+    property real dockMetaOpacity: 1.0
+    property real dockMetaSlideY: 0.0
+
+    ParallelAnimation {
+        id: trackSwitchAnim
+
+        NumberAnimation {
+            target: overlay
+            property: "trackCoverScale"
+            from: 0.955
+            to: 1.0
+            duration: 360
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+        NumberAnimation {
+            target: overlay
+            property: "trackMetaOpacity"
+            from: 0.0
+            to: 1.0
+            duration: 280
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+        NumberAnimation {
+            target: overlay
+            property: "trackMetaSlideY"
+            from: 8.0
+            to: 0.0
+            duration: 300
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+        NumberAnimation {
+            target: overlay
+            property: "dockMetaOpacity"
+            from: 0.0
+            to: 1.0
+            duration: 240
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+        NumberAnimation {
+            target: overlay
+            property: "dockMetaSlideY"
+            from: 5.0
+            to: 0.0
+            duration: 260
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Motion.easeStandard
+        }
+    }
+
     Connections {
         target: PlaybackController
         function onTrackChanged() {
@@ -344,6 +401,13 @@ Item {
             OnlineEnrichmentClient.clearLyrics();
             if (AppSettings.onlineAutoFetchLyrics || AppSettings.onlineAutoFetchCover)
                 optInAutoFetchTimer.restart();
+            if (overlay.visible && !Motion.reduceMotion) {
+                trackSwitchAnim.restart();
+                if (giantBeatOrb.active)
+                    giantBeatOrb.triggerTrackTransition();
+                if (orbCoverItem.active)
+                    orbCoverItem.triggerTrackTransition();
+            }
         }
     }
 
@@ -1263,6 +1327,8 @@ Item {
                         width: playerColumn.artSize
                         height: playerColumn.artSize
                         opacity: overlay.coverHiddenForTransition ? 0.0 : 1.0
+                        transformOrigin: Item.Center
+                        scale: overlay.orbCover ? 1.0 : overlay.trackCoverScale
 
                         // Signature Apple Music cover elevation: tucks gently to 0.88 when paused
                         // and blooms to 1.00 with deep ambient shadow while playing.
@@ -1533,6 +1599,8 @@ Item {
                     Column {
                         width: parent.width
                         spacing: Theme.spacing.s4
+                        opacity: overlay.trackMetaOpacity
+                        transform: Translate { y: overlay.trackMetaSlideY }
 
                         Item {
                             width: parent.width
@@ -5516,6 +5584,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.max(80, (parent.width - orbTransportRow.width) * 0.5 - Theme.spacing.s12)
                         spacing: 1
+                        opacity: overlay.dockMetaOpacity
+                        transform: Translate { y: overlay.dockMetaSlideY }
 
                         Label {
                             width: parent.width

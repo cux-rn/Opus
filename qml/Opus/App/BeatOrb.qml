@@ -143,6 +143,36 @@ Item {
         }
     }
 
+    // Subtle elastic breath scale triggered cleanly on track switch for a silky orbital handoff.
+    property real trackBreathScale: 1.0
+
+    NumberAnimation {
+        id: trackBreathAnim
+        target: orb
+        property: "trackBreathScale"
+        from: 0.945
+        to: 1.0
+        duration: 380
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Motion.easeStandard
+    }
+
+    function triggerTrackTransition(): void {
+        if (Motion.reduceMotion)
+            return;
+        trackBreathAnim.restart();
+        if (orb.rippleEnabled) {
+            orb.rippleElapsedMs = 0.0;
+            orb.rippleDurationMs = 680.0;
+            orb.rippleAmp = 0.72;
+        }
+        orb.flashElapsedMs = 0.0;
+        orb.flashDurationMs = 420.0;
+        orb.flashPeakAlpha = 0.14;
+        orb.flashAlpha = 0.14;
+        visualiser.pulseParticles(0.85);
+    }
+
     function triggerClickFeedback(): void {
         if (Motion.reduceMotion)
             return;
@@ -396,7 +426,7 @@ Item {
             anchors.margins: orb.stageMode ? 0 : -Math.round(orb.orbDiameter * 0.44)
             visible: !Motion.reduceMotion
             transformOrigin: Item.Center
-            scale: orb.combinedBeatScale
+            scale: orb.combinedBeatScale * orb.trackBreathScale
             bands: orb.bands
             rmsLevel: orb.rmsLevel
             color: orb.accentColor
@@ -428,7 +458,7 @@ Item {
             width: orb.orbDiameter
             height: orb.orbDiameter
             transformOrigin: Item.Center
-            scale: orb.combinedBeatScale
+            scale: orb.combinedBeatScale * orb.trackBreathScale
 
             // Soft contact elevation shadow beneath the orb
             Rectangle {
