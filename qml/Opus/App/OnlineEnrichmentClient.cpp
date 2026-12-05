@@ -422,6 +422,10 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
         return;
     }
 
+    const QString cleanedTitle = cleanSearchTitle(trimmedTitle);
+    const QString cleanedArtist = cleanPrimaryArtist(trimmedArtist);
+    const QString normQueryArtist = normalizeCompare(cleanedArtist);
+
     if (usePlugins && pluginManager->enabledCount() > 0) {
         const QVariantList pluginHits = pluginManager->queryPluginLyrics(trimmedTitle, trimmedArtist);
         for (const QVariant& item : pluginHits) {
@@ -430,11 +434,23 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
             if (lyricsText.isEmpty()) {
                 continue;
             }
-            const QString srcName = m.value(QStringLiteral("pluginName")).toString().trimmed();
+            const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
+            const QString srcName =
+                !customSrc.isEmpty() ? customSrc : m.value(QStringLiteral("pluginName")).toString().trimmed();
             m.insert(QStringLiteral("source"), srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
             m.insert(QStringLiteral("sourceId"),
                      QStringLiteral("plugin:") + m.value(QStringLiteral("pluginId")).toString());
-            m.insert(QStringLiteral("durationDeltaSec"), -1.0);
+            const double pDur = m.value(QStringLiteral("durationSec"), 0.0).toDouble();
+            const double delta = (durationSec > 1.0 && pDur > 1.0) ? std::abs(pDur - durationSec) : -1.0;
+            m.insert(QStringLiteral("durationDeltaSec"), delta);
+            if (!m.contains(QStringLiteral("artistMismatch")) && !normQueryArtist.isEmpty()) {
+                const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
+                const bool overlap =
+                    !ca.isEmpty() && (ca.contains(normQueryArtist) || normQueryArtist.contains(ca));
+                if (!overlap) {
+                    m.insert(QStringLiteral("artistMismatch"), true);
+                }
+            }
             m.insert(QStringLiteral("preview"), buildLyricsPreview(lyricsText));
             initial.append(m);
         }
@@ -456,9 +472,6 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
     m_lyricsSearching = true;
     m_lyricsResults = initial;
     emit lyricsStateChanged();
-
-    const QString cleanedTitle = cleanSearchTitle(trimmedTitle);
-    const QString cleanedArtist = cleanPrimaryArtist(trimmedArtist);
 
     // 3-stage LRCLIB search (never passes album_name as a hard filter since local/rhythm-game
     // album tags rarely match LRCLIB verbatim; album is used purely for ranking):
@@ -619,7 +632,9 @@ void OnlineEnrichmentClient::searchMetadata(const QString& title, const QString&
         const QVariantList hits = pluginManager->queryPluginMetadata(trimmedTitle, trimmedArtist);
         for (const QVariant& item : hits) {
             QVariantMap m = item.toMap();
-            const QString srcName = m.value(QStringLiteral("pluginName")).toString().trimmed();
+            const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
+            const QString srcName =
+                !customSrc.isEmpty() ? customSrc : m.value(QStringLiteral("pluginName")).toString().trimmed();
             m.insert(QStringLiteral("source"), srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
             m.insert(QStringLiteral("sourceId"),
                      QStringLiteral("plugin:") + m.value(QStringLiteral("pluginId")).toString());
@@ -993,28 +1008,44 @@ void OnlineEnrichmentClient::fetchArtistInfo(const QString& artistName, const QS
 
     if (usePlugins && pluginManager->enabledCount() > 0) {
         const QVariantList hits = pluginManager->queryPluginArtistInfo(primary);
-        if (!hits.isEmpty()) {
-            const QVariantMap m = hits.first().toMap();
-            if (!m.value(QStringLiteral("bio")).toString().trimmed().isEmpty()) {
+        for (const QVariant& item : hits) {
+            const QVariantMap m = item.toMap();
+            bool contributed = false;
+            if (accum->bio.isEmpty() && !m.value(QStringLiteral("bio")).toString().trimmed().isEmpty()) {
                 accum->bio = m.value(QStringLiteral("bio")).toString().trimmed();
+                contributed = true;
             }
-            if (!m.value(QStringLiteral("country")).toString().trimmed().isEmpty()) {
+            if (accum->country.isEmpty() &&
+                !m.value(QStringLiteral("country")).toString().trimmed().isEmpty()) {
                 accum->country = m.value(QStringLiteral("country")).toString().trimmed();
+                contributed = true;
             }
-            if (!m.value(QStringLiteral("activeYears")).toString().trimmed().isEmpty()) {
+            if (accum->activeYears.isEmpty() &&
+                !m.value(QStringLiteral("activeYears")).toString().trimmed().isEmpty()) {
                 accum->activeYears = m.value(QStringLiteral("activeYears")).toString().trimmed();
+                contributed = true;
             }
-            if (!m.value(QStringLiteral("tags")).toString().trimmed().isEmpty()) {
+            if (accum->tags.isEmpty() && !m.value(QStringLiteral("tags")).toString().trimmed().isEmpty()) {
                 accum->tags = m.value(QStringLiteral("tags")).toString().trimmed();
+                contributed = true;
             }
-            if (!m.value(QStringLiteral("imageUrl")).toString().trimmed().isEmpty()) {
+            if (accum->portraitUrl.isEmpty() &&
+                !m.value(QStringLiteral("imageUrl")).toString().trimmed().isEmpty()) {
                 accum->portraitUrl = m.value(QStringLiteral("imageUrl")).toString().trimmed();
+                contributed = true;
             }
-            if (!m.value(QStringLiteral("sourceUrl")).toString().trimmed().isEmpty()) {
+            if (accum->sourceUrl.isEmpty() &&
+                !m.value(QStringLiteral("sourceUrl")).toString().trimmed().isEmpty()) {
                 accum->sourceUrl = m.value(QStringLiteral("sourceUrl")).toString().trimmed();
+                contributed = true;
             }
-            const QString srcName = m.value(QStringLiteral("pluginName")).toString().trimmed();
-            accum->sources.append(srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
+            if (contributed) {
+                const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
+                const QString srcName = !customSrc.isEmpty()
+                                            ? customSrc
+                                            : m.value(QStringLiteral("pluginName")).toString().trimmed();
+                accum->sources.append(srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
+            }
         }
     }
 
