@@ -96,7 +96,7 @@ struct BeatGridCacheEntry {
 /// or guard with a mutex. WAL mode allows concurrent readers alongside a background scanner.
 class LibraryDatabase {
 public:
-    static constexpr int kSchemaVersion = 13;
+    static constexpr int kSchemaVersion = 14;
 
     ~LibraryDatabase();
     LibraryDatabase(LibraryDatabase&& other) noexcept;

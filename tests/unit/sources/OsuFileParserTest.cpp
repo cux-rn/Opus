@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace opus::sources {
@@ -212,6 +214,55 @@ Sprite,Foreground,Centre,"flash.png",320,240
     EXPECT_TRUE(real.hasVisualSprites);
     EXPECT_EQ(real.video, "mv.mp4");
     EXPECT_EQ(real.videoOffsetMs, -500);
+}
+
+TEST(OsuFileParser, VerifiesPlayableStoryboardAssetsAcrossOsbAndQuotedPaths) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "opus_sb_asset_verify_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "sb", ec);
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() {
+            std::error_code e;
+            fs::remove_all(dir, e);
+        }
+    } cleanup{root};
+
+    // Minimal .osu chart without inline sprites + separate .osb with 6-field Sprite lines (including `,x,y`).
+    const fs::path osuPath = root / "test.osu";
+    {
+        std::ofstream f(osuPath, std::ios::binary);
+        f << "osu file format v14\n[General]\nAudioFilename: audio.mp3\n[Events]\n0,0,\"bg.jpg\",0,0\n";
+    }
+    const fs::path osbPath = root / "test.osb";
+    {
+        std::ofstream f(osbPath, std::ios::binary);
+        f << "[Events]\nSprite,Background,Centre,\"sb\\table.png\",0,0\n F,0,0,1000,0,1\n";
+    }
+
+    // Missing texture on disk -> false.
+    EXPECT_FALSE(storyboardHasPlayableAsset(osuPath, root));
+
+    // Create the referenced sprite texture -> must return true even with trailing `,0,0` coordinates!
+    {
+        std::ofstream img(root / "sb" / "table.png", std::ios::binary);
+        img << "PNG";
+    }
+    EXPECT_TRUE(storyboardHasPlayableAsset(osuPath, root));
+
+    // Also verify quoted filenames containing a comma.
+    fs::remove(root / "sb" / "table.png", ec);
+    {
+        std::ofstream f(osbPath, std::ios::binary | std::ios::trunc);
+        f << "[Events]\nSprite,Background,Centre,\"sb\\card,1.png\",320,240\n";
+    }
+    {
+        std::ofstream img(root / "sb" / "card,1.png", std::ios::binary);
+        img << "PNG";
+    }
+    EXPECT_TRUE(storyboardHasPlayableAsset(osuPath, root));
 }
 
 } // namespace opus::sources

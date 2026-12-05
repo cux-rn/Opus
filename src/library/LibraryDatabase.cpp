@@ -342,6 +342,17 @@ CREATE TABLE IF NOT EXISTS beat_grid_cache (
                 return r;
             }
         }
+        if (previousVersion < 14) {
+            // Re-scan osu! / Taiko folders after fixing `splitCsv` field limit in
+            // `storyboardHasPlayableAsset()` so all real `.osb`/inline storyboards are restored
+            // automatically on the next background incremental scan (all caches preserved).
+            if (auto r = execSql(
+                    m_db, "DELETE FROM folder_cache WHERE dir_path IN "
+                          "(SELECT DISTINCT parent_dir FROM tracks WHERE source IN ('osu', 'taiko'));");
+                !r) {
+                return r;
+            }
+        }
     }
 
     Stmt stmt;

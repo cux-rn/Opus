@@ -52,18 +52,22 @@ struct TimingPoint {
     double beatLengthMs = 0.0;
 };
 
-/// Splits "a,b,c" without allocating; at most `maxFields` fields, the last one keeps the rest.
+/// Splits "a,b,c" without allocating, respecting double-quoted fields so commas inside
+/// filenames (e.g. `"sb/card,1.png"`) stay intact; at most `maxFields` fields, the last keeps the rest.
 std::vector<std::string_view> splitCsv(std::string_view line, std::size_t maxFields) {
     std::vector<std::string_view> fields;
-    while (fields.size() + 1 < maxFields) {
-        const std::size_t comma = line.find(',');
-        if (comma == std::string_view::npos) {
-            break;
+    std::size_t start = 0;
+    bool inQuotes = false;
+    for (std::size_t i = 0; i < line.size() && fields.size() + 1 < maxFields; ++i) {
+        const char ch = line[i];
+        if (ch == '"') {
+            inQuotes = !inQuotes;
+        } else if (ch == ',' && !inQuotes) {
+            fields.push_back(line.substr(start, i - start));
+            start = i + 1;
         }
-        fields.push_back(line.substr(0, comma));
-        line.remove_prefix(comma + 1);
     }
-    fields.push_back(line);
+    fields.push_back(line.substr(start));
     return fields;
 }
 
@@ -126,7 +130,9 @@ void applyEvent(Chart& chart, std::string_view line) {
     if (line.empty() || line.front() == ' ' || line.front() == '_') {
         return;
     }
-    const auto fields = splitCsv(line, 4);
+    // Sprite has 6 fields (`Sprite,Layer,Origin,"file",x,y`); split at least 6 so `fields[3]`
+    // holds only the filename and never trails `,x,y`.
+    const auto fields = splitCsv(line, 6);
     const std::string_view type = text::trim(fields[0]);
     if ((type == "0" || type == "Background") && fields.size() >= 3) {
         if (chart.background.empty()) {
@@ -296,7 +302,7 @@ OsbInspection inspectOsbText(std::string_view input) {
         if (!inEvents || raw.front() == ' ' || raw.front() == '_') {
             continue;
         }
-        const auto fields = splitCsv(raw, 4);
+        const auto fields = splitCsv(raw, 6);
         const std::string_view type = text::trim(fields[0]);
         if (out.video.empty() && (type == "1" || type == "Video") && fields.size() >= 3) {
             const std::string file = unquote(fields[2]);
@@ -350,7 +356,7 @@ OsbInspection inspectOsbFile(const std::filesystem::path& path) {
         if (!inEvents || raw.front() == ' ' || raw.front() == '_') {
             continue;
         }
-        const auto fields = splitCsv(raw, 4);
+        const auto fields = splitCsv(raw, 6);
         const std::string_view type = text::trim(fields[0]);
         if (out.video.empty() && (type == "1" || type == "Video") && fields.size() >= 3) {
             const std::string file = unquote(fields[2]);
@@ -508,7 +514,7 @@ bool storyboardHasPlayableAsset(const std::filesystem::path& chartFile, const st
             if (!inEvents || raw.front() == ' ' || raw.front() == '_') {
                 continue;
             }
-            const auto fields = splitCsv(raw, 4);
+            const auto fields = splitCsv(raw, 6);
             const std::string_view type = text::trim(fields[0]);
             const bool isSprite = (type == "Sprite" || type == "4");
             const bool isAnim = (type == "Animation" || type == "6");
