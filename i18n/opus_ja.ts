@@ -242,6 +242,10 @@
         <translation>ラジオ</translation>
     </message>
     <message>
+        <source>Online &amp; Cloud</source>
+        <translation>オンライン・クラウド</translation>
+    </message>
+    <message>
         <source>Loved</source>
         <translation>お気に入り</translation>
     </message>
@@ -2545,6 +2549,10 @@ Title - Artist
     <message>
         <source>Radio</source>
         <translation>ラジオ</translation>
+    </message>
+    <message>
+        <source>Online &amp; Cloud</source>
+        <translation>オンライン・クラウド</translation>
     </message>
     <message>
         <source>Network</source>

@@ -661,12 +661,38 @@ Window {
             Loader {
                 id: radioLoader
 
-                readonly property bool shown: !root.showGallery && sidebar.current === "radio"
+                readonly property bool shown: !root.showGallery && (sidebar.current === "radio" || sidebar.current === "online")
                 property bool built: false
 
                 anchors.fill: parent
                 active: radioLoader.built || radioLoader.shown
-                onShownChanged: if (shown) built = true
+                onShownChanged: {
+                    if (shown) built = true;
+                    if (radioLoader.item) {
+                        if (sidebar.current === "online") {
+                            radioLoader.item.activeTab = 3;
+                        } else if (sidebar.current === "radio" && radioLoader.item.activeTab === 3) {
+                            radioLoader.item.activeTab = 0;
+                        }
+                    }
+                }
+                onLoaded: {
+                    if (sidebar.current === "online") {
+                        radioLoader.item.activeTab = 3;
+                    }
+                }
+                Connections {
+                    target: sidebar
+                    function onCurrentChanged() {
+                        if (!radioLoader.item)
+                            return;
+                        if (sidebar.current === "online") {
+                            radioLoader.item.activeTab = 3;
+                        } else if (sidebar.current === "radio" && radioLoader.item.activeTab === 3) {
+                            radioLoader.item.activeTab = 0;
+                        }
+                    }
+                }
                 source: "RadioPage.qml"
                 opacity: radioLoader.shown ? 1 : 0
                 visible: opacity > 0.01

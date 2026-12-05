@@ -242,6 +242,10 @@
         <translation>电台</translation>
     </message>
     <message>
+        <source>Online &amp; Cloud</source>
+        <translation>在线与云歌单</translation>
+    </message>
+    <message>
         <source>Loved</source>
         <translation>喜欢</translation>
     </message>
@@ -2545,6 +2549,10 @@ Title - Artist
     <message>
         <source>Radio</source>
         <translation>电台</translation>
+    </message>
+    <message>
+        <source>Online &amp; Cloud</source>
+        <translation>在线与云歌单</translation>
     </message>
     <message>
         <source>Network</source>

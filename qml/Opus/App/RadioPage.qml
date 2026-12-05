@@ -38,15 +38,29 @@ Item {
         }
     }
 
-    onActiveTabChanged: {
-        if (page.visible && !Motion.reduceMotion)
-            tabSwitchAnim.restart();
+    function ensureCloudPlaylistsLoaded() {
         if (page.activeTab === 3 && !page.cloudPlaylistsAutoTried
             && PluginManager.hasAccountPlaylistPlugins
             && PluginManager.accountPlaylists.length === 0
             && !PluginManager.accountPlaylistsLoading) {
             page.cloudPlaylistsAutoTried = true;
             PluginManager.loadAccountPlaylists();
+        }
+    }
+
+    onActiveTabChanged: {
+        if (page.visible && !Motion.reduceMotion)
+            tabSwitchAnim.restart();
+        page.ensureCloudPlaylistsLoaded();
+    }
+
+    Component.onCompleted: page.ensureCloudPlaylistsLoaded()
+
+    Connections {
+        target: PluginManager
+        function onPluginsChanged() {
+            page.cloudPlaylistsAutoTried = false;
+            page.ensureCloudPlaylistsLoaded();
         }
     }
     /// 0 = subsonic, 1 = jellyfin, 2 = webdav
@@ -1725,6 +1739,7 @@ Item {
 
                     // Playlist card shelf (shown when no individual cloud playlist is open)
                     Flow {
+                        id: cloudPlFlow
                         visible: PluginManager.activeCloudPlaylistName === "" && PluginManager.accountPlaylists.length > 0
                         width: parent.width
                         spacing: Theme.spacing.s12
@@ -1735,8 +1750,8 @@ Item {
                             delegate: Rectangle {
                                 id: cloudPlCard
                                 required property var modelData
-                                readonly property int cols: parent.width >= 820 ? 3 : 2
-                                width: Math.floor((parent.width - (cols - 1) * Theme.spacing.s12) / cols)
+                                readonly property int cols: cloudPlFlow.width >= 820 ? 3 : 2
+                                width: Math.max(180, Math.floor((cloudPlFlow.width - (cols - 1) * Theme.spacing.s12) / cols))
                                 height: 74
                                 radius: Theme.radius.r12
                                 color: cloudPlArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken

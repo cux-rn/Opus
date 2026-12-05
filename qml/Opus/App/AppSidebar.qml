@@ -192,6 +192,16 @@ Rectangle {
                 onClicked: sidebar.select("radio")
             }
             SidebarItem {
+                visible: PluginManager.hasOnlineTrackPlugins || PluginManager.hasAccountPlaylistPlugins
+                width: parent.width
+                compact: sidebar.compact
+                iconName: "playlist"
+                title: qsTr("Online & Cloud")
+                badge: PluginManager.accountPlaylists.length > 0 ? PluginManager.accountPlaylists.length : 0
+                selected: sidebar.current === "online" && !sidebar.galleryOpen
+                onClicked: sidebar.select("online")
+            }
+            SidebarItem {
                 width: parent.width
                 compact: sidebar.compact
                 iconName: "heart"

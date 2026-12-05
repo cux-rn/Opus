@@ -2118,7 +2118,16 @@ bool PluginManager::savePluginStorageValues(const QString& pluginId, const QVari
             return false;
         }
         out.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
-        return out.commit();
+        const bool ok = out.commit();
+        if (ok) {
+            for (const LoadedRuntime& rt : m_runtimes) {
+                if (rt.id == trimmedId && rt.hasAccountPlaylistsFn) {
+                    loadAccountPlaylists();
+                    break;
+                }
+            }
+        }
+        return ok;
     }
     return false;
 }
