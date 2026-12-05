@@ -4514,8 +4514,7 @@ Item {
                         width: 78
                         height: 32
                         variant: "primary"
-                        enabled: !OnlineEnrichmentClient.lyricsSearching
-                            && (onlineLyricsTitleInput.text.trim() !== "" || onlineLyricsArtistInput.text.trim() !== "")
+                        enabled: onlineLyricsTitleInput.text.trim() !== "" || onlineLyricsArtistInput.text.trim() !== ""
                         text: OnlineEnrichmentClient.lyricsSearching ? qsTr("…") : qsTr("Search")
                         onClicked: overlay.runCustomOnlineLyricsSearch()
                     }

@@ -3,6 +3,7 @@
 
 #include "AppSettings.h"
 #include "LibraryModel.h"
+#include "PluginManager.h"
 #include "UserLibrary.h"
 
 #include <gtest/gtest.h>
@@ -426,6 +427,68 @@ TEST(OnlineEnrichmentClientTest, FindsAndPrioritizesLocalLibrarySiblingLyricsOff
                                    tmp.filePath(QStringLiteral("other.mp3")), 210.0);
     ASSERT_EQ(coverHits.size(), 1);
     EXPECT_TRUE(coverHits.first().toMap().value(QStringLiteral("artistMismatch")).toBool());
+}
+
+TEST(OnlineEnrichmentClientTest, RunsEnabledLyricsPluginsAsynchronouslyOffUiThread) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    AppSettings::setFilePathForTests(tmp.filePath(QStringLiteral("settings.ini")));
+    UserLibrary::setFilePathForTests(tmp.filePath(QStringLiteral("user.db")));
+
+    const QString pluginsDir = tmp.filePath(QStringLiteral("plugins"));
+    const QString pDir = QDir(pluginsDir).filePath(QStringLiteral("mock-async-lrc"));
+    ASSERT_TRUE(QDir().mkpath(pDir));
+    {
+        QFile mf(QDir(pDir).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"json({
+            "id": "mock-async-lrc",
+            "name": "Mock Async Lyrics",
+            "version": "1.0.0",
+            "entry": "main.js",
+            "permissions": []
+        })json");
+    }
+    {
+        QFile js(QDir(pDir).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(js.open(QIODevice::WriteOnly));
+        js.write(R"js(
+            function searchLyrics(q) {
+                return [{
+                    title: q.title,
+                    artist: q.artist,
+                    durationSec: 186.0,
+                    synced: true,
+                    lyrics: "[00:02.00]Async worker lyric line"
+                }];
+            }
+        )js");
+    }
+
+    PluginManager::setPluginsDirForTests(pluginsDir);
+    PluginManager pm;
+    pm.setPluginEnabled(QStringLiteral("mock-async-lrc"), true);
+    ASSERT_EQ(pm.enabledCount(), 1);
+
+    AppSettings settings;
+    settings.setOnlineSourceLrclib(false);
+    settings.setOnlineSourcePlugins(true);
+
+    OnlineEnrichmentClient client;
+    client.searchLyrics(QStringLiteral("far in the blue sky"), QStringLiteral("Saikoro"), {}, 185.5, &pm);
+    // Must return immediately while the worker thread evaluates the plugin.
+    EXPECT_TRUE(client.lyricsSearching());
+
+    waitForSignal(client, &OnlineEnrichmentClient::lyricsSearchFinished);
+    EXPECT_FALSE(client.lyricsSearching());
+    ASSERT_EQ(client.lyricsResults().size(), 1);
+    const QVariantMap hit = client.lyricsResults().first().toMap();
+    EXPECT_EQ(hit.value(QStringLiteral("source")).toString(), QStringLiteral("Mock Async Lyrics"));
+    EXPECT_NEAR(hit.value(QStringLiteral("durationDeltaSec")).toDouble(), 0.5, 0.05);
+    EXPECT_FALSE(hit.value(QStringLiteral("artistMismatch")).toBool());
+
+    PluginManager::setPluginsDirForTests({});
 }
 
 } // namespace

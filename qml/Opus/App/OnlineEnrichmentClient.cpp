@@ -426,62 +426,129 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
     const QString cleanedArtist = cleanPrimaryArtist(trimmedArtist);
     const QString normQueryArtist = normalizeCompare(cleanedArtist);
 
-    if (usePlugins && pluginManager->enabledCount() > 0) {
-        const QVariantList pluginHits = pluginManager->queryPluginLyrics(trimmedTitle, trimmedArtist);
-        for (const QVariant& item : pluginHits) {
-            QVariantMap m = item.toMap();
-            const QString lyricsText = m.value(QStringLiteral("lyrics")).toString().trimmed();
-            if (lyricsText.isEmpty()) {
-                continue;
-            }
-            const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
-            const QString srcName =
-                !customSrc.isEmpty() ? customSrc : m.value(QStringLiteral("pluginName")).toString().trimmed();
-            m.insert(QStringLiteral("source"), srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
-            m.insert(QStringLiteral("sourceId"),
-                     QStringLiteral("plugin:") + m.value(QStringLiteral("pluginId")).toString());
-            const double pDur = m.value(QStringLiteral("durationSec"), 0.0).toDouble();
-            const double delta = (durationSec > 1.0 && pDur > 1.0) ? std::abs(pDur - durationSec) : -1.0;
-            m.insert(QStringLiteral("durationDeltaSec"), delta);
-            if (!m.contains(QStringLiteral("artistMismatch")) && !normQueryArtist.isEmpty()) {
-                const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
-                const bool overlap =
-                    !ca.isEmpty() && (ca.contains(normQueryArtist) || normQueryArtist.contains(ca));
-                if (!overlap) {
-                    m.insert(QStringLiteral("artistMismatch"), true);
+    struct LyricsAccum {
+        int pending = 0;
+        QVariantList results;
+        bool lrclibFailed = false;
+        QString lrclibError;
+    };
+    auto accum = std::make_shared<LyricsAccum>();
+    accum->results = initial;
+
+    auto publish = [this, gen, trimmedTitle, trimmedArtist, album, accum]() {
+        if (gen != m_lyricsGen) {
+            return;
+        }
+        QVariantList ranked = accum->results;
+        sortLyricsCandidates(ranked, trimmedTitle, trimmedArtist, album);
+        m_lyricsResults = deduplicateLyrics(ranked);
+
+        const bool allMismatch =
+            !m_lyricsResults.isEmpty() &&
+            std::all_of(m_lyricsResults.cbegin(), m_lyricsResults.cend(), [](const QVariant& v) {
+                return v.toMap().value(QStringLiteral("artistMismatch")).toBool();
+            });
+        m_lyricsNotice = allMismatch
+                             ? tr("No exact artist match — showing same-title candidates (covers / "
+                                  "originals). Please verify the artist and lyrics preview before applying.")
+                             : QString();
+
+        if (accum->pending <= 0) {
+            m_lyricsSearching = false;
+            if (m_lyricsResults.isEmpty()) {
+                if (accum->lrclibFailed && !accum->lrclibError.isEmpty()) {
+                    m_lyricsError = accum->lrclibError;
+                } else {
+                    m_lyricsError = tr("No lyrics found in enabled sources. Try editing the title or "
+                                       "artist (e.g. original language / vocalist), or add a "
+                                       "third-party lyrics plugin in Settings → Plugins.");
                 }
+            } else {
+                m_lyricsError.clear();
             }
-            m.insert(QStringLiteral("preview"), buildLyricsPreview(lyricsText));
-            initial.append(m);
+            emit lyricsStateChanged();
+            emit lyricsSearchFinished(!m_lyricsResults.isEmpty());
+        } else {
+            emit lyricsStateChanged();
+        }
+    };
+
+    if (useLrclib) {
+        ++accum->pending;
+    }
+
+    int pluginTasks = 0;
+    if (usePlugins && pluginManager->enabledCount() > 0) {
+        ++accum->pending;
+        pluginTasks = pluginManager->queryPluginLyricsAsync(
+            trimmedTitle, trimmedArtist,
+            [gen, this, durationSec, normQueryArtist, accum, publish](const QVariantList& pluginHits) {
+                if (gen != m_lyricsGen) {
+                    return;
+                }
+                for (const QVariant& item : pluginHits) {
+                    QVariantMap m = item.toMap();
+                    const QString lyricsText = m.value(QStringLiteral("lyrics")).toString().trimmed();
+                    if (lyricsText.isEmpty()) {
+                        continue;
+                    }
+                    const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
+                    const QString srcName = !customSrc.isEmpty()
+                                                ? customSrc
+                                                : m.value(QStringLiteral("pluginName")).toString().trimmed();
+                    m.insert(QStringLiteral("source"),
+                             srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
+                    m.insert(QStringLiteral("sourceId"),
+                             QStringLiteral("plugin:") + m.value(QStringLiteral("pluginId")).toString());
+                    const double pDur = m.value(QStringLiteral("durationSec"), 0.0).toDouble();
+                    const double delta =
+                        (durationSec > 1.0 && pDur > 1.0) ? std::abs(pDur - durationSec) : -1.0;
+                    m.insert(QStringLiteral("durationDeltaSec"), delta);
+                    if (!m.contains(QStringLiteral("artistMismatch")) && !normQueryArtist.isEmpty()) {
+                        const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
+                        const bool overlap =
+                            !ca.isEmpty() && (ca.contains(normQueryArtist) || normQueryArtist.contains(ca));
+                        if (!overlap) {
+                            m.insert(QStringLiteral("artistMismatch"), true);
+                        }
+                    }
+                    m.insert(QStringLiteral("preview"), buildLyricsPreview(lyricsText));
+                    accum->results.append(m);
+                }
+                publish();
+            },
+            [gen, this, accum, publish]() {
+                if (gen != m_lyricsGen) {
+                    return;
+                }
+                --accum->pending;
+                publish();
+            });
+        if (pluginTasks == 0) {
+            --accum->pending;
         }
     }
 
-    if (!useLrclib) {
-        sortLyricsCandidates(initial, trimmedTitle, trimmedArtist, album);
-        m_lyricsResults = deduplicateLyrics(initial);
-        m_lyricsSearching = false;
-        if (m_lyricsResults.isEmpty()) {
-            m_lyricsError = tr("No online lyrics matched this track from enabled sources.");
-        }
-        emit lyricsStateChanged();
-        emit lyricsSearchFinished(!m_lyricsResults.isEmpty());
+    if (accum->pending <= 0) {
+        publish();
         return;
     }
 
     applyProxy();
     m_lyricsSearching = true;
-    m_lyricsResults = initial;
-    emit lyricsStateChanged();
+    publish();
+
+    if (!useLrclib) {
+        return;
+    }
 
     // 3-stage LRCLIB search (never passes album_name as a hard filter since local/rhythm-game
     // album tags rarely match LRCLIB verbatim; album is used purely for ranking):
     //   Stage 0: track_name + artist_name
     //   Stage 1: free-text q = "title artist"
-    //   Stage 2: title-only track_name filtered by duration (+/-18s) to catch alternate artist credits
-    //            (e.g. Vocaloid singer vs producer).
+    //   Stage 2: title-only track_name to catch covers / alternate artist credits.
     auto runStage = std::make_shared<std::function<void(int)>>();
-    *runStage = [this, gen, trimmedTitle, trimmedArtist, album, cleanedTitle, cleanedArtist, durationSec,
-                 initial, runStage](int stage) {
+    *runStage = [this, gen, cleanedTitle, cleanedArtist, durationSec, accum, publish, runStage](int stage) {
         QUrl reqUrl(m_lrclibBase + QStringLiteral("/api/search"));
         QUrlQuery q;
         if (stage == 0) {
@@ -502,80 +569,55 @@ void OnlineEnrichmentClient::searchLyrics(const QString& title, const QString& a
 
         QNetworkReply* reply = m_nam->get(makeJsonRequest(reqUrl));
         m_lyricsReplies.push_back(reply);
-        connect(reply, &QNetworkReply::finished, this,
-                [this, reply, gen, trimmedTitle, trimmedArtist, album, cleanedTitle, cleanedArtist,
-                 durationSec, initial, stage, runStage] {
-                    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                    const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
-                    const QByteArray payload = reply->readAll();
-                    const QString netErr = reply->errorString();
-                    reply->deleteLater();
-                    if (gen != m_lyricsGen) {
+        connect(
+            reply, &QNetworkReply::finished, this,
+            [this, reply, gen, cleanedTitle, cleanedArtist, durationSec, accum, publish, stage, runStage] {
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+                const QByteArray payload = reply->readAll();
+                const QString netErr = reply->errorString();
+                reply->deleteLater();
+                if (gen != m_lyricsGen) {
+                    return;
+                }
+
+                QVariantList hits = ok ? parseLrclibArray(payload, durationSec) : QVariantList{};
+                if (stage == 2 && !cleanedArtist.isEmpty() && !hits.isEmpty()) {
+                    const QString normA = normalizeCompare(cleanedArtist);
+                    for (QVariant& item : hits) {
+                        QVariantMap m = item.toMap();
+                        const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
+                        const bool artistOverlap =
+                            !normA.isEmpty() && !ca.isEmpty() && (ca.contains(normA) || normA.contains(ca));
+                        if (!artistOverlap) {
+                            m.insert(QStringLiteral("artistMismatch"), true);
+                        }
+                        item = std::move(m);
+                    }
+                }
+
+                if (hits.isEmpty() && ok) {
+                    if (stage == 0 && !cleanedTitle.isEmpty()) {
+                        (*runStage)(1);
                         return;
                     }
+                    if (stage == 1 && !cleanedTitle.isEmpty() && !cleanedArtist.isEmpty()) {
+                        (*runStage)(2);
+                        return;
+                    }
+                }
 
-                    QVariantList hits = ok ? parseLrclibArray(payload, durationSec) : QVariantList{};
-                    bool hasArtistMismatch = false;
-                    if (stage == 2 && !cleanedArtist.isEmpty() && !hits.isEmpty()) {
-                        // Title-only fallback (essential for covers/remixes/DJ edits like "Lemon Tree — DJ
-                        // Mars"): keep same-title candidates so users can choose the original version, while
-                        // explicitly flagging mismatched artists so unrelated songs cannot be confused with
-                        // an exact match.
-                        const QString normA = normalizeCompare(cleanedArtist);
-                        for (QVariant& item : hits) {
-                            QVariantMap m = item.toMap();
-                            const QString ca = normalizeCompare(m.value(QStringLiteral("artist")).toString());
-                            const bool artistOverlap = !normA.isEmpty() && !ca.isEmpty() &&
-                                                       (ca.contains(normA) || normA.contains(ca));
-                            if (!artistOverlap) {
-                                m.insert(QStringLiteral("artistMismatch"), true);
-                                hasArtistMismatch = true;
-                            }
-                            item = std::move(m);
-                        }
-                    }
-
-                    if (hits.isEmpty() && ok) {
-                        if (stage == 0 && !cleanedTitle.isEmpty()) {
-                            (*runStage)(1);
-                            return;
-                        }
-                        if (stage == 1 && !cleanedTitle.isEmpty() && !cleanedArtist.isEmpty()) {
-                            (*runStage)(2);
-                            return;
-                        }
-                    }
-
-                    QVariantList merged = initial;
-                    for (const QVariant& h : hits) {
-                        merged.append(h);
-                    }
-                    sortLyricsCandidates(merged, trimmedTitle, trimmedArtist, album);
-                    m_lyricsResults = deduplicateLyrics(merged);
-                    m_lyricsSearching = false;
-                    const bool allMismatch =
-                        !m_lyricsResults.isEmpty() &&
-                        std::all_of(m_lyricsResults.cbegin(), m_lyricsResults.cend(), [](const QVariant& v) {
-                            return v.toMap().value(QStringLiteral("artistMismatch")).toBool();
-                        });
-                    if ((hasArtistMismatch || allMismatch) && allMismatch) {
-                        m_lyricsNotice = tr("No exact artist match — showing same-title candidates (covers / "
-                                            "originals). Please verify the artist and lyrics preview before "
-                                            "applying.");
-                    }
-                    if (m_lyricsResults.isEmpty()) {
-                        if (!ok) {
-                            m_lyricsError =
-                                status > 0 ? tr("LRCLIB request failed (HTTP %1)").arg(status) : netErr;
-                        } else {
-                            m_lyricsError = tr("No lyrics found in enabled sources. Try editing the title or "
-                                               "artist (e.g. original language / vocalist), or add a "
-                                               "third-party lyrics plugin in Settings → Plugins.");
-                        }
-                    }
-                    emit lyricsStateChanged();
-                    emit lyricsSearchFinished(!m_lyricsResults.isEmpty());
-                });
+                if (!ok) {
+                    accum->lrclibFailed = true;
+                    accum->lrclibError =
+                        status > 0 ? tr("LRCLIB request failed (HTTP %1)").arg(status) : netErr;
+                }
+                for (const QVariant& h : hits) {
+                    accum->results.append(h);
+                }
+                --accum->pending;
+                publish();
+            });
     };
 
     (*runStage)(0);
@@ -628,20 +670,6 @@ void OnlineEnrichmentClient::searchMetadata(const QString& title, const QString&
     };
     auto accum = std::make_shared<SearchAccum>();
 
-    if (usePlugins && pluginManager->enabledCount() > 0) {
-        const QVariantList hits = pluginManager->queryPluginMetadata(trimmedTitle, trimmedArtist);
-        for (const QVariant& item : hits) {
-            QVariantMap m = item.toMap();
-            const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
-            const QString srcName =
-                !customSrc.isEmpty() ? customSrc : m.value(QStringLiteral("pluginName")).toString().trimmed();
-            m.insert(QStringLiteral("source"), srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
-            m.insert(QStringLiteral("sourceId"),
-                     QStringLiteral("plugin:") + m.value(QStringLiteral("pluginId")).toString());
-            accum->results.append(m);
-        }
-    }
-
     auto finalizeIfDone = [this, gen, accum]() {
         if (gen != m_metadataGen) {
             return;
@@ -660,8 +688,47 @@ void OnlineEnrichmentClient::searchMetadata(const QString& title, const QString&
         }
     };
 
+    if (usePlugins && pluginManager->enabledCount() > 0) {
+        ++accum->pending;
+        const int tasks = pluginManager->queryPluginMetadataAsync(
+            trimmedTitle, trimmedArtist,
+            [this, gen, accum, finalizeIfDone](const QVariantList& hits) {
+                if (gen != m_metadataGen) {
+                    return;
+                }
+                for (const QVariant& item : hits) {
+                    QVariantMap m = item.toMap();
+                    const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
+                    const QString srcName = !customSrc.isEmpty()
+                                                ? customSrc
+                                                : m.value(QStringLiteral("pluginName")).toString().trimmed();
+                    m.insert(QStringLiteral("source"),
+                             srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
+                    m.insert(QStringLiteral("sourceId"),
+                             QStringLiteral("plugin:") + m.value(QStringLiteral("pluginId")).toString());
+                    accum->results.append(m);
+                }
+                finalizeIfDone();
+            },
+            [this, gen, accum, finalizeIfDone]() {
+                if (gen != m_metadataGen) {
+                    return;
+                }
+                --accum->pending;
+                finalizeIfDone();
+            });
+        if (tasks == 0) {
+            --accum->pending;
+        }
+    }
+
     if (!useItunes && !useMb) {
-        finalizeIfDone();
+        if (accum->pending > 0) {
+            m_metadataSearching = true;
+            emit metadataStateChanged();
+        } else {
+            finalizeIfDone();
+        }
         return;
     }
 
@@ -1006,49 +1073,6 @@ void OnlineEnrichmentClient::fetchArtistInfo(const QString& artistName, const QS
     auto accum = std::make_shared<ArtistAccum>();
     accum->name = primary;
 
-    if (usePlugins && pluginManager->enabledCount() > 0) {
-        const QVariantList hits = pluginManager->queryPluginArtistInfo(primary);
-        for (const QVariant& item : hits) {
-            const QVariantMap m = item.toMap();
-            bool contributed = false;
-            if (accum->bio.isEmpty() && !m.value(QStringLiteral("bio")).toString().trimmed().isEmpty()) {
-                accum->bio = m.value(QStringLiteral("bio")).toString().trimmed();
-                contributed = true;
-            }
-            if (accum->country.isEmpty() &&
-                !m.value(QStringLiteral("country")).toString().trimmed().isEmpty()) {
-                accum->country = m.value(QStringLiteral("country")).toString().trimmed();
-                contributed = true;
-            }
-            if (accum->activeYears.isEmpty() &&
-                !m.value(QStringLiteral("activeYears")).toString().trimmed().isEmpty()) {
-                accum->activeYears = m.value(QStringLiteral("activeYears")).toString().trimmed();
-                contributed = true;
-            }
-            if (accum->tags.isEmpty() && !m.value(QStringLiteral("tags")).toString().trimmed().isEmpty()) {
-                accum->tags = m.value(QStringLiteral("tags")).toString().trimmed();
-                contributed = true;
-            }
-            if (accum->portraitUrl.isEmpty() &&
-                !m.value(QStringLiteral("imageUrl")).toString().trimmed().isEmpty()) {
-                accum->portraitUrl = m.value(QStringLiteral("imageUrl")).toString().trimmed();
-                contributed = true;
-            }
-            if (accum->sourceUrl.isEmpty() &&
-                !m.value(QStringLiteral("sourceUrl")).toString().trimmed().isEmpty()) {
-                accum->sourceUrl = m.value(QStringLiteral("sourceUrl")).toString().trimmed();
-                contributed = true;
-            }
-            if (contributed) {
-                const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
-                const QString srcName = !customSrc.isEmpty()
-                                            ? customSrc
-                                            : m.value(QStringLiteral("pluginName")).toString().trimmed();
-                accum->sources.append(srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
-            }
-        }
-    }
-
     const QPointer<UserLibrary> userPtr(userLibrary);
     auto finishIfReady = [this, gen, artistName, accum, userPtr]() {
         if (gen != m_artistGen || accum->pending > 0) {
@@ -1065,8 +1089,75 @@ void OnlineEnrichmentClient::fetchArtistInfo(const QString& artistName, const QS
         finishArtistFetch(gen, artistName.trimmed(), merged, accum->portraitUrl, userPtr);
     };
 
+    if (usePlugins && pluginManager->enabledCount() > 0) {
+        ++accum->pending;
+        const int tasks = pluginManager->queryPluginArtistInfoAsync(
+            primary,
+            [this, gen, accum](const QVariantList& hits) {
+                if (gen != m_artistGen) {
+                    return;
+                }
+                for (const QVariant& item : hits) {
+                    const QVariantMap m = item.toMap();
+                    bool contributed = false;
+                    if (accum->bio.isEmpty() &&
+                        !m.value(QStringLiteral("bio")).toString().trimmed().isEmpty()) {
+                        accum->bio = m.value(QStringLiteral("bio")).toString().trimmed();
+                        contributed = true;
+                    }
+                    if (accum->country.isEmpty() &&
+                        !m.value(QStringLiteral("country")).toString().trimmed().isEmpty()) {
+                        accum->country = m.value(QStringLiteral("country")).toString().trimmed();
+                        contributed = true;
+                    }
+                    if (accum->activeYears.isEmpty() &&
+                        !m.value(QStringLiteral("activeYears")).toString().trimmed().isEmpty()) {
+                        accum->activeYears = m.value(QStringLiteral("activeYears")).toString().trimmed();
+                        contributed = true;
+                    }
+                    if (accum->tags.isEmpty() &&
+                        !m.value(QStringLiteral("tags")).toString().trimmed().isEmpty()) {
+                        accum->tags = m.value(QStringLiteral("tags")).toString().trimmed();
+                        contributed = true;
+                    }
+                    if (accum->portraitUrl.isEmpty() &&
+                        !m.value(QStringLiteral("imageUrl")).toString().trimmed().isEmpty()) {
+                        accum->portraitUrl = m.value(QStringLiteral("imageUrl")).toString().trimmed();
+                        contributed = true;
+                    }
+                    if (accum->sourceUrl.isEmpty() &&
+                        !m.value(QStringLiteral("sourceUrl")).toString().trimmed().isEmpty()) {
+                        accum->sourceUrl = m.value(QStringLiteral("sourceUrl")).toString().trimmed();
+                        contributed = true;
+                    }
+                    if (contributed) {
+                        const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
+                        const QString srcName =
+                            !customSrc.isEmpty() ? customSrc
+                                                 : m.value(QStringLiteral("pluginName")).toString().trimmed();
+                        accum->sources.append(srcName.isEmpty() ? QStringLiteral("Plugin") : srcName);
+                    }
+                }
+            },
+            [this, gen, accum, finishIfReady]() {
+                if (gen != m_artistGen) {
+                    return;
+                }
+                --accum->pending;
+                finishIfReady();
+            });
+        if (tasks == 0) {
+            --accum->pending;
+        }
+    }
+
     if (!useWiki && !useMb) {
-        finishIfReady();
+        if (accum->pending > 0) {
+            m_artistFetching = true;
+            emit artistStateChanged();
+        } else {
+            finishIfReady();
+        }
         return;
     }
 

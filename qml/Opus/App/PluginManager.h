@@ -10,6 +10,7 @@
 #include <QtCore/QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -106,6 +107,20 @@ public:
     /// Queries all enabled plugins implementing `searchArtist(query)` and returns merged artist profiles:
     /// `{ pluginId, pluginName, name, bio, country, activeYears, tags, imageUrl, sourceUrl }`.
     Q_INVOKABLE [[nodiscard]] QVariantList queryPluginArtistInfo(const QString& artist);
+
+    /// Non-blocking parallel worker dispatch for `searchLyrics` / `searchMetadata` / `searchArtist`.
+    /// Each enabled plugin implementing the hook runs concurrently on a background thread; `onPluginHits`
+    /// is invoked on the UI thread as each plugin finishes, followed by `onAllDone` once every task
+    /// completes. Returns the number of plugin tasks started (0 means `onAllDone` is not called).
+    int queryPluginLyricsAsync(const QString& title, const QString& artist,
+                               std::function<void(const QVariantList& hits)> onPluginHits,
+                               std::function<void()> onAllDone);
+    int queryPluginMetadataAsync(const QString& title, const QString& artist,
+                                 std::function<void(const QVariantList& hits)> onPluginHits,
+                                 std::function<void()> onAllDone);
+    int queryPluginArtistInfoAsync(const QString& artist,
+                                   std::function<void(const QVariantList& hits)> onPluginHits,
+                                   std::function<void()> onAllDone);
     /// Imports a playlist from a URL / ID (via enabled JS plugins implementing `importPlaylist(input)`)
     /// or from a pasted plain-text tracklist (`Artist - Title`), matches every entry against the local
     /// library, creates an Opus playlist, and returns `{ ok, playlistId, name, pluginName, totalCount,
@@ -125,10 +140,22 @@ signals:
 private:
     struct LoadedRuntime {
         QString id;
+        QString name;
+        QString scriptPath;
+        QString scriptSource;
         QSet<QString> permissions;
         std::unique_ptr<QJSEngine> engine;
         QString storagePath;
+        bool hasLyricsFn = false;
+        bool hasMetadataFn = false;
+        bool hasArtistFn = false;
     };
+
+    int runPluginHookAsync(
+        const QString& hookName, const QVariantMap& query,
+        std::function<void(const QString& pluginId, const QString& pluginName, const QVariant& result)>
+            onEachPlugin,
+        std::function<void()> onAllDone);
 
     void loadEnabledSet();
     void saveEnabledSet() const;

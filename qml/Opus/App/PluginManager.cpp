@@ -15,9 +15,11 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMetaObject>
 #include <QtCore/QSaveFile>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QThreadPool>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtGui/QDesktopServices>
@@ -29,12 +31,14 @@
 #include <QtQml/QJSValue>
 
 #include <algorithm>
+#include <atomic>
 
 namespace opus::ui {
 
 namespace {
 
-constexpr int kHttpTimeoutMs = 8000;
+constexpr int kHttpTimeoutMs = 6000;
+constexpr int kWorkerHttpTimeoutMs = 5000;
 constexpr qint64 kMaxHttpBytes = 2 * 1024 * 1024; // 2 MiB cap per plugin HTTP response
 
 QString& testDirOverride() {
@@ -88,14 +92,17 @@ class PluginHostBridge final : public QObject {
 public:
     PluginHostBridge(QString pluginId, QSet<QString> permissions, QString storagePath,
                      QPointer<PlaybackController> playback, QPointer<LibraryModel> library,
-                     QPointer<AppSettings> settings, QObject* parent = nullptr)
+                     QPointer<AppSettings> settings, QObject* parent = nullptr, QString proxyUrlOverride = {},
+                     int httpTimeoutMs = kHttpTimeoutMs)
         : QObject(parent)
         , m_pluginId(std::move(pluginId))
         , m_permissions(std::move(permissions))
         , m_storagePath(std::move(storagePath))
         , m_playback(std::move(playback))
         , m_library(std::move(library))
-        , m_settings(std::move(settings)) {}
+        , m_settings(std::move(settings))
+        , m_proxyUrlOverride(std::move(proxyUrlOverride))
+        , m_httpTimeoutMs(httpTimeoutMs) {}
 
     Q_INVOKABLE [[nodiscard]] bool hasPermission(const QString& perm) const {
         return m_permissions.contains(perm);
@@ -195,11 +202,13 @@ public:
                     {QStringLiteral("error"), QStringLiteral("Only http:// and https:// URLs are allowed.")}};
         }
         QNetworkAccessManager nam;
-        if (m_settings) {
-            nam.setProxy(AppSettings::parseNetworkProxy(m_settings->networkProxyUrl()));
+        const QString proxyUrl = m_settings ? m_settings->networkProxyUrl() : m_proxyUrlOverride;
+        if (!proxyUrl.trimmed().isEmpty()) {
+            nam.setProxy(AppSettings::parseNetworkProxy(proxyUrl));
         }
         QNetworkRequest req{QUrl(trimmed)};
-        req.setTransferTimeout(kHttpTimeoutMs);
+        req.setTransferTimeout(m_httpTimeoutMs);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OpusPlugin/%1").arg(m_pluginId));
         for (auto it = headers.constBegin(); it != headers.constEnd(); ++it) {
             const QByteArray k = it.key().trimmed().toUtf8();
@@ -212,8 +221,11 @@ public:
         QNetworkReply* reply =
             (upperMethod == QLatin1String("POST")) ? nam.post(req, bodyStr.toUtf8()) : nam.get(req);
         QEventLoop loop;
+        QTimer timeoutTimer;
+        timeoutTimer.setSingleShot(true);
+        QObject::connect(&timeoutTimer, &QTimer::timeout, reply, &QNetworkReply::abort);
         QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-        QTimer::singleShot(kHttpTimeoutMs + 500, &loop, &QEventLoop::quit);
+        timeoutTimer.start(m_httpTimeoutMs + 500);
         if (!reply->isFinished()) {
             loop.exec();
         }
@@ -271,6 +283,8 @@ private:
     QPointer<PlaybackController> m_playback;
     QPointer<LibraryModel> m_library;
     QPointer<AppSettings> m_settings;
+    QString m_proxyUrlOverride;
+    int m_httpTimeoutMs = kHttpTimeoutMs;
 };
 
 } // namespace
@@ -512,8 +526,12 @@ void PluginManager::loadPluginRuntime(PluginInfo& info) {
             return;
         }
     }
+    const bool hasLyricsFn = engine->globalObject().property(QStringLiteral("searchLyrics")).isCallable();
+    const bool hasMetadataFn = engine->globalObject().property(QStringLiteral("searchMetadata")).isCallable();
+    const bool hasArtistFn = engine->globalObject().property(QStringLiteral("searchArtist")).isCallable();
     info.loaded = true;
-    m_runtimes.push_back({info.id, permSet, std::move(engine), storagePath});
+    m_runtimes.push_back({info.id, info.name.isEmpty() ? info.id : info.name, scriptPath, source, permSet,
+                          std::move(engine), storagePath, hasLyricsFn, hasMetadataFn, hasArtistFn});
 }
 
 void PluginManager::reloadPlugins() {
@@ -865,6 +883,187 @@ QVariantList PluginManager::queryPluginArtistInfo(const QString& artist) {
         }
     }
     return out;
+}
+
+int PluginManager::runPluginHookAsync(
+    const QString& hookName, const QVariantMap& query,
+    std::function<void(const QString& pluginId, const QString& pluginName, const QVariant& result)>
+        onEachPlugin,
+    std::function<void()> onAllDone) {
+    struct TaskSpec {
+        QString id;
+        QString name;
+        QString scriptPath;
+        QString scriptSource;
+        QSet<QString> permissions;
+        QString storagePath;
+    };
+
+    std::vector<TaskSpec> tasks;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        const bool match = (hookName == QLatin1String("searchLyrics") && rt.hasLyricsFn) ||
+                           (hookName == QLatin1String("searchMetadata") && rt.hasMetadataFn) ||
+                           (hookName == QLatin1String("searchArtist") && rt.hasArtistFn);
+        if (!match || rt.scriptSource.isEmpty()) {
+            continue;
+        }
+        tasks.push_back({rt.id, rt.name, rt.scriptPath, rt.scriptSource, rt.permissions, rt.storagePath});
+    }
+    if (tasks.empty()) {
+        return 0;
+    }
+
+    const QString proxyUrl = m_settings ? m_settings->networkProxyUrl() : QString();
+    auto remaining = std::make_shared<std::atomic_int>(static_cast<int>(tasks.size()));
+    auto sharedEach = std::make_shared<std::function<void(const QString&, const QString&, const QVariant&)>>(
+        std::move(onEachPlugin));
+    auto sharedDone = std::make_shared<std::function<void()>>(std::move(onAllDone));
+    const QPointer<PluginManager> self(this);
+
+    for (const TaskSpec& task : tasks) {
+        QThreadPool::globalInstance()->start(
+            [self, task, hookName, query, proxyUrl, remaining, sharedEach, sharedDone] {
+                QVariant result;
+                {
+                    QJSEngine engine;
+                    auto* bridge =
+                        new PluginHostBridge(task.id, task.permissions, task.storagePath, nullptr, nullptr,
+                                             nullptr, &engine, proxyUrl, kWorkerHttpTimeoutMs);
+                    engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+                    const QJSValue evalRes = engine.evaluate(task.scriptSource, task.scriptPath);
+                    if (!evalRes.isError()) {
+                        QJSValue fn = engine.globalObject().property(hookName);
+                        if (fn.isCallable()) {
+                            const QJSValue res = fn.call({engine.toScriptValue(query)});
+                            if (!res.isError() && !res.isNull() && !res.isUndefined()) {
+                                result = res.toVariant();
+                            }
+                        }
+                    }
+                }
+                if (!self) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                    self.data(),
+                    [self, id = task.id, name = task.name, result = std::move(result), remaining, sharedEach,
+                     sharedDone]() mutable {
+                        if (!self) {
+                            return;
+                        }
+                        if (sharedEach && *sharedEach) {
+                            (*sharedEach)(id, name, result);
+                        }
+                        if (remaining->fetch_sub(1) == 1 && sharedDone && *sharedDone) {
+                            (*sharedDone)();
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+    }
+    return static_cast<int>(tasks.size());
+}
+
+int PluginManager::queryPluginLyricsAsync(const QString& title, const QString& artist,
+                                          std::function<void(const QVariantList& hits)> onPluginHits,
+                                          std::function<void()> onAllDone) {
+    const QVariantMap query{{QStringLiteral("title"), title}, {QStringLiteral("artist"), artist}};
+    auto cb = std::make_shared<std::function<void(const QVariantList&)>>(std::move(onPluginHits));
+    return runPluginHookAsync(
+        QStringLiteral("searchLyrics"), query,
+        [cb](const QString& pluginId, const QString& pluginName, const QVariant& result) {
+            if (!cb || !*cb || result.typeId() != QMetaType::QVariantList) {
+                return;
+            }
+            QVariantList hits;
+            const QVariantList arr = result.toList();
+            for (const QVariant& item : arr) {
+                QVariantMap m = item.toMap();
+                if (m.value(QStringLiteral("lyrics")).toString().trimmed().isEmpty()) {
+                    continue;
+                }
+                m.insert(QStringLiteral("pluginId"), pluginId);
+                m.insert(QStringLiteral("pluginName"), pluginName);
+                hits.append(m);
+            }
+            if (!hits.isEmpty()) {
+                (*cb)(hits);
+            }
+        },
+        std::move(onAllDone));
+}
+
+int PluginManager::queryPluginMetadataAsync(const QString& title, const QString& artist,
+                                            std::function<void(const QVariantList& hits)> onPluginHits,
+                                            std::function<void()> onAllDone) {
+    const QVariantMap query{{QStringLiteral("title"), title}, {QStringLiteral("artist"), artist}};
+    auto cb = std::make_shared<std::function<void(const QVariantList&)>>(std::move(onPluginHits));
+    return runPluginHookAsync(
+        QStringLiteral("searchMetadata"), query,
+        [cb](const QString& pluginId, const QString& pluginName, const QVariant& result) {
+            if (!cb || !*cb || result.typeId() != QMetaType::QVariantList) {
+                return;
+            }
+            QVariantList hits;
+            const QVariantList arr = result.toList();
+            for (const QVariant& item : arr) {
+                QVariantMap m = item.toMap();
+                if (m.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                    continue;
+                }
+                m.insert(QStringLiteral("pluginId"), pluginId);
+                m.insert(QStringLiteral("pluginName"), pluginName);
+                hits.append(m);
+            }
+            if (!hits.isEmpty()) {
+                (*cb)(hits);
+            }
+        },
+        std::move(onAllDone));
+}
+
+int PluginManager::queryPluginArtistInfoAsync(const QString& artist,
+                                              std::function<void(const QVariantList& hits)> onPluginHits,
+                                              std::function<void()> onAllDone) {
+    const QString trimmed = artist.trimmed();
+    if (trimmed.isEmpty()) {
+        return 0;
+    }
+    const QVariantMap query{{QStringLiteral("artist"), trimmed}, {QStringLiteral("name"), trimmed}};
+    auto cb = std::make_shared<std::function<void(const QVariantList&)>>(std::move(onPluginHits));
+    return runPluginHookAsync(
+        QStringLiteral("searchArtist"), query,
+        [cb, trimmed](const QString& pluginId, const QString& pluginName, const QVariant& result) {
+            if (!cb || !*cb || !result.isValid()) {
+                return;
+            }
+            QVariantList hits;
+            auto appendOne = [&](const QVariant& item) {
+                QVariantMap m = item.toMap();
+                if (m.value(QStringLiteral("bio")).toString().trimmed().isEmpty() &&
+                    m.value(QStringLiteral("imageUrl")).toString().trimmed().isEmpty() &&
+                    m.value(QStringLiteral("tags")).toString().trimmed().isEmpty()) {
+                    return;
+                }
+                if (m.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
+                    m.insert(QStringLiteral("name"), trimmed);
+                }
+                m.insert(QStringLiteral("pluginId"), pluginId);
+                m.insert(QStringLiteral("pluginName"), pluginName);
+                hits.append(m);
+            };
+            if (result.typeId() == QMetaType::QVariantList) {
+                for (const QVariant& item : result.toList()) {
+                    appendOne(item);
+                }
+            } else if (result.typeId() == QMetaType::QVariantMap) {
+                appendOne(result);
+            }
+            if (!hits.isEmpty()) {
+                (*cb)(hits);
+            }
+        },
+        std::move(onAllDone));
 }
 
 QVariantMap PluginManager::importPlaylistFromInput(const QString& input, const QString& fallbackName) {
