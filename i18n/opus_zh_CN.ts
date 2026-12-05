@@ -1794,6 +1794,30 @@
         <translation>右键任意歌词行，可将其对齐到当前进度</translation>
     </message>
     <message>
+        <source>Download</source>
+        <translation>下载</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>已下载</translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation>打开文件夹</translation>
+    </message>
+    <message>
+        <source>Resolving download stream…</source>
+        <translation>正在解析下载链接…</translation>
+    </message>
+    <message>
+        <source>Downloading… %1%</source>
+        <translation>下载中… %1%</translation>
+    </message>
+    <message>
+        <source>Saved to %1</source>
+        <translation>已保存：%1</translation>
+    </message>
+    <message>
         <source>Lyrics Style</source>
         <translation>歌词样式</translation>
     </message>

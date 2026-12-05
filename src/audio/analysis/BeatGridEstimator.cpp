@@ -20,6 +20,7 @@ namespace {
 constexpr double kHopMs = 10.0;          // 100 Hz onset envelope
 constexpr double kMaxAnalyzeSec = 900.0; // full-song coverage up to 15 min (incl. long medleys/trance mixes)
 constexpr double kMinBpm = 65.0;
+constexpr double kMinHintBpm = 45.0;
 constexpr double kMaxBpm = 270.0;
 constexpr double kPriorCenterBpm = 140.0;
 constexpr double kPriorSigmaOct = 0.85;
@@ -1647,7 +1648,7 @@ std::vector<BeatSegment> solveDiscreteMultiTempo(std::span<const float> env, std
 }
 
 BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<const float> kickRaw,
-                                  std::span<const float> lowEnergy, double hopMs) {
+                                  std::span<const float> lowEnergy, double hopMs, double hintBpm = 0.0) {
     BeatGrid grid;
     if (hopMs <= 0.0 || fullRaw.size() < 200) {
         return grid;
@@ -1966,6 +1967,177 @@ BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<cons
         const float invRms = static_cast<float>(1.0 / scoreRms);
         for (float& s : localScore) {
             s *= invRms;
+        }
+    }
+
+    // 3.5. Soft BPM hint prior (e.g. authoritative NetEase Music Wiki BPM such as 63 BPM slow
+    //      ballads or 113 BPM mixes that pure-audio estimation can double or shatter into piecewise
+    //      segments): refine within +-1.5% on the real audio onset envelope and lock ONLY when the
+    //      audio confirms genuine rhythmic structure at the hinted tempo (peakToMean >= 1.12).
+    if (std::isfinite(hintBpm) && hintBpm >= kMinHintBpm && hintBpm <= kMaxBpm) {
+        const double hintPeriodMs = 60000.0 / hintBpm;
+        const double totalMs = static_cast<double>(n - 1) * hopMs;
+        auto metricalHintComb = [&](double phaseMs, double periodMs) -> double {
+            const double onBeat = evaluateComb(phaseEnv, phaseMs, periodMs, hopMs);
+            const double halfBeat =
+                evaluateComb(phaseEnv, wrapOffset(phaseMs + periodMs * 0.5, periodMs), periodMs, hopMs);
+            return onBeat + 0.42 * halfBeat;
+        };
+
+        double bestB = hintPeriodMs;
+        double bestP = 0.0;
+        double bestRatio = 0.0;
+        const double spanB = hintPeriodMs * 0.015;
+        const double stepB = std::max(0.20, hintPeriodMs * 0.0025);
+        for (double candB = hintPeriodMs - spanB; candB <= hintPeriodMs + spanB + 1e-6; candB += stepB) {
+            if (candB < 60000.0 / kMaxBpm || candB > 60000.0 / kMinHintBpm) {
+                continue;
+            }
+            double bestM = -1.0;
+            double sumM = 0.0;
+            double localBestP = 0.0;
+            const int steps = std::max(32, static_cast<int>(std::ceil(candB / 4.0)));
+            for (int s = 0; s < steps; ++s) {
+                const double p = (static_cast<double>(s) * candB) / static_cast<double>(steps);
+                const double m = metricalHintComb(p, candB);
+                sumM += m;
+                if (m > bestM) {
+                    bestM = m;
+                    localBestP = p;
+                }
+            }
+            const double meanM = sumM / static_cast<double>(steps);
+            const double ratio = meanM > 1e-9 ? (bestM / meanM) : 0.0;
+            if (ratio > bestRatio) {
+                bestRatio = ratio;
+                bestB = candB;
+                bestP = localBestP;
+            }
+        }
+
+        if (bestRatio >= 1.12) {
+            // Fine 0.02 ms + ultra-fine 0.005 ms period/phase polish
+            double bestFineM = metricalHintComb(bestP, bestB);
+            const double baseB = bestB;
+            const double baseP = bestP;
+            for (double dB = -stepB; dB <= stepB; dB += 0.05) {
+                const double candB = baseB + dB;
+                for (double dP = -6.0; dP <= 6.0; dP += 1.0) {
+                    const double p = wrapOffset(baseP + dP, candB);
+                    const double m = metricalHintComb(p, candB);
+                    if (m > bestFineM) {
+                        bestFineM = m;
+                        bestB = candB;
+                        bestP = p;
+                    }
+                }
+            }
+            const double ultraB = bestB;
+            const double ultraP = bestP;
+            for (double dB = -0.05; dB <= 0.05; dB += 0.005) {
+                const double candB = ultraB + dB;
+                for (double dP = -2.0; dP <= 2.0; dP += 0.5) {
+                    const double p = wrapOffset(ultraP + dP, candB);
+                    const double m = metricalHintComb(p, candB);
+                    if (m > bestFineM) {
+                        bestFineM = m;
+                        bestB = candB;
+                        bestP = p;
+                    }
+                }
+            }
+
+            // Full-period phase re-scan + 180-deg low-end kick verification + +-10 ms micro-polish
+            double bestPhase = bestP;
+            double bestCoarse = -1.0;
+            const int rescanSteps = std::max(48, static_cast<int>(std::ceil(bestB / 3.0)));
+            for (int s = 0; s < rescanSteps; ++s) {
+                const double candPhase = (static_cast<double>(s) * bestB) / static_cast<double>(rescanSteps);
+                const double m = metricalHintComb(candPhase, bestB);
+                if (m > bestCoarse) {
+                    bestCoarse = m;
+                    bestPhase = candPhase;
+                }
+            }
+            if (hasLowEnergy && totalMs >= 30000.0 && bestB >= 200.0) {
+                const double antiPhase = wrapOffset(bestPhase + bestB * 0.5, bestB);
+                const double env0 = evaluateComb(env, bestPhase, bestB, hopMs);
+                const double env1 = evaluateComb(env, antiPhase, bestB, hopMs);
+                if (env1 >= env0 * 0.48) {
+                    auto evalLowPostRange = [&](double pMs, double loMs, double hiMs) -> double {
+                        double sum = 0.0;
+                        int cnt = 0;
+                        const double start = pMs + std::ceil(std::max(0.0, loMs - pMs) / bestB) * bestB;
+                        for (double t = start; t + 50.0 < hiMs; t += bestB) {
+                            sum += (sampleLinear(lowEnergy, (t + 15.0) / hopMs) +
+                                    sampleLinear(lowEnergy, (t + 30.0) / hopMs) +
+                                    sampleLinear(lowEnergy, (t + 45.0) / hopMs)) /
+                                   3.0;
+                            ++cnt;
+                        }
+                        return cnt > 0 ? (sum / static_cast<double>(cnt)) : 0.0;
+                    };
+                    auto evalLowRise = [&](double pMs) -> double {
+                        double sum = 0.0;
+                        int cnt = 0;
+                        for (double t = pMs + bestB; t + 50.0 < totalMs; t += bestB) {
+                            const double pre = 0.5 * (sampleLinear(lowEnergy, (t - 30.0) / hopMs) +
+                                                      sampleLinear(lowEnergy, (t - 15.0) / hopMs));
+                            const double post = (sampleLinear(lowEnergy, (t + 15.0) / hopMs) +
+                                                 sampleLinear(lowEnergy, (t + 30.0) / hopMs) +
+                                                 sampleLinear(lowEnergy, (t + 45.0) / hopMs)) /
+                                                3.0;
+                            sum += std::max(0.0, post - pre);
+                            ++cnt;
+                        }
+                        return cnt > 0 ? (sum / static_cast<double>(cnt)) : 0.0;
+                    };
+                    const double low0 = evalLowPostRange(bestPhase, 0.0, totalMs);
+                    const double low1 = evalLowPostRange(antiPhase, 0.0, totalMs);
+                    if (low0 > 1e-7 && low1 >= low0 * 1.25) {
+                        int win0 = 0;
+                        int win1 = 0;
+                        for (double s = 0.0; s + 15000.0 <= totalMs; s += 15000.0) {
+                            if (evalLowPostRange(antiPhase, s, s + 15000.0) >
+                                evalLowPostRange(bestPhase, s, s + 15000.0)) {
+                                ++win1;
+                            } else {
+                                ++win0;
+                            }
+                        }
+                        const int totalWins = win0 + win1;
+                        const double winRatio =
+                            totalWins > 0 ? static_cast<double>(win1) / static_cast<double>(totalWins) : 0.0;
+                        const bool edmFlip = (env1 >= env0 * 0.72) && (low1 >= low0 * 1.28) && (winRatio >= 0.70);
+                        bool snareFlip = false;
+                        if (!edmFlip && winRatio >= 0.75) {
+                            const double rise0 = evalLowRise(bestPhase);
+                            const double rise1 = evalLowRise(antiPhase);
+                            snareFlip = (rise0 > 1e-7 && rise1 >= rise0 * 2.60);
+                        }
+                        if (edmFlip || snareFlip) {
+                            bestPhase = antiPhase;
+                        }
+                    }
+                }
+            }
+            {
+                const double anchor = bestPhase;
+                double bestEnvVal = evaluateComb(env, anchor, bestB, hopMs);
+                for (double delta = -10.0; delta <= 10.0; delta += 0.5) {
+                    const double cPh = wrapOffset(anchor + delta, bestB);
+                    const double v = evaluateComb(env, cPh, bestB, hopMs);
+                    if (v > bestEnvVal) {
+                        bestEnvVal = v;
+                        bestPhase = cPh;
+                    }
+                }
+            }
+            grid.offsetMs = bestPhase;
+            grid.beatLengthMs = std::clamp(bestB, 60000.0 / kMaxBpm, 60000.0 / kMinHintBpm);
+            grid.segments.push_back({grid.offsetMs, grid.beatLengthMs, 4});
+            grid.confidence = std::clamp((bestRatio - 1.05) / 1.8, 0.25, 1.0);
+            return grid;
         }
     }
 
@@ -2559,12 +2731,12 @@ BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<cons
 
 } // namespace
 
-BeatGrid estimateBeatGridFromEnvelope(std::span<const float> onsetEnvelope, double hopMs) {
-    return estimateBeatGridInternal(onsetEnvelope, {}, {}, hopMs);
+BeatGrid estimateBeatGridFromEnvelope(std::span<const float> onsetEnvelope, double hopMs, double hintBpm) {
+    return estimateBeatGridInternal(onsetEnvelope, {}, {}, hopMs, hintBpm);
 }
 
 Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double startSeconds, double endSeconds,
-                                  const std::atomic_bool* cancel, std::string_view httpProxy) {
+                                  const std::atomic_bool* cancel, std::string_view httpProxy, double hintBpm) {
     const std::u8string u8 = path.u8string();
     const std::string_view utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
     const bool isHttp = Decoder::isStreamUrl(utf8);
@@ -2753,7 +2925,7 @@ Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double star
         framesProcessed += static_cast<std::int64_t>(takeFrames);
     }
 
-    BeatGrid grid = estimateBeatGridInternal(fullOnset, kickOnset, lowEnergy, actualHopMs);
+    BeatGrid grid = estimateBeatGridInternal(fullOnset, kickOnset, lowEnergy, actualHopMs, hintBpm);
     // Compensate slightly (~2.5 ms) for finite acoustic drum rise time inside the centered Hann
     // FFT window (since `samplesUntilNextHop` starts at `kHalfFft`, the Hann window itself is
     // already zero-phase centered on `h * actualHopMs`; subtracting 0.8 hops over-shifted -8 ms).

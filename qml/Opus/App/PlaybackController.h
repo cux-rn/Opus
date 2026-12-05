@@ -254,6 +254,7 @@ public:
         QString storyboardPath;
         double duration = 0.0;
         int previewTimeMs = -1;
+        double hintBpm = 0.0; ///< Optional authoritative BPM hint (e.g. NetEase Music Wiki).
     };
     struct State {
         int generation = 0;        ///< Which queue the snapshot belongs to.
@@ -539,7 +540,7 @@ public:
     /// metadata through Opus's 64-bit Hi-Fi DSP chain, Beat Orb, and synced lyrics pipeline.
     Q_INVOKABLE void playOnlineTrack(const QString& url, const QString& title, const QString& artist = {},
                                      const QString& coverUrl = {}, double durationSec = 0.0,
-                                     const QString& proxyUrl = {});
+                                     const QString& proxyUrl = {}, double hintBpm = 0.0);
     /// Plays one song directly by its entry index in `library->entries()` (used by CommandPalette).
     Q_INVOKABLE void playLibraryEntry(opus::ui::LibraryModel* library, int entryIndex);
     /// Plays all tracks belonging to one album or artist group directly (for grid hover Play).

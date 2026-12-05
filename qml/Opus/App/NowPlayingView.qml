@@ -959,6 +959,75 @@ Item {
                     }
                 }
 
+                // Online stream one-click download pill (visible only while streaming HTTP/HTTPS tracks)
+                Rectangle {
+                    id: onlineDownloadPill
+                    readonly property bool isOnlineStream: PlaybackController.hasTrack
+                        && (PlaybackController.currentPath.startsWith("http://")
+                            || PlaybackController.currentPath.startsWith("https://"))
+                    readonly property bool savedThisTrack: PluginManager.onlineDownloadOk
+                        && !PluginManager.onlineDownloading
+                        && PluginManager.onlineDownloadTitle === PlaybackController.title
+                    visible: isOnlineStream
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: onlineDlRow.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: savedThisTrack || PluginManager.onlineDownloading
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                        : onlineDlArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                    border.width: savedThisTrack || PluginManager.onlineDownloading ? 1 : 0
+                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.50)
+
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Motion.easeStandard
+                        }
+                    }
+
+                    Row {
+                        id: onlineDlRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacing.s4
+
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "download"
+                            size: 13
+                            color: onlineDownloadPill.savedThisTrack || PluginManager.onlineDownloading
+                                ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: PluginManager.onlineDownloading
+                                ? qsTr("%1%").arg(Math.round(PluginManager.onlineDownloadProgress * 100))
+                                : (onlineDownloadPill.savedThisTrack ? qsTr("Saved") : qsTr("Download"))
+                            textStyle: Theme.typography.captionStrong
+                            tabularNumbers: true
+                            color: onlineDownloadPill.savedThisTrack || PluginManager.onlineDownloading
+                                ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                        }
+                    }
+
+                    MouseArea {
+                        id: onlineDlArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (onlineDownloadPill.savedThisTrack) {
+                                PluginManager.openDownloadsDirectory();
+                            } else if (!PluginManager.onlineDownloading) {
+                                PluginManager.downloadCurrentOnlineTrack(
+                                    PlaybackController, LyricsModel, AppSettings.networkProxyUrl);
+                            }
+                        }
+                    }
+                }
+
                 // Cross-source lossless + rhythm-game companion indicator pill (e.g. local FLAC synced with osu! timing/SB)
                 Rectangle {
                     visible: PlaybackController.companionLabel !== ""

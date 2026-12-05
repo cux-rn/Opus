@@ -3810,7 +3810,7 @@ void PlaybackController::playRadioStream(const QString& url, const QString& stat
 
 void PlaybackController::playOnlineTrack(const QString& url, const QString& title, const QString& artist,
                                          const QString& coverUrl, double durationSec,
-                                         const QString& proxyUrl) {
+                                         const QString& proxyUrl, double hintBpm) {
     const QString cleanedUrl = url.trimmed();
     if (!cleanedUrl.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
         !cleanedUrl.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
@@ -3837,7 +3837,8 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
                        0,
                        {},
                        std::max(0.0, durationSec),
-                       -1});
+                       -1,
+                       (std::isfinite(hintBpm) && hintBpm >= 40.0 && hintBpm <= 300.0) ? hintBpm : 0.0});
     std::vector<PlaybackEngine::QueueItem> items;
     items.push_back({cleanedUrl, 0.0, -1.0});
 
@@ -5128,6 +5129,10 @@ void PlaybackController::updateKiaiIntervalsAsync(bool emitCompanionTrackChanged
     const std::string normPath = isHttpStream ? std::string{} : normalizePathKey(path);
     const std::string gridCacheKey = beatGridCacheKeyFor(path, cueStart, cueEnd);
     const std::string streamProxyUtf8 = isHttpStream ? m_streamHttpProxyUrl.toStdString() : std::string{};
+    const double hintBpm = (cur != nullptr && std::isfinite(cur->hintBpm) && cur->hintBpm >= 40.0 &&
+                            cur->hintBpm <= 300.0)
+                               ? cur->hintBpm
+                               : 0.0;
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
     m_beatTimingCancel = cancel;
@@ -5137,7 +5142,7 @@ void PlaybackController::updateKiaiIntervalsAsync(bool emitCompanionTrackChanged
             ? std::filesystem::path(candidateComp->audioPath.toStdWString())
             : audioFsPath;
     QPointer<PlaybackController> self(this);
-    QThreadPool::globalInstance()->start([self, gen, cancel, isHttpStream, streamProxyUtf8, path, audioFsPath,
+    QThreadPool::globalInstance()->start([self, gen, cancel, isHttpStream, streamProxyUtf8, hintBpm, path, audioFsPath,
                                           chartFsPath, cueStart, cueEnd, timingCacheKey, hasCachedTiming,
                                           dbPath, normPath, gridCacheKey, candidateComp,
                                           alignCacheKey, preAligned, preAlignedReliable, preAlignedOffsetMs] {
@@ -5267,9 +5272,9 @@ void PlaybackController::updateKiaiIntervalsAsync(bool emitCompanionTrackChanged
                 }
                 if (!loadedFromDb && !cancel->load(std::memory_order_relaxed)) {
                     if (const auto grid = audio::estimateBeatGrid(audioFsPath, cueStart, cueEnd, cancel.get(),
-                                                                  streamProxyUtf8);
+                                                                  streamProxyUtf8, hintBpm);
                         grid) {
-                        if (grid->beatLengthMs >= 200.0 && grid->beatLengthMs <= 1200.0 &&
+                        if (grid->beatLengthMs >= 200.0 && grid->beatLengthMs <= 1350.0 &&
                             grid->confidence >= 0.08) {
                             analyzedPrimaryBpm = 60000.0 / grid->beatLengthMs;
                             if (!grid->segments.empty()) {

@@ -297,6 +297,28 @@ TEST(BeatGridEstimator, LocksOnto242BpmSpeedcoreWithoutAliasCollapse) {
     EXPECT_LT(phaseErr, 10.0);
 }
 
+TEST(BeatGridEstimator, SoftBpmHintLocksSlowBalladAndPreventsDoubleTime) {
+    // 63 BPM slow ballad (e.g. Du Kou — Tsai Chin): below unconstrained kMinBpm (65),
+    // yet an audio-verified soft hint locks cleanly to 63 BPM in a single steady segment.
+    const auto env63 = makeSyntheticBeatEnvelope(63.0, 210.0, 60.0, 10.0);
+    const BeatGrid g63 = estimateBeatGridFromEnvelope(env63, 10.0, 63.0);
+    EXPECT_EQ(g63.segments.size(), 1u);
+    EXPECT_NEAR(60000.0 / g63.beatLengthMs, 63.0, 0.35);
+
+    // 113 BPM track with strong 8th-note hi-hats: hintBpm = 113 prevents 226 BPM doubling.
+    auto env113 = makeSyntheticBeatEnvelope(113.0, 120.0, 60.0, 10.0);
+    const double halfBeat = (60000.0 / 113.0) * 0.5;
+    for (double t = 120.0 + halfBeat; t < 60000.0; t += 60000.0 / 113.0) {
+        const auto idx = static_cast<std::size_t>(std::llround(t / 10.0));
+        if (idx < env113.size()) {
+            env113[idx] = std::max(env113[idx], 0.95f);
+        }
+    }
+    const BeatGrid g113 = estimateBeatGridFromEnvelope(env113, 10.0, 113.0);
+    EXPECT_EQ(g113.segments.size(), 1u);
+    EXPECT_NEAR(60000.0 / g113.beatLengthMs, 113.0, 0.35);
+}
+
 TEST(BeatGridEstimator, AlignAudioOffsetRecoversExactLeadInShiftAndRejectsUnrelated) {
     auto writeMonoWav = [](const std::filesystem::path& path, const std::vector<std::int16_t>& samples,
                            int sampleRate) {

@@ -62,6 +62,12 @@ class PluginManager : public QObject {
     Q_PROPERTY(QString pluginActionPluginId READ pluginActionPluginId NOTIFY pluginActionChanged)
     Q_PROPERTY(bool pluginActionOk READ pluginActionOk NOTIFY pluginActionChanged)
     Q_PROPERTY(QString pluginActionMessage READ pluginActionMessage NOTIFY pluginActionChanged)
+    Q_PROPERTY(bool onlineDownloading READ onlineDownloading NOTIFY onlineDownloadChanged)
+    Q_PROPERTY(double onlineDownloadProgress READ onlineDownloadProgress NOTIFY onlineDownloadChanged)
+    Q_PROPERTY(QString onlineDownloadTitle READ onlineDownloadTitle NOTIFY onlineDownloadChanged)
+    Q_PROPERTY(QString onlineDownloadStatus READ onlineDownloadStatus NOTIFY onlineDownloadChanged)
+    Q_PROPERTY(QString onlineDownloadPath READ onlineDownloadPath NOTIFY onlineDownloadChanged)
+    Q_PROPERTY(bool onlineDownloadOk READ onlineDownloadOk NOTIFY onlineDownloadChanged)
 
 public:
     struct PluginInfo {
@@ -109,6 +115,12 @@ public:
     [[nodiscard]] QString pluginActionPluginId() const { return m_pluginActionPluginId; }
     [[nodiscard]] bool pluginActionOk() const { return m_pluginActionOk; }
     [[nodiscard]] QString pluginActionMessage() const { return m_pluginActionMessage; }
+    [[nodiscard]] bool onlineDownloading() const { return m_onlineDownloading; }
+    [[nodiscard]] double onlineDownloadProgress() const { return m_onlineDownloadProgress; }
+    [[nodiscard]] QString onlineDownloadTitle() const { return m_onlineDownloadTitle; }
+    [[nodiscard]] QString onlineDownloadStatus() const { return m_onlineDownloadStatus; }
+    [[nodiscard]] QString onlineDownloadPath() const { return m_onlineDownloadPath; }
+    [[nodiscard]] bool onlineDownloadOk() const { return m_onlineDownloadOk; }
 
     /// Scans `pluginsDirectory` for `manifest.json` entries and loads enabled plugins.
     Q_INVOKABLE void reloadPlugins();
@@ -167,6 +179,18 @@ public:
     Q_INVOKABLE void playOnlineTrackResult(const QVariantMap& track, opus::ui::PlaybackController* playback,
                                            opus::ui::LyricsModel* lyrics = nullptr,
                                            const QString& proxyUrl = {});
+    /// Downloads an online track search result (resolving stream + lyrics if needed) into
+    /// `Music/Opus Downloads/` off the UI thread with live progress and optional `.lrc` sidecar.
+    Q_INVOKABLE void downloadOnlineTrack(const QVariantMap& track, const QString& proxyUrl = {});
+    /// Downloads the currently playing online HTTP/HTTPS track (plus current lyrics if loaded) into
+    /// `Music/Opus Downloads/` off the UI thread.
+    Q_INVOKABLE void downloadCurrentOnlineTrack(opus::ui::PlaybackController* playback,
+                                                opus::ui::LyricsModel* lyrics = nullptr,
+                                                const QString& proxyUrl = {});
+    /// Opens `Music/Opus Downloads/` in the OS file manager (creating it if needed).
+    Q_INVOKABLE void openDownloadsDirectory() const;
+    /// Clears the last online download status banner.
+    Q_INVOKABLE void clearOnlineDownloadStatus();
 
     /// Reads all key/value string entries from the plugin's private `storage.json`.
     Q_INVOKABLE [[nodiscard]] QVariantMap pluginStorageValues(const QString& pluginId) const;
@@ -182,6 +206,7 @@ signals:
     void pluginsChanged();
     void onlineTracksChanged();
     void pluginActionChanged();
+    void onlineDownloadChanged();
 
 private:
     struct LoadedRuntime {
@@ -230,6 +255,13 @@ private:
     QString m_pluginActionPluginId;
     bool m_pluginActionOk = false;
     QString m_pluginActionMessage;
+    std::uint64_t m_onlineDownloadGen = 0;
+    bool m_onlineDownloading = false;
+    double m_onlineDownloadProgress = 0.0;
+    QString m_onlineDownloadTitle;
+    QString m_onlineDownloadStatus;
+    QString m_onlineDownloadPath;
+    bool m_onlineDownloadOk = false;
 };
 
 } // namespace opus::ui

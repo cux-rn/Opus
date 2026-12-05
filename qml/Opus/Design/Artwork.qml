@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Shapes
 
 /// Cover art (DESIGN_SYSTEM §10 "Artwork"): loads asynchronously at exactly the pixel size it is
@@ -28,6 +29,11 @@ Item {
     property string committedUrl: ""
     property bool hasReadyBuffer: false
     readonly property bool loaded: art.crossfade ? art.hasReadyBuffer : (imgA.status === Image.Ready)
+    // Covers from "image://cover/" arrive pre-rounded; remote HTTP/HTTPS or raw file URLs need
+    // a GPU rounded/circular mask (e.g. Beat Orb circle, Now Playing rounded square, PlayerBar).
+    readonly property bool needsClientMask: art.radius > 0.5 && (
+        (imgA.opacity > 0.01 && imgA.source.toString() !== "" && !imgA.source.toString().startsWith("image://cover/"))
+        || (imgB.opacity > 0.01 && imgB.source.toString() !== "" && !imgB.source.toString().startsWith("image://cover/")))
 
     implicitWidth: 36
     implicitHeight: 36
@@ -260,33 +266,76 @@ Item {
         }
     }
 
-    Image {
-        id: imgA
+    Item {
+        id: artImages
         anchors.fill: parent
-        asynchronous: true
-        cache: true
-        smooth: true
-        fillMode: Image.PreserveAspectCrop
-        // In logical pixels: Image asks the provider for sourceSize × devicePixelRatio itself.
-        // The radius in the URL is in the requested image's pixels, so it is scaled above.
-        sourceSize.width: Math.ceil(art.width)
-        sourceSize.height: Math.ceil(art.height)
-        opacity: 0
-        onStatusChanged: art.handleBufferStatus(imgA, true)
+        visible: !art.needsClientMask
+
+        Image {
+            id: imgA
+            anchors.fill: parent
+            asynchronous: true
+            cache: true
+            smooth: true
+            fillMode: Image.PreserveAspectCrop
+            // In logical pixels: Image asks the provider for sourceSize × devicePixelRatio itself.
+            // The radius in the URL is in the requested image's pixels, so it is scaled above.
+            sourceSize.width: Math.ceil(art.width)
+            sourceSize.height: Math.ceil(art.height)
+            opacity: 0
+            onStatusChanged: art.handleBufferStatus(imgA, true)
+        }
+
+        Image {
+            id: imgB
+            anchors.fill: parent
+            visible: art.crossfade
+            asynchronous: true
+            cache: true
+            smooth: true
+            fillMode: Image.PreserveAspectCrop
+            sourceSize.width: Math.ceil(art.width)
+            sourceSize.height: Math.ceil(art.height)
+            opacity: 0
+            onStatusChanged: art.handleBufferStatus(imgB, false)
+        }
     }
 
-    Image {
-        id: imgB
+    // Lazy GPU rounded/circular mask instantiated ONLY for remote/non-provider URLs so local
+    // 10,000-row lists incur zero MultiEffect / FBO overhead.
+    Loader {
+        id: clientMaskLoader
         anchors.fill: parent
-        visible: art.crossfade
-        asynchronous: true
-        cache: true
-        smooth: true
-        fillMode: Image.PreserveAspectCrop
-        sourceSize.width: Math.ceil(art.width)
-        sourceSize.height: Math.ceil(art.height)
-        opacity: 0
-        onStatusChanged: art.handleBufferStatus(imgB, false)
+        active: art.needsClientMask
+        visible: active
+
+        sourceComponent: Item {
+            anchors.fill: parent
+
+            Item {
+                id: roundMask
+                anchors.fill: parent
+                visible: false
+                layer.enabled: true
+                layer.smooth: true
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: art.radius
+                    antialiasing: true
+                }
+            }
+
+            MultiEffect {
+                anchors.fill: parent
+                source: artImages
+                autoPaddingEnabled: false
+                maskEnabled: true
+                maskSource: roundMask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
+            }
+        }
     }
 
     NumberAnimation {

@@ -1794,6 +1794,30 @@
         <translation>任意の歌詞行を右クリックして現在位置に同期</translation>
     </message>
     <message>
+        <source>Download</source>
+        <translation>ダウンロード</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>保存済み</translation>
+    </message>
+    <message>
+        <source>Open Folder</source>
+        <translation>フォルダを開く</translation>
+    </message>
+    <message>
+        <source>Resolving download stream…</source>
+        <translation>ダウンロードURLを取得中…</translation>
+    </message>
+    <message>
+        <source>Downloading… %1%</source>
+        <translation>ダウンロード中… %1%</translation>
+    </message>
+    <message>
+        <source>Saved to %1</source>
+        <translation>保存完了：%1</translation>
+    </message>
+    <message>
         <source>Lyrics Style</source>
         <translation>歌詞スタイル</translation>
     </message>

@@ -1418,6 +1418,90 @@ Item {
                             color: PluginManager.onlineTracksError !== "" && !PluginManager.onlineTracksSearching && !PluginManager.onlineTrackResolving
                                 ? "#F5C469" : Theme.color.labelSecondary
                         }
+
+                        // Live online download progress / saved notice banner
+                        Rectangle {
+                            id: onlineDlBanner
+                            readonly property bool shown: PluginManager.onlineDownloading || PluginManager.onlineDownloadStatus !== ""
+                            width: parent.width
+                            height: shown ? 40 : 0
+                            opacity: shown ? 1.0 : 0.0
+                            visible: height > 1
+                            clip: true
+                            radius: Theme.radius.r8
+                            color: PluginManager.onlineDownloadOk
+                                ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
+                                : Theme.color.surfaceRaised
+                            border.width: 1
+                            border.color: PluginManager.onlineDownloadOk
+                                ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.42)
+                                : Theme.color.separator
+
+                            Behavior on height {
+                                NumberAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Motion.easeStandard
+                                }
+                            }
+
+                            Rectangle {
+                                visible: PluginManager.onlineDownloading
+                                anchors.left: parent.left
+                                anchors.bottom: parent.bottom
+                                width: parent.width * Math.max(0.0, Math.min(1.0, PluginManager.onlineDownloadProgress))
+                                height: 2
+                                color: Theme.color.accent
+                            }
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.right: dlBannerActions.left
+                                anchors.rightMargin: Theme.spacing.s8
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: PluginManager.onlineDownloadTitle !== ""
+                                    ? (PluginManager.onlineDownloadTitle + " · " + PluginManager.onlineDownloadStatus)
+                                    : PluginManager.onlineDownloadStatus
+                                textStyle: Theme.typography.captionStrong
+                                color: PluginManager.onlineDownloadOk ? Theme.color.accent : Theme.color.labelPrimary
+                                elide: Text.ElideRight
+                            }
+
+                            Row {
+                                id: dlBannerActions
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s8
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s4
+
+                                Button {
+                                    visible: PluginManager.onlineDownloadOk
+                                    height: 26
+                                    variant: "secondary"
+                                    text: qsTr("Open Folder")
+                                    onClicked: PluginManager.openDownloadsDirectory()
+                                }
+
+                                IconButton {
+                                    visible: !PluginManager.onlineDownloading
+                                    width: 24
+                                    height: 24
+                                    iconSize: 13
+                                    iconName: "close"
+                                    iconColor: Theme.color.labelTertiary
+                                    accessibleName: qsTr("Dismiss")
+                                    onClicked: PluginManager.clearOnlineDownloadStatus()
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1452,8 +1536,8 @@ Item {
                                     onlineRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
                             }
 
-                            // Cover thumbnail
-                            Rectangle {
+                            // Cover thumbnail (GPU-rounded via Artwork for remote HTTPS covers)
+                            Artwork {
                                 id: onlineCoverBox
                                 anchors.left: parent.left
                                 anchors.leftMargin: Theme.spacing.s12
@@ -1461,31 +1545,13 @@ Item {
                                 width: 42
                                 height: 42
                                 radius: Theme.radius.r8
-                                color: Theme.color.surfaceRaised
-                                clip: true
-
-                                Image {
-                                    anchors.fill: parent
-                                    source: String(onlineRow.modelData.coverUrl ?? "")
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true
-                                    sourceSize.width: 96
-                                    sourceSize.height: 96
-                                }
-
-                                Icon {
-                                    anchors.centerIn: parent
-                                    visible: String(onlineRow.modelData.coverUrl ?? "") === ""
-                                    name: "music"
-                                    size: 16
-                                    color: Theme.color.labelTertiary
-                                }
+                                source: String(onlineRow.modelData.coverUrl ?? "")
                             }
 
                             Column {
                                 anchors.left: onlineCoverBox.right
                                 anchors.leftMargin: Theme.spacing.s12
-                                anchors.right: onlinePlayBtn.left
+                                anchors.right: onlineRowActions.left
                                 anchors.rightMargin: Theme.spacing.s12
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 2
@@ -1525,16 +1591,35 @@ Item {
                                 }
                             }
 
-                            Button {
-                                id: onlinePlayBtn
+                            Row {
+                                id: onlineRowActions
                                 anchors.right: parent.right
                                 anchors.rightMargin: Theme.spacing.s12
                                 anchors.verticalCenter: parent.verticalCenter
-                                variant: onlineRow.playing ? "primary" : "secondary"
-                                iconName: "play"
-                                text: onlineRow.playing ? qsTr("Playing") : qsTr("Play")
-                                onClicked: PluginManager.playOnlineTrackResult(
-                                    onlineRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                spacing: Theme.spacing.s6
+
+                                IconButton {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 34
+                                    height: 34
+                                    iconSize: 16
+                                    iconName: "download"
+                                    iconColor: Theme.color.labelSecondary
+                                    enabled: !PluginManager.onlineDownloading
+                                    accessibleName: qsTr("Download")
+                                    onClicked: PluginManager.downloadOnlineTrack(
+                                        onlineRow.modelData, AppSettings.networkProxyUrl)
+                                }
+
+                                Button {
+                                    id: onlinePlayBtn
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    variant: onlineRow.playing ? "primary" : "secondary"
+                                    iconName: "play"
+                                    text: onlineRow.playing ? qsTr("Playing") : qsTr("Play")
+                                    onClicked: PluginManager.playOnlineTrackResult(
+                                        onlineRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                }
                             }
                         }
                     }
