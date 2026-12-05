@@ -210,9 +210,36 @@ Item {
     }
     readonly property bool wide: width >= 920
     readonly property bool hasLyrics: LyricsModel.hasLyrics && !LyricsModel.instrumentalOnly
+    // Hold the split-lyrics layout briefly across async track-switch lyric reloads so switching
+    // between two songs that both have lyrics never bounces the cover to the center and back.
+    property bool lyricsLayoutHold: false
+    readonly property bool effectiveHasLyrics: overlay.hasLyrics || overlay.lyricsLayoutHold
     readonly property bool lyricsExpanded: (wide || immersiveStage) ? AppSettings.nowPlayingLyricsOpen : narrowLyrics
-    readonly property bool showSplitLyrics: wide && hasLyrics && AppSettings.nowPlayingLyricsOpen
-    readonly property bool showOnlyLyrics: !wide && hasLyrics && narrowLyrics
+    readonly property bool showSplitLyrics: wide && effectiveHasLyrics && AppSettings.nowPlayingLyricsOpen
+    readonly property bool showOnlyLyrics: !wide && effectiveHasLyrics && narrowLyrics
+
+    Timer {
+        id: lyricsLayoutHoldTimer
+        interval: 420
+        onTriggered: overlay.lyricsLayoutHold = false
+    }
+
+    onHasLyricsChanged: {
+        if (overlay.hasLyrics) {
+            overlay.lyricsLayoutHold = false;
+            lyricsLayoutHoldTimer.stop();
+        } else if (overlay.open && overlay.visible && PlaybackController.hasTrack && !LyricsModel.instrumentalOnly) {
+            overlay.lyricsLayoutHold = true;
+            lyricsLayoutHoldTimer.restart();
+        }
+    }
+
+    onOpenChanged: {
+        if (!overlay.open) {
+            overlay.lyricsLayoutHold = false;
+            lyricsLayoutHoldTimer.stop();
+        }
+    }
 
     function toggleLyrics(): void {
         if (overlay.wide || overlay.immersiveStage)
@@ -792,7 +819,7 @@ Item {
                 // Subtle per-track lyric sync offset pill (visible when synced lyrics are shown)
                 Rectangle {
                     id: offsetPill
-                    visible: overlay.hasLyrics && LyricsModel.synced
+                    visible: overlay.effectiveHasLyrics && (LyricsModel.synced || overlay.lyricsLayoutHold)
                         && (overlay.showSplitLyrics || overlay.showOnlyLyrics
                             || (overlay.immersiveStage && AppSettings.nowPlayingLyricsOpen))
                     anchors.verticalCenter: parent.verticalCenter
@@ -1286,7 +1313,7 @@ Item {
                     }
                 }
                 IconButton {
-                    visible: overlay.hasLyrics
+                    visible: overlay.effectiveHasLyrics
                     iconName: "lyrics"
                     iconColor: overlay.lyricsExpanded ? overlay.stageAccent : Theme.darkPalette.labelSecondary
                     hoverColor: Theme.darkPalette.fillHover
@@ -2337,9 +2364,9 @@ Item {
             LyricsView {
                 id: lyricsView
                 readonly property bool shown: overlay.showSplitLyrics || overlay.showOnlyLyrics
-                opacity: shown ? 1.0 : 0.0
+                opacity: (shown && overlay.hasLyrics) ? 1.0 : 0.0
                 visible: opacity > 0.01
-                enabled: shown
+                enabled: shown && overlay.hasLyrics
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Theme.spacing.s24
@@ -2364,9 +2391,9 @@ Item {
 
                 Behavior on opacity {
                     NumberAnimation {
-                        duration: Motion.reduceMotion ? 0 : (lyricsView.shown ? Motion.durationMedium : Motion.durationShort)
+                        duration: Motion.reduceMotion ? 0 : ((lyricsView.shown && overlay.hasLyrics) ? Motion.durationMedium : Motion.durationShort)
                         easing.type: Easing.BezierSpline
-                        easing.bezierCurve: lyricsView.shown ? Motion.easeStandard : Motion.easeExit
+                        easing.bezierCurve: (lyricsView.shown && overlay.hasLyrics) ? Motion.easeStandard : Motion.easeExit
                     }
                 }
             }
@@ -2766,6 +2793,8 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
+                            overlay.lyricsLayoutHold = false;
+                            lyricsLayoutHoldTimer.stop();
                             LyricsModel.clearBoundLyrics();
                             overlay.lyricsMenuOpen = false;
                         }
