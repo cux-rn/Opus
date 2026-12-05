@@ -41,13 +41,13 @@ vec3 rotZ(vec3 v, float a) {
     return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
 }
 
-vec4 sampleSlot(float uFull, float v, out float slotAlpha) {
+vec4 sampleSlotGrad(float uFull, float v, vec2 ddx, vec2 ddy, out float slotAlpha) {
     if (uFull < 0.5) {
         slotAlpha = uAlphaA;
-        return texture(uSourceA, vec2(uFull * 2.0, v));
+        return textureGrad(uSourceA, vec2(uFull * 2.0, v), ddx, ddy);
     } else {
         slotAlpha = uAlphaB;
-        return texture(uSourceB, vec2((uFull - 0.5) * 2.0, v));
+        return textureGrad(uSourceB, vec2((uFull - 0.5) * 2.0, v), ddx, ddy);
     }
 }
 
@@ -61,23 +61,8 @@ vec4 sampleSlotLod(float uFull, float v, float lod, out float slotAlpha) {
     }
 }
 
-// Smooth, mosaic-free optical depth-of-field sampler for the back hemisphere.
-// Uses explicit hardware trilinear mipmap LODs (`textureLod`) instead of implicit `dFdx/dFdy`
-// derivatives (which jump to coarse blocky mip levels across curved cylinder seams) paired with
-// 4 tight sub-pixel diagonal taps for a silky frosted-glass blur without cross-ghosting.
-vec4 sampleSlotBlurred(float uFull, float v, float du, float dv, out float slotAlpha) {
-    float a0 = 0.0;
-    vec4 c0 = sampleSlotLod(uFull, v, 0.70, a0);
-    slotAlpha = a0;
-    float a1, a2, a3, a4;
-    vec4 c1 = sampleSlotLod(fract(uFull - du), clamp(v - dv, 0.0, 1.0), 1.15, a1);
-    vec4 c2 = sampleSlotLod(fract(uFull + du), clamp(v - dv, 0.0, 1.0), 1.15, a2);
-    vec4 c3 = sampleSlotLod(fract(uFull - du), clamp(v + dv, 0.0, 1.0), 1.15, a3);
-    vec4 c4 = sampleSlotLod(fract(uFull + du), clamp(v + dv, 0.0, 1.0), 1.15, a4);
-    return c0 * (0.40 * a0) + c1 * (0.15 * a1) + c2 * (0.15 * a2) + c3 * (0.15 * a3) + c4 * (0.15 * a4);
-}
-
-vec4 shadeHit(vec3 roLocal, vec3 rdLocal, vec3 roWorld, vec3 rdWorld, float t, bool isBackWall) {
+vec4 shadeHit(vec3 roLocal, vec3 rdLocal, vec3 dRdLDx, vec3 dRdLDy, vec3 roWorld, vec3 rdWorld, float t,
+              bool isBackWall) {
     if (t <= 0.05) {
         return vec4(0.0);
     }
@@ -107,25 +92,33 @@ vec4 shadeHit(vec3 roLocal, vec3 rdLocal, vec3 roWorld, vec3 rdWorld, float t, b
     float facing = abs(dot(cylNorm, viewDir2));
     float edgeSoft = smoothstep(0.02, 0.26, facing);
 
+    // Exact analytical ray-cylinder differentials (branch-cut-free across atan's back +/-pi seam
+    // and Slot A/B wrap seams) so hardware mipmapping stays razor-crisp on BOTH front and back
+    // hemispheres without mosaic spikes or muddy blur.
+    float denom = dot(rdLocal.xz, cylNorm);
+    float safeDenom = (denom >= 0.0 ? 1.0 : -1.0) * max(abs(denom), 0.12);
+    vec3 dHitDx = t * (dRdLDx - rdLocal * (dot(dRdLDx.xz, cylNorm) / safeDenom));
+    vec3 dHitDy = t * (dRdLDy - rdLocal * (dot(dRdLDy.xz, cylNorm) / safeDenom));
+    float invTwoPiR2 = 1.0 / (6.28318530718 * max(dot(hitL.xz, hitL.xz), 1e-5));
+    float invBandH = -1.0 / max(2.0 * uHalfHeight, 1e-4);
+    vec2 uvDdx = vec2(2.0 * (hitL.z * dHitDx.x - hitL.x * dHitDx.z) * invTwoPiR2, dHitDx.y * invBandH);
+    vec2 uvDdy = vec2(2.0 * (hitL.z * dHitDy.x - hitL.x * dHitDy.z) * invTwoPiR2, dHitDy.y * invBandH);
+
     // Vertical band feathering for razor-clean ribbon top/bottom edges.
     float vEdge = smoothstep(0.0, 0.06, v) * smoothstep(1.0, 0.94, v);
 
-    // Sample active hemisphere texture: crisp frosted glass in front, 5-tap DoF bokeh behind orb.
-    // On the front hemisphere, sample hardware mipmaps via `textureLod` for a mathematically smooth,
-    // zero-ghosting iOS Lock-Screen Gaussian optical shadow (invisible on dark areas, crystal-clear
-    // legibility even over pure-white / pastel album covers!).
+    // Sample active hemisphere texture with exact analytical gradients: crisp frosted glass on
+    // both front and back hemispheres (depth separation comes cleanly from 3D perspective size,
+    // cooler atmospheric back tint, softer back opacity, and Beat Orb occlusion—never muddy blur).
     float slotAlpha = 0.0;
-    vec4 tex = vec4(0.0);
+    vec4 tex = sampleSlotGrad(uFull, v, uvDdx, uvDdy, slotAlpha) * slotAlpha;
     vec4 glowTex = vec4(0.0);
     float tightShadow = 0.0;
     float wideShadow = 0.0;
     if (!inFrontOfOrb || isBackWall) {
-        tex = sampleSlotBlurred(uFull, v, 0.00045, 0.0036, slotAlpha);
         float aTmp = 0.0;
         glowTex = sampleSlotLod(uFull, v, 2.2, aTmp) * aTmp;
     } else {
-        vec4 raw = sampleSlot(uFull, v, slotAlpha);
-        tex = raw * slotAlpha;
         float aTmp = 0.0;
         // Hardware-filtered mipmap halo + 2-scale silky Gaussian contact & ambient shadow (zero ghosting!)
         glowTex = sampleSlotLod(uFull, v, 2.2, aTmp) * aTmp;
@@ -212,12 +205,23 @@ vec4 shadeHit(vec3 roLocal, vec3 rdLocal, vec3 roWorld, vec3 rdWorld, float t, b
 
 void main() {
     vec2 p = vec2((qt_TexCoord0.x - 0.5) * uAspect, 0.5 - qt_TexCoord0.y) * 2.0;
+    vec2 dpDx = dFdx(p);
+    vec2 dpDy = dFdy(p);
 
     vec3 roW = vec3(0.0, 0.0, uCamDist);
-    vec3 rdW = normalize(vec3(p * uFovScale, -1.0));
+    vec3 rawDir = vec3(p * uFovScale, -1.0);
+    float invLen = inversesqrt(dot(rawDir, rawDir));
+    vec3 rdW = rawDir * invLen;
+
+    vec3 dRawDx = vec3(dpDx * uFovScale, 0.0);
+    vec3 dRawDy = vec3(dpDy * uFovScale, 0.0);
+    vec3 dRdWDx = (dRawDx - rdW * dot(rdW, dRawDx)) * invLen;
+    vec3 dRdWDy = (dRawDy - rdW * dot(rdW, dRawDy)) * invLen;
 
     vec3 roL = rotX(rotZ(roW, -uRoll), -uPitch);
     vec3 rdL = rotX(rotZ(rdW, -uRoll), -uPitch);
+    vec3 dRdLDx = rotX(rotZ(dRdWDx, -uRoll), -uPitch);
+    vec3 dRdLDy = rotX(rotZ(dRdWDy, -uRoll), -uPitch);
 
     float a = dot(rdL.xz, rdL.xz);
     float b = 2.0 * dot(roL.xz, rdL.xz);
@@ -233,7 +237,7 @@ void main() {
     float tNear = (-b - s) / (2.0 * a);
     float tFar  = (-b + s) / (2.0 * a);
 
-    vec4 colFar  = shadeHit(roL, rdL, roW, rdW, tFar, true);
-    vec4 colNear = shadeHit(roL, rdL, roW, rdW, tNear, false);
+    vec4 colFar  = shadeHit(roL, rdL, dRdLDx, dRdLDy, roW, rdW, tFar, true);
+    vec4 colNear = shadeHit(roL, rdL, dRdLDx, dRdLDy, roW, rdW, tNear, false);
     fragColor = colNear + colFar * (1.0 - colNear.a);
 }
