@@ -61,7 +61,7 @@ Window {
         const raw = s1 > s0 + 0.05 ? (s1 - s0) : 3.0;
         return Math.max(0.2, raw / Math.max(0.25, PlaybackController.speed));
     }
-    readonly property bool rapidLinePace: activeLineDurSec < 0.85
+    readonly property bool rapidLinePace: activeLineDurSec < 0.65
 
     ParallelAnimation {
         id: lineTransitionAnim
