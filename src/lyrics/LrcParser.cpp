@@ -406,8 +406,8 @@ Lyrics parseLrc(std::string_view text) {
     std::vector<Merged> merged;
     merged.reserve(timed.size());
     for (RawEntry& entry : timed) {
-        if (!merged.empty() && merged.back().startMs == entry.startMs && !merged.back().text.empty() &&
-            !entry.text.empty() && merged.back().translation.empty()) {
+        if (!merged.empty() && std::abs(entry.startMs - merged.back().startMs) <= 50 &&
+            !merged.back().text.empty() && !entry.text.empty() && merged.back().translation.empty()) {
             merged.back().translation = std::move(entry.text);
         } else {
             merged.push_back({entry.startMs, std::move(entry.text), {}, std::move(entry.words)});

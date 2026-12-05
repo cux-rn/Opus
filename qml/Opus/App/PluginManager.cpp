@@ -3,6 +3,7 @@
 
 #include "AppSettings.h"
 #include "LibraryModel.h"
+#include "LyricsModel.h"
 #include "PlaybackController.h"
 #include "UserLibrary.h"
 #include "opus/audio/ContainerPluginRegistry.h"
@@ -529,9 +530,13 @@ void PluginManager::loadPluginRuntime(PluginInfo& info) {
     const bool hasLyricsFn = engine->globalObject().property(QStringLiteral("searchLyrics")).isCallable();
     const bool hasMetadataFn = engine->globalObject().property(QStringLiteral("searchMetadata")).isCallable();
     const bool hasArtistFn = engine->globalObject().property(QStringLiteral("searchArtist")).isCallable();
+    const bool hasTracksFn = engine->globalObject().property(QStringLiteral("searchTracks")).isCallable();
+    const bool hasResolveStreamFn =
+        engine->globalObject().property(QStringLiteral("resolveTrackStream")).isCallable();
     info.loaded = true;
     m_runtimes.push_back({info.id, info.name.isEmpty() ? info.id : info.name, scriptPath, source, permSet,
-                          std::move(engine), storagePath, hasLyricsFn, hasMetadataFn, hasArtistFn});
+                          std::move(engine), storagePath, hasLyricsFn, hasMetadataFn, hasArtistFn,
+                          hasTracksFn, hasResolveStreamFn});
 }
 
 void PluginManager::reloadPlugins() {
@@ -903,7 +908,8 @@ int PluginManager::runPluginHookAsync(
     for (const LoadedRuntime& rt : m_runtimes) {
         const bool match = (hookName == QLatin1String("searchLyrics") && rt.hasLyricsFn) ||
                            (hookName == QLatin1String("searchMetadata") && rt.hasMetadataFn) ||
-                           (hookName == QLatin1String("searchArtist") && rt.hasArtistFn);
+                           (hookName == QLatin1String("searchArtist") && rt.hasArtistFn) ||
+                           (hookName == QLatin1String("searchTracks") && rt.hasTracksFn);
         if (!match || rt.scriptSource.isEmpty()) {
             continue;
         }
@@ -1064,6 +1070,216 @@ int PluginManager::queryPluginArtistInfoAsync(const QString& artist,
             }
         },
         std::move(onAllDone));
+}
+
+bool PluginManager::hasOnlineTrackPlugins() const {
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.hasTracksFn) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void PluginManager::clearOnlineTracks() {
+    ++m_onlineTracksGen;
+    ++m_onlineResolveGen;
+    if (!m_onlineTracksSearching && !m_onlineTrackResolving && m_onlineTrackResults.isEmpty() &&
+        m_onlineTracksError.isEmpty()) {
+        return;
+    }
+    m_onlineTracksSearching = false;
+    m_onlineTrackResolving = false;
+    m_onlineTrackResults.clear();
+    m_onlineTracksError.clear();
+    emit onlineTracksChanged();
+}
+
+void PluginManager::searchOnlineTracks(const QString& keyword) {
+    const QString trimmed = keyword.trimmed();
+    if (trimmed.isEmpty()) {
+        clearOnlineTracks();
+        return;
+    }
+    ++m_onlineTracksGen;
+    const std::uint64_t gen = m_onlineTracksGen;
+    m_onlineTrackResults.clear();
+    m_onlineTracksError.clear();
+
+    const QVariantMap query{{QStringLiteral("keyword"), trimmed}, {QStringLiteral("limit"), 12}};
+    const int started = runPluginHookAsync(
+        QStringLiteral("searchTracks"), query,
+        [this, gen](const QString& pluginId, const QString& pluginName, const QVariant& result) {
+            if (gen != m_onlineTracksGen || result.typeId() != QMetaType::QVariantList) {
+                return;
+            }
+            const QVariantList arr = result.toList();
+            bool added = false;
+            for (const QVariant& item : arr) {
+                QVariantMap m = item.toMap();
+                if (m.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                    continue;
+                }
+                const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
+                m.insert(QStringLiteral("pluginId"), pluginId);
+                m.insert(QStringLiteral("source"), customSrc.isEmpty() ? pluginName : customSrc);
+                m_onlineTrackResults.append(m);
+                added = true;
+            }
+            if (added) {
+                emit onlineTracksChanged();
+            }
+        },
+        [this, gen]() {
+            if (gen != m_onlineTracksGen) {
+                return;
+            }
+            m_onlineTracksSearching = false;
+            if (m_onlineTrackResults.isEmpty()) {
+                m_onlineTracksError = tr("No playable online tracks matched this query.");
+            }
+            emit onlineTracksChanged();
+        });
+
+    if (started == 0) {
+        m_onlineTracksSearching = false;
+        m_onlineTracksError =
+            tr("No online music search plugin is enabled. Install and enable a searchTracks plugin in "
+               "Settings → Plugins.");
+        emit onlineTracksChanged();
+        return;
+    }
+
+    m_onlineTracksSearching = true;
+    emit onlineTracksChanged();
+}
+
+void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackController* playback,
+                                          LyricsModel* lyrics, const QString& proxyUrl) {
+    if (playback == nullptr || track.isEmpty()) {
+        return;
+    }
+    const QString title = track.value(QStringLiteral("title")).toString().trimmed();
+    const QString artist = track.value(QStringLiteral("artist")).toString().trimmed();
+    const QString coverUrl = track.value(QStringLiteral("coverUrl")).toString().trimmed();
+    const double durationSec = track.value(QStringLiteral("duration"), 0.0).toDouble();
+    const QString directUrl = track.value(QStringLiteral("streamUrl")).toString().trimmed();
+    const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
+
+    auto startStream = [](PlaybackController* pb, LyricsModel* lm, const QString& url, const QString& t,
+                          const QString& a, const QString& cov, double dur, const QString& proxy,
+                          const QString& lrcText) {
+        pb->playOnlineTrack(url, t, a, cov, dur, proxy);
+        if (lm != nullptr && !lrcText.trimmed().isEmpty()) {
+            const QPointer<LyricsModel> lmPtr(lm);
+            QMetaObject::invokeMethod(
+                lm,
+                [lmPtr, lrcText]() {
+                    if (lmPtr) {
+                        lmPtr->loadLrcText(lrcText);
+                    }
+                },
+                Qt::QueuedConnection);
+        }
+    };
+
+    // Find matching plugin runtime if resolveTrackStream is available.
+    const LoadedRuntime* resolverRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == pluginId && rt.hasResolveStreamFn && !rt.scriptSource.isEmpty()) {
+            resolverRt = &rt;
+            break;
+        }
+    }
+
+    if (resolverRt == nullptr) {
+        if (directUrl.isEmpty()) {
+            m_onlineTracksError = tr("This track has no playable stream URL.");
+            emit onlineTracksChanged();
+            return;
+        }
+        m_onlineTracksError.clear();
+        emit onlineTracksChanged();
+        startStream(playback, lyrics, directUrl, title, artist, coverUrl, durationSec, proxyUrl, {});
+        return;
+    }
+
+    ++m_onlineResolveGen;
+    const std::uint64_t gen = m_onlineResolveGen;
+    m_onlineTrackResolving = true;
+    m_onlineTracksError.clear();
+    emit onlineTracksChanged();
+
+    const QString id = resolverRt->id;
+    const QString scriptPath = resolverRt->scriptPath;
+    const QString scriptSource = resolverRt->scriptSource;
+    const QSet<QString> perms = resolverRt->permissions;
+    const QString storagePath = resolverRt->storagePath;
+    const QString effProxy = !proxyUrl.trimmed().isEmpty()
+                                 ? proxyUrl.trimmed()
+                                 : (m_settings ? m_settings->networkProxyUrl() : QString());
+    const QPointer<PluginManager> self(this);
+    const QPointer<PlaybackController> pbPtr(playback);
+    const QPointer<LyricsModel> lmPtr(lyrics);
+
+    QThreadPool::globalInstance()->start([self, gen, id, scriptPath, scriptSource, perms, storagePath,
+                                          effProxy, track, title, artist, coverUrl, durationSec, directUrl,
+                                          pbPtr, lmPtr, startStream] {
+        QString resolvedUrl = directUrl;
+        QString resolvedCover = coverUrl;
+        QString resolvedLyrics;
+        QString err;
+        {
+            QJSEngine engine;
+            auto* bridge = new PluginHostBridge(id, perms, storagePath, nullptr, nullptr, nullptr, &engine,
+                                                effProxy, kWorkerHttpTimeoutMs);
+            engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+            const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+            if (!evalRes.isError()) {
+                QJSValue fn = engine.globalObject().property(QStringLiteral("resolveTrackStream"));
+                if (fn.isCallable()) {
+                    const QJSValue res = fn.call({engine.toScriptValue(track)});
+                    if (res.isError()) {
+                        err = res.toString();
+                    } else if (res.isObject()) {
+                        const QVariantMap m = res.toVariant().toMap();
+                        const QString u = m.value(QStringLiteral("url")).toString().trimmed();
+                        if (!u.isEmpty()) {
+                            resolvedUrl = u;
+                        }
+                        const QString c = m.value(QStringLiteral("coverUrl")).toString().trimmed();
+                        if (!c.isEmpty()) {
+                            resolvedCover = c;
+                        }
+                        resolvedLyrics = m.value(QStringLiteral("lyrics")).toString().trimmed();
+                        err = m.value(QStringLiteral("error")).toString().trimmed();
+                    }
+                }
+            }
+        }
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, gen, resolvedUrl, resolvedCover, resolvedLyrics, err, title, artist, durationSec, effProxy,
+             pbPtr, lmPtr, startStream]() {
+                if (!self || gen != self->m_onlineResolveGen) {
+                    return;
+                }
+                self->m_onlineTrackResolving = false;
+                if (!resolvedUrl.isEmpty() && pbPtr) {
+                    self->m_onlineTracksError.clear();
+                    startStream(pbPtr.data(), lmPtr.data(), resolvedUrl, title, artist, resolvedCover,
+                                durationSec, effProxy, resolvedLyrics);
+                } else {
+                    self->m_onlineTracksError =
+                        !err.isEmpty() ? err : tr("Unable to resolve a playable stream for this track.");
+                }
+                emit self->onlineTracksChanged();
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 QVariantMap PluginManager::importPlaylistFromInput(const QString& input, const QString& fallbackName) {

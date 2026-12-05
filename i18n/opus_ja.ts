@@ -1810,6 +1810,10 @@
         <translation>紐付け済み歌詞を解除</translation>
     </message>
     <message>
+        <source>Japanese Romaji</source>
+        <translation>日本語ローマ字</translation>
+    </message>
+    <message>
         <source>Visual Theme</source>
         <translation>ビジュアルテーマ</translation>
     </message>
@@ -2495,12 +2499,20 @@ Title - Artist
         <translation>ネットワークライブラリ</translation>
     </message>
     <message>
+        <source>Online Music</source>
+        <translation>オンライン検索</translation>
+    </message>
+    <message>
         <source>Radio</source>
         <translation>ラジオ</translation>
     </message>
     <message>
         <source>Network</source>
         <translation>ネットワーク</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>オンライン</translation>
     </message>
     <message>
         <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus&apos;s 64-bit DSP pipeline with live ICY track titles.</source>
@@ -2513,6 +2525,10 @@ Title - Artist
     <message>
         <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus&apos;s 64-bit DSP.</source>
         <translation>Subsonic / Navidrome、Jellyfin / Emby、WebDAV / AList サーバーへオンデマンド接続し、Opus の 64bit DSP 経由でストリーミング再生します。</translation>
+    </message>
+    <message>
+        <source>Search and stream online tracks from user-installed searchTracks plugins directly through Opus&apos;s 64-bit Hi-Fi DSP, Beat Orb, and synced lyrics engine.</source>
+        <translation>ユーザーが導入した searchTracks プラグインから楽曲を検索・ストリーミング再生し、Opus の 64bit Hi-Fi DSP・Beat Orb・同期歌詞に直結します。</translation>
     </message>
     <message>
         <source>Tune In or Add Station</source>
@@ -2681,6 +2697,26 @@ Title - Artist
     <message>
         <source>Search</source>
         <translation>検索</translation>
+    </message>
+    <message>
+        <source>Search songs, artists, or albums online…</source>
+        <translation>曲名・アーティスト・アルバムをオンライン検索…</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>検索中…</translation>
+    </message>
+    <message>
+        <source>No online music search plugins are enabled yet. Install and enable a plugin exporting searchTracks() in Settings → Plugins.</source>
+        <translation>オンライン検索プラグインが有効になっていません。「設定 → プラグイン」で searchTracks() 対応プラグインを有効にしてください。</translation>
+    </message>
+    <message>
+        <source>Resolving audio stream…</source>
+        <translation>音声ストリームを解決中…</translation>
+    </message>
+    <message>
+        <source>Searching enabled online music plugins…</source>
+        <translation>有効なオンライン音源プラグインを検索中…</translation>
     </message>
 </context>
 <context>
@@ -5407,10 +5443,6 @@ Title - Artist
         <translation>設定ですべてのオンライン歌詞ソースが無効になっています。</translation>
     </message>
     <message>
-        <source>No online lyrics matched this track from enabled sources.</source>
-        <translation>有効なソースから一致する歌詞が見つかりませんでした。</translation>
-    </message>
-    <message>
         <source>No exact artist match — showing same-title candidates (covers / originals). Please verify the artist and lyrics preview before applying.</source>
         <translation>一致するアーティストの歌詞が見つからなかったため、同名曲候補（原曲・カバー）を表示しています。アーティスト名と歌詞プレビューを確認してから適用してください。</translation>
     </message>
@@ -5540,6 +5572,22 @@ Title - Artist
 </context>
 <context>
     <name>opus::ui::PluginManager</name>
+    <message>
+        <source>No playable online tracks matched this query.</source>
+        <translation>再生可能なオンライン楽曲が見つかりませんでした。</translation>
+    </message>
+    <message>
+        <source>No online music search plugin is enabled. Install and enable a searchTracks plugin in Settings → Plugins.</source>
+        <translation>オンライン検索プラグインが有効になっていません。「設定 → プラグイン」で searchTracks プラグインを有効にしてください。</translation>
+    </message>
+    <message>
+        <source>This track has no playable stream URL.</source>
+        <translation>この楽曲には再生可能なストリーム URL がありません。</translation>
+    </message>
+    <message>
+        <source>Unable to resolve a playable stream for this track.</source>
+        <translation>この楽曲の再生ストリームを解決できませんでした。</translation>
+    </message>
     <message>
         <source>Please paste a link or tracklist.</source>
         <translation>リンクまたは曲目リストを貼り付けてください。</translation>

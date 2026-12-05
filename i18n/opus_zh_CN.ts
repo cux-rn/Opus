@@ -1810,6 +1810,10 @@
         <translation>清除已绑定歌词</translation>
     </message>
     <message>
+        <source>Japanese Romaji</source>
+        <translation>日语罗马音</translation>
+    </message>
+    <message>
         <source>Visual Theme</source>
         <translation>视觉主题</translation>
     </message>
@@ -2495,12 +2499,20 @@ Title - Artist
         <translation>网络曲库</translation>
     </message>
     <message>
+        <source>Online Music</source>
+        <translation>在线搜歌</translation>
+    </message>
+    <message>
         <source>Radio</source>
         <translation>电台</translation>
     </message>
     <message>
         <source>Network</source>
         <translation>网络曲库</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>在线搜歌</translation>
     </message>
     <message>
         <source>Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus&apos;s 64-bit DSP pipeline with live ICY track titles.</source>
@@ -2513,6 +2525,10 @@ Title - Artist
     <message>
         <source>Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus&apos;s 64-bit DSP.</source>
         <translation>按需连接 Subsonic / Navidrome、Jellyfin / Emby 或 WebDAV / AList 远程曲库，直通 Opus 64 位 DSP 流式播放无损与有损曲目。</translation>
+    </message>
+    <message>
+        <source>Search and stream online tracks from user-installed searchTracks plugins directly through Opus&apos;s 64-bit Hi-Fi DSP, Beat Orb, and synced lyrics engine.</source>
+        <translation>通过用户自行安装的 searchTracks 插件在线搜索并流式播放歌曲，直通 Opus 64 位 Hi-Fi DSP、律动圆球与同步歌词引擎。</translation>
     </message>
     <message>
         <source>Tune In or Add Station</source>
@@ -2681,6 +2697,26 @@ Title - Artist
     <message>
         <source>Search</source>
         <translation>搜索</translation>
+    </message>
+    <message>
+        <source>Search songs, artists, or albums online…</source>
+        <translation>在线搜索歌名、艺人或专辑…</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>搜索中…</translation>
+    </message>
+    <message>
+        <source>No online music search plugins are enabled yet. Install and enable a plugin exporting searchTracks() in Settings → Plugins.</source>
+        <translation>尚未启用任何在线搜歌插件。请前往「设置 → 插件」安装并启用支持 searchTracks() 的扩展。</translation>
+    </message>
+    <message>
+        <source>Resolving audio stream…</source>
+        <translation>正在解析音频流地址…</translation>
+    </message>
+    <message>
+        <source>Searching enabled online music plugins…</source>
+        <translation>正在并行检索已启用的在线音源插件…</translation>
     </message>
 </context>
 <context>
@@ -5407,10 +5443,6 @@ Title - Artist
         <translation>所有在线歌词信息源均已在设置中关闭。</translation>
     </message>
     <message>
-        <source>No online lyrics matched this track from enabled sources.</source>
-        <translation>已启用的信息源中未找到匹配的歌词。</translation>
-    </message>
-    <message>
         <source>No exact artist match — showing same-title candidates (covers / originals). Please verify the artist and lyrics preview before applying.</source>
         <translation>未找到匹配当前艺人的精确结果，以下为同名曲目候选（原唱 / 翻唱）。请核对艺人及歌词预览后再点击应用。</translation>
     </message>
@@ -5540,6 +5572,22 @@ Title - Artist
 </context>
 <context>
     <name>opus::ui::PluginManager</name>
+    <message>
+        <source>No playable online tracks matched this query.</source>
+        <translation>未搜索到可播放的在线曲目。</translation>
+    </message>
+    <message>
+        <source>No online music search plugin is enabled. Install and enable a searchTracks plugin in Settings → Plugins.</source>
+        <translation>未启用在线搜歌插件。请先在「设置 → 插件」中启用支持 searchTracks 的插件。</translation>
+    </message>
+    <message>
+        <source>This track has no playable stream URL.</source>
+        <translation>该曲目没有可播放的音频流地址。</translation>
+    </message>
+    <message>
+        <source>Unable to resolve a playable stream for this track.</source>
+        <translation>无法解析该曲目的可播放音频流。</translation>
+    </message>
     <message>
         <source>Please paste a link or tracklist.</source>
         <translation>请粘贴歌单链接或曲目清单。</translation>

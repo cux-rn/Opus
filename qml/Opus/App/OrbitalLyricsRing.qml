@@ -381,12 +381,24 @@ Item {
         scheduleBackSlotUpdate(380);
     }
 
-    onCurrentLineIndexChanged: syncLyrics()
-    onCurrentTextChanged: syncLyrics()
-    onCurrentTransChanged: syncLyrics()
-    onNextLineIndexChanged: syncLyrics()
-    onNextTextChanged: syncLyrics()
-    onNextTransChanged: syncLyrics()
+    property bool syncQueued: false
+
+    function requestSyncLyrics(): void {
+        if (!isHost || !initialized || syncQueued)
+            return;
+        syncQueued = true;
+        Qt.callLater(function() {
+            syncQueued = false;
+            syncLyrics();
+        });
+    }
+
+    onCurrentLineIndexChanged: requestSyncLyrics()
+    onCurrentTextChanged: requestSyncLyrics()
+    onCurrentTransChanged: requestSyncLyrics()
+    onNextLineIndexChanged: requestSyncLyrics()
+    onNextTextChanged: requestSyncLyrics()
+    onNextTransChanged: requestSyncLyrics()
     onTextScaleChanged: {
         if (isHost) {
             slotASource.scheduleUpdate();
@@ -395,13 +407,13 @@ Item {
     }
     onActiveChanged: {
         if (isHost && active)
-            syncLyrics();
+            requestSyncLyrics();
     }
 
     Component.onCompleted: {
         initialized = true;
         if (isHost)
-            syncLyrics();
+            requestSyncLyrics();
     }
 
     Timer {

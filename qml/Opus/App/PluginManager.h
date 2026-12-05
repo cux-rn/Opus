@@ -20,6 +20,7 @@ namespace opus::ui {
 
 class AppSettings;
 class LibraryModel;
+class LyricsModel;
 class PlaybackController;
 class UserLibrary;
 
@@ -41,6 +42,8 @@ class PluginManager : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
+    Q_MOC_INCLUDE("LyricsModel.h")
+    Q_MOC_INCLUDE("PlaybackController.h")
 
     Q_PROPERTY(QString pluginsDirectory READ pluginsDirectory CONSTANT)
     /// Discovered plugins: { id, name, version, author, description, permissions, extensions, enabled,
@@ -49,6 +52,12 @@ class PluginManager : public QObject {
     Q_PROPERTY(int enabledCount READ enabledCount NOTIFY pluginsChanged)
     /// File extensions currently provided by enabled native audio container plugins (e.g. [".foo"]).
     Q_PROPERTY(QStringList containerExtensions READ containerExtensions NOTIFY pluginsChanged)
+    /// True when at least one enabled plugin exports `searchTracks(query)` for online track streaming.
+    Q_PROPERTY(bool hasOnlineTrackPlugins READ hasOnlineTrackPlugins NOTIFY pluginsChanged)
+    Q_PROPERTY(bool onlineTracksSearching READ onlineTracksSearching NOTIFY onlineTracksChanged)
+    Q_PROPERTY(bool onlineTrackResolving READ onlineTrackResolving NOTIFY onlineTracksChanged)
+    Q_PROPERTY(QVariantList onlineTrackResults READ onlineTrackResults NOTIFY onlineTracksChanged)
+    Q_PROPERTY(QString onlineTracksError READ onlineTracksError NOTIFY onlineTracksChanged)
 
 public:
     struct PluginInfo {
@@ -85,6 +94,11 @@ public:
     [[nodiscard]] QVariantList plugins() const;
     [[nodiscard]] int enabledCount() const;
     [[nodiscard]] QStringList containerExtensions() const;
+    [[nodiscard]] bool hasOnlineTrackPlugins() const;
+    [[nodiscard]] bool onlineTracksSearching() const { return m_onlineTracksSearching; }
+    [[nodiscard]] bool onlineTrackResolving() const { return m_onlineTrackResolving; }
+    [[nodiscard]] QVariantList onlineTrackResults() const { return m_onlineTrackResults; }
+    [[nodiscard]] QString onlineTracksError() const { return m_onlineTracksError; }
 
     /// Scans `pluginsDirectory` for `manifest.json` entries and loads enabled plugins.
     Q_INVOKABLE void reloadPlugins();
@@ -134,8 +148,19 @@ public:
     /// Dispatches `onTrackChanged(track)` to all loaded plugins with `playback.read` permission.
     void notifyTrackChanged(const QVariantMap& trackInfo);
 
+    /// Searches all enabled plugins implementing `searchTracks(query)` concurrently off the UI thread.
+    Q_INVOKABLE void searchOnlineTracks(const QString& keyword);
+    /// Clears online track search results and errors.
+    Q_INVOKABLE void clearOnlineTracks();
+    /// Resolves (if needed via `resolveTrackStream(track)`) and streams an online track result through
+    /// `PlaybackController::playOnlineTrack`, optionally loading plugin-returned lyrics into `LyricsModel`.
+    Q_INVOKABLE void playOnlineTrackResult(const QVariantMap& track, opus::ui::PlaybackController* playback,
+                                           opus::ui::LyricsModel* lyrics = nullptr,
+                                           const QString& proxyUrl = {});
+
 signals:
     void pluginsChanged();
+    void onlineTracksChanged();
 
 private:
     struct LoadedRuntime {
@@ -149,6 +174,8 @@ private:
         bool hasLyricsFn = false;
         bool hasMetadataFn = false;
         bool hasArtistFn = false;
+        bool hasTracksFn = false;
+        bool hasResolveStreamFn = false;
     };
 
     int runPluginHookAsync(
@@ -170,6 +197,13 @@ private:
     QSet<QString> m_enabledIds;
     std::vector<PluginInfo> m_plugins;
     std::vector<LoadedRuntime> m_runtimes;
+
+    std::uint64_t m_onlineTracksGen = 0;
+    std::uint64_t m_onlineResolveGen = 0;
+    bool m_onlineTracksSearching = false;
+    bool m_onlineTrackResolving = false;
+    QVariantList m_onlineTrackResults;
+    QString m_onlineTracksError;
 };
 
 } // namespace opus::ui

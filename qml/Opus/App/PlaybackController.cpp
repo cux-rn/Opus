@@ -3778,17 +3778,40 @@ void PlaybackController::playRandomTrackFromLibrary(LibraryModel* library) {
 
 void PlaybackController::playRadioStream(const QString& url, const QString& stationName, const QString& genre,
                                          const QString& proxyUrl) {
+    const QString displayArtist = genre.trimmed().isEmpty() ? tr("Internet Radio") : genre.trimmed();
+    playOnlineTrack(url, stationName, displayArtist, {}, 0.0, proxyUrl);
+}
+
+void PlaybackController::playOnlineTrack(const QString& url, const QString& title, const QString& artist,
+                                         const QString& coverUrl, double durationSec,
+                                         const QString& proxyUrl) {
     const QString cleanedUrl = url.trimmed();
     if (!cleanedUrl.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
         !cleanedUrl.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
         return;
     }
-    const QString displayTitle = stationName.trimmed().isEmpty() ? cleanedUrl : stationName.trimmed();
-    const QString displayArtist = genre.trimmed().isEmpty() ? tr("Internet Radio") : genre.trimmed();
+    const QString displayTitle = title.trimmed().isEmpty() ? cleanedUrl : title.trimmed();
+    const QString displayArtist = artist.trimmed();
+    const QString cleanedCover = coverUrl.trimmed();
+    const QUrl artUrl = (cleanedCover.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+                         cleanedCover.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))
+                            ? QUrl(cleanedCover)
+                            : QUrl();
 
     m_queue.clear();
-    m_queue.push_back(
-        {cleanedUrl, displayTitle, displayArtist, QUrl(), QString(), false, 0.0, -1.0, {}, 0, {}});
+    m_queue.push_back({cleanedUrl,
+                       displayTitle,
+                       displayArtist,
+                       artUrl,
+                       QString(),
+                       false,
+                       0.0,
+                       -1.0,
+                       {},
+                       0,
+                       {},
+                       std::max(0.0, durationSec),
+                       -1});
     std::vector<PlaybackEngine::QueueItem> items;
     items.push_back({cleanedUrl, 0.0, -1.0});
 

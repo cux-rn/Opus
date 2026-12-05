@@ -2181,6 +2181,7 @@ Item {
                 active: overlay.visible && shown
                 styleMode: AppSettings.lyricsStyle
                 fontScale: AppSettings.lyricsFontScale
+                showRomaji: AppSettings.showRomajiLyrics
                 onSeekRequested: seconds => PlaybackController.seek(Math.max(0, seconds - LyricsModel.offsetMs / 1000.0))
 
                 Behavior on opacity {
@@ -2617,6 +2618,27 @@ Item {
                         checked: AppSettings.nowPlayingLyricsOpen
                         accessibleName: qsTr("Show Lyrics")
                         onToggled: checked => AppSettings.nowPlayingLyricsOpen = checked
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 30
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s4
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Japanese Romaji")
+                        textStyle: Theme.typography.callout
+                        color: Theme.darkPalette.labelPrimary
+                    }
+                    Toggle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: AppSettings.showRomajiLyrics
+                        accessibleName: qsTr("Japanese Romaji")
+                        onToggled: checked => AppSettings.showRomajiLyrics = checked
                     }
                 }
 
@@ -5008,7 +5030,15 @@ Item {
                 active: overlay.visible && orbStage.orbitalLyricsActive
                 currentLineIndex: orbStage.currentIsVocal ? cinemaSubtitle.activeLineIdx : -1
                 currentText: orbStage.currentIsVocal ? cinemaSubtitle.primaryText : ""
-                currentTrans: orbStage.currentIsVocal ? cinemaSubtitle.transText : ""
+                currentTrans: {
+                    if (!orbStage.currentIsVocal)
+                        return "";
+                    const r = cinemaSubtitle.romajiText;
+                    const t = cinemaSubtitle.transText;
+                    if (r !== "" && t !== "")
+                        return r + "  ·  " + t;
+                    return r !== "" ? r : t;
+                }
                 currentFontFamily: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
                 currentTransFontFamily: String(cinemaSubtitle.activeLine.translationFont ?? Theme.fontFamily)
                 currentLineStartSec: orbStage.currentIsVocal ? Number(cinemaSubtitle.activeLine.startSeconds ?? 0) : 0
@@ -5016,7 +5046,15 @@ Item {
                 wordSynced: LyricsModel.wordSynced
                 nextLineIndex: orbStage.upcomingLineIdx
                 nextText: orbStage.upcomingLineIdx >= 0 ? String(orbStage.upcomingLine.text ?? "") : ""
-                nextTrans: orbStage.upcomingLineIdx >= 0 ? String(orbStage.upcomingLine.translation ?? "") : ""
+                nextTrans: {
+                    if (orbStage.upcomingLineIdx < 0)
+                        return "";
+                    const r = AppSettings.showRomajiLyrics ? String(orbStage.upcomingLine.romaji ?? "") : "";
+                    const t = String(orbStage.upcomingLine.translation ?? "");
+                    if (r !== "" && t !== "")
+                        return r + "  ·  " + t;
+                    return r !== "" ? r : t;
+                }
                 nextFontFamily: String(orbStage.upcomingLine.textFont ?? Theme.fontFamily)
                 nextTransFontFamily: String(orbStage.upcomingLine.translationFont ?? Theme.fontFamily)
                 nextLineStartSec: orbStage.upcomingLineIdx >= 0 ? Number(orbStage.upcomingLine.startSeconds ?? 0) : 0
@@ -5121,6 +5159,7 @@ Item {
             readonly property var activeLine: activeLineIdx >= 0 ? LyricsModel.lineAt(activeLineIdx) : ({})
             readonly property string primaryText: String(activeLine.text ?? "")
             readonly property string transText: String(activeLine.translation ?? "")
+            readonly property string romajiText: AppSettings.showRomajiLyrics ? String(activeLine.romaji ?? "") : ""
 
             readonly property bool hasActiveLine: overlay.immersiveStage && primaryText !== ""
                 && !Boolean(activeLine.isInterlude) && !orbitalLyricsBack.currentLineExpired
@@ -5154,6 +5193,42 @@ Item {
                 id: cinemaSubCol
                 width: parent.width
                 spacing: Theme.spacing.s4
+
+                Item {
+                    visible: cinemaSubtitle.romajiText !== ""
+                    width: parent.width
+                    height: subRomajiText.implicitHeight
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.horizontalCenterOffset: 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenterOffset: 1
+                        width: Math.min(parent.width, implicitWidth)
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: cinemaSubtitle.romajiText
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                        font.letterSpacing: 0.3
+                        color: Qt.rgba(0, 0, 0, 0.80)
+                    }
+                    Text {
+                        id: subRomajiText
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(parent.width, implicitWidth)
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: cinemaSubtitle.romajiText
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                        font.letterSpacing: 0.3
+                        color: Qt.rgba(1, 1, 1, 0.82)
+                    }
+                }
 
                 Item {
                     width: parent.width

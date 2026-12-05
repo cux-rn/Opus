@@ -9,7 +9,8 @@ Item {
     id: page
 
     property real bottomInset: 0
-    /// 0 = Internet Radio, 1 = Podcasts (RSS), 2 = Network Libraries (Subsonic / Jellyfin / WebDAV)
+    /// 0 = Internet Radio, 1 = Podcasts (RSS), 2 = Network Libraries (Subsonic / Jellyfin / WebDAV),
+    /// 3 = Online Music Search (powered by enabled searchTracks plugins)
     property int activeTab: 0
     /// 0 = subsonic, 1 = jellyfin, 2 = webdav
     property int netKindIndex: 0
@@ -138,14 +139,15 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: page.activeTab === 0 ? qsTr("Internet Radio")
                             : page.activeTab === 1 ? qsTr("Podcasts")
-                            : qsTr("Network Libraries")
+                            : page.activeTab === 2 ? qsTr("Network Libraries")
+                            : qsTr("Online Music")
                         textStyle: Theme.typography.largeTitle
                     }
 
                     SegmentedControl {
                         anchors.verticalCenter: parent.verticalCenter
-                        options: [qsTr("Radio"), qsTr("Podcasts"), qsTr("Network")]
-                        segmentWidth: 100
+                        options: [qsTr("Radio"), qsTr("Podcasts"), qsTr("Network"), qsTr("Online")]
+                        segmentWidth: 92
                         currentIndex: page.activeTab
                         onActivated: index => page.activeTab = index
                     }
@@ -159,7 +161,9 @@ Item {
                         ? qsTr("Stream HTTP/HTTPS audio stations (MP3, AAC, Ogg, Opus, FLAC) through Opus's 64-bit DSP pipeline with live ICY track titles.")
                         : page.activeTab === 1
                         ? qsTr("Subscribe to RSS 2.0 / iTunes podcast feeds and stream episodes through Opus's 64-bit DSP and variable speed engine. Zero background polling.")
-                        : qsTr("Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus's 64-bit DSP.")
+                        : page.activeTab === 2
+                        ? qsTr("Connect to Subsonic / Navidrome, Jellyfin / Emby, or WebDAV / AList servers on demand and stream lossless or lossy tracks through Opus's 64-bit DSP.")
+                        : qsTr("Search and stream online tracks from user-installed searchTracks plugins directly through Opus's 64-bit Hi-Fi DSP, Beat Orb, and synced lyrics engine.")
                     textStyle: Theme.typography.callout
                     color: Theme.color.labelSecondary
                 }
@@ -1277,6 +1281,223 @@ Item {
                                             AppSettings.networkProxyUrl);
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ===================== TAB 3: ONLINE MUSIC SEARCH (PLUGINS) =====================
+            Column {
+                visible: page.activeTab === 3
+                width: parent.width
+                spacing: Theme.spacing.s16
+
+                Rectangle {
+                    width: parent.width
+                    height: onlineSearchCard.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: onlineSearchCard
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Theme.spacing.s16
+                        anchors.rightMargin: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Rectangle {
+                                width: parent.width - onlineSearchBtn.width - Theme.spacing.s8
+                                height: 36
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceRaised
+                                border.width: 1
+                                border.color: onlineTrackInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: onlineTrackInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Theme.color.labelPrimary
+                                    selectionColor: Theme.color.fillSelected
+                                    selectedTextColor: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.callout.size
+                                    selectByMouse: true
+                                    clip: true
+                                    onAccepted: PluginManager.searchOnlineTracks(onlineTrackInput.text)
+
+                                    Label {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: onlineTrackInput.text.length === 0
+                                        text: qsTr("Search songs, artists, or albums online…")
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+
+                            Button {
+                                id: onlineSearchBtn
+                                width: 92
+                                height: 36
+                                variant: "primary"
+                                enabled: onlineTrackInput.text.trim() !== ""
+                                text: PluginManager.onlineTracksSearching ? qsTr("Searching…") : qsTr("Search")
+                                onClicked: PluginManager.searchOnlineTracks(onlineTrackInput.text)
+                            }
+                        }
+
+                        Label {
+                            visible: !PluginManager.hasOnlineTrackPlugins
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: qsTr("No online music search plugins are enabled yet. Install and enable a plugin exporting searchTracks() in Settings → Plugins.")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelSecondary
+                        }
+
+                        Label {
+                            visible: PluginManager.onlineTracksSearching || PluginManager.onlineTrackResolving || PluginManager.onlineTracksError !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: PluginManager.onlineTrackResolving
+                                ? qsTr("Resolving audio stream…")
+                                : PluginManager.onlineTracksSearching
+                                ? qsTr("Searching enabled online music plugins…")
+                                : PluginManager.onlineTracksError
+                            textStyle: Theme.typography.caption
+                            color: PluginManager.onlineTracksError !== "" && !PluginManager.onlineTracksSearching && !PluginManager.onlineTrackResolving
+                                ? "#F5C469" : Theme.color.labelSecondary
+                        }
+                    }
+                }
+
+                Column {
+                    visible: PluginManager.onlineTrackResults.length > 0
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Repeater {
+                        model: PluginManager.onlineTrackResults
+
+                        delegate: Rectangle {
+                            id: onlineRow
+                            required property var modelData
+                            readonly property string rowUrl: String(onlineRow.modelData.streamUrl ?? "")
+                            readonly property bool playing: rowUrl !== "" && PlaybackController.currentPath === rowUrl
+                            width: parent.width
+                            height: 62
+                            radius: Theme.radius.r12
+                            color: onlineRow.playing
+                                ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
+                                : onlineRowArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+                            border.width: onlineRow.playing ? 1 : 0
+                            border.color: Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.45)
+
+                            MouseArea {
+                                id: onlineRowArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onDoubleClicked: PluginManager.playOnlineTrackResult(
+                                    onlineRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                            }
+
+                            // Cover thumbnail
+                            Rectangle {
+                                id: onlineCoverBox
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 42
+                                height: 42
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceRaised
+                                clip: true
+
+                                Image {
+                                    anchors.fill: parent
+                                    source: String(onlineRow.modelData.coverUrl ?? "")
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                    sourceSize.width: 96
+                                    sourceSize.height: 96
+                                }
+
+                                Icon {
+                                    anchors.centerIn: parent
+                                    visible: String(onlineRow.modelData.coverUrl ?? "") === ""
+                                    name: "music"
+                                    size: 16
+                                    color: Theme.color.labelTertiary
+                                }
+                            }
+
+                            Column {
+                                anchors.left: onlineCoverBox.right
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.right: onlinePlayBtn.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                Label {
+                                    width: parent.width
+                                    text: String(onlineRow.modelData.title ?? "")
+                                    textStyle: Theme.typography.body
+                                    color: onlineRow.playing ? Theme.color.accent : Theme.color.labelPrimary
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    width: parent.width
+                                    text: {
+                                        const parts = [];
+                                        const ar = String(onlineRow.modelData.artist ?? "");
+                                        if (ar !== "")
+                                            parts.push(ar);
+                                        const al = String(onlineRow.modelData.album ?? "");
+                                        if (al !== "")
+                                            parts.push(al);
+                                        const src = String(onlineRow.modelData.source ?? "");
+                                        if (src !== "")
+                                            parts.push(src);
+                                        const badge = String(onlineRow.modelData.badge ?? "");
+                                        if (badge !== "")
+                                            parts.push(badge);
+                                        const dur = page.formatNetDuration(Number(onlineRow.modelData.duration ?? 0));
+                                        if (dur !== "")
+                                            parts.push(dur);
+                                        return parts.join(" · ");
+                                    }
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Button {
+                                id: onlinePlayBtn
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                variant: onlineRow.playing ? "primary" : "secondary"
+                                iconName: "play"
+                                text: onlineRow.playing ? qsTr("Playing") : qsTr("Play")
+                                onClicked: PluginManager.playOnlineTrackResult(
+                                    onlineRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
                             }
                         }
                     }

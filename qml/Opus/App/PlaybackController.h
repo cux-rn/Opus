@@ -531,6 +531,11 @@ public:
     /// Tunes into a live HTTP(S) Internet Radio stream through Opus's full 64-bit Hi-Fi DSP chain.
     Q_INVOKABLE void playRadioStream(const QString& url, const QString& stationName = {},
                                      const QString& genre = {}, const QString& proxyUrl = {});
+    /// Plays an online audio stream track with full title, artist, cover artwork URL, and duration
+    /// metadata through Opus's 64-bit Hi-Fi DSP chain, Beat Orb, and synced lyrics pipeline.
+    Q_INVOKABLE void playOnlineTrack(const QString& url, const QString& title, const QString& artist = {},
+                                     const QString& coverUrl = {}, double durationSec = 0.0,
+                                     const QString& proxyUrl = {});
     /// Plays one song directly by its entry index in `library->entries()` (used by CommandPalette).
     Q_INVOKABLE void playLibraryEntry(opus::ui::LibraryModel* library, int entryIndex);
     /// Plays all tracks belonging to one album or artist group directly (for grid hover Play).

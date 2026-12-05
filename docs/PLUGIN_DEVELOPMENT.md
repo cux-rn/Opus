@@ -87,6 +87,35 @@ function searchMetadata(query) {
 }
 ```
 
+### Online Track Search & Streaming Hooks (`searchTracks` / `resolveTrackStream`)
+Triggered on demand from **Radio & Streams → Online** when the user searches for online tracks. Both hooks execute off the UI thread on background workers:
+```js
+function searchTracks(query) {
+  // query = { keyword, limit }
+  return [
+    {
+      id: "track-123",
+      title: "Sample Track",
+      artist: "Sample Artist",
+      album: "Sample Album",
+      duration: 215,
+      coverUrl: "https://example.org/cover.jpg",
+      streamUrl: "https://example.org/stream.mp3", // optional if resolveTrackStream is provided
+      badge: "Free" // optional subtle UI badge
+    }
+  ];
+}
+
+function resolveTrackStream(track) {
+  // Optional lazy resolver called only when the user clicks Play.
+  // Return { url, lyrics?, coverUrl? } or { error: "Reason..." }.
+  return {
+    url: "https://example.org/stream.mp3",
+    lyrics: "[00:01.00]Optional synced LRC"
+  };
+}
+```
+
 ### Playlist Importer Hook (`importPlaylist`)
 Triggered on demand from **Sidebar → Import Playlist** when the user pastes a URL or playlist identifier. Return `null` if your plugin does not recognize the input; otherwise return `{ name, tracks }` and Opus will fuzzy-match every track strictly against the user's local library:
 

@@ -57,7 +57,13 @@ Window {
             return activeLine.textFont;
         return Fonts.familyFor(primaryText);
     }
-    readonly property string subText: activeLine.translation ? activeLine.translation : ""
+    readonly property string subText: {
+        const roma = AppSettings.showRomajiLyrics && activeLine.romaji ? String(activeLine.romaji) : "";
+        const tr = activeLine.translation ? String(activeLine.translation) : "";
+        if (roma !== "" && tr !== "")
+            return roma + "  ·  " + tr;
+        return roma !== "" ? roma : tr;
+    }
     readonly property string subFont: {
         if (activeLine.translationFont && activeLine.translationFont.length > 0)
             return activeLine.translationFont;

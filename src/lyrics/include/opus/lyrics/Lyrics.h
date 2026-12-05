@@ -19,7 +19,8 @@ struct LyricLine {
     std::int64_t startMs = 0;
     std::int64_t endMs = 0;  ///< 0 when unknown (e.g. unsynced or open-ended final line).
     std::string text;        ///< UTF-8 primary lyric text.
-    std::string translation; ///< Optional translated/romanised line paired by identical timestamp.
+    std::string translation; ///< Optional translated line paired by identical timestamp.
+    std::string romaji;      ///< Optional Hepburn Romaji reading for Japanese sing-along.
     std::vector<LyricWord> words;
     bool isInterlude = false;
 };

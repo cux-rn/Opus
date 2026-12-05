@@ -69,6 +69,7 @@ struct SettingsState {
     QString lyricsStyle = QStringLiteral("immersive");
     double lyricsFontScale = 1.0;
     bool nowPlayingLyricsOpen = true;
+    bool showRomajiLyrics = false;
     QString coverStyle = QStringLiteral("square");
     QVariantList diskCoverStyles;
     QVariantList extensionCoverStyles;
@@ -325,6 +326,7 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.lyricsFontScale =
         std::clamp(settings.value(QStringLiteral("ui/lyricsFontScale"), 1.0).toDouble(), 0.75, 1.50);
     s.nowPlayingLyricsOpen = settings.value(QStringLiteral("ui/nowPlayingLyricsOpen"), true).toBool();
+    s.showRomajiLyrics = settings.value(QStringLiteral("ui/showRomajiLyrics"), false).toBool();
     const QString rawCover =
         settings.value(QStringLiteral("ui/coverStyle"), QStringLiteral("square")).toString().trimmed();
     s.coverStyle = rawCover.isEmpty() ? QStringLiteral("square") : rawCover;
@@ -448,6 +450,7 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.lyricsStyle = QStringLiteral("immersive");
     s.lyricsFontScale = 1.0;
     s.nowPlayingLyricsOpen = true;
+    s.showRomajiLyrics = false;
     s.coverStyle = QStringLiteral("square");
     s.diskCoverStyles.clear();
     s.extensionCoverStyles.clear();
@@ -1219,6 +1222,21 @@ void AppSettings::setNowPlayingLyricsOpen(bool open) {
     settings.setValue(QStringLiteral("ui/nowPlayingLyricsOpen"), open);
     settings.sync();
     emit nowPlayingLyricsOpenChanged();
+}
+
+bool AppSettings::showRomajiLyrics() const {
+    return state().showRomajiLyrics;
+}
+
+void AppSettings::setShowRomajiLyrics(bool show) {
+    if (show == state().showRomajiLyrics) {
+        return;
+    }
+    state().showRomajiLyrics = show;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("ui/showRomajiLyrics"), show);
+    settings.sync();
+    emit lyricsStyleChanged();
 }
 
 QString AppSettings::coverStyle() const {

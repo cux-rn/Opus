@@ -34,6 +34,9 @@ Item {
     property string styleMode: "immersive"
     /// User font scale multiplier in [0.75, 1.50] (default 1.0).
     property real fontScale: 1.0
+    /// Show Japanese Romaji sing-along guide above Japanese lyric lines when available.
+    property bool showRomaji: false
+    onShowRomajiChanged: view.scheduleLayout()
 
     readonly property bool centeredStyle: styleMode === "centered"
     readonly property bool compactStyle: styleMode === "compact"
@@ -188,6 +191,7 @@ Item {
                 required property bool isInterlude
                 readonly property var lineWords: (lineItem.model && lineItem.model.words) ? lineItem.model.words : []
                 readonly property bool hasWords: lineItem.lineWords.length > 0
+                readonly property string lineRomaji: (lineItem.model && lineItem.model.romaji) ? String(lineItem.model.romaji) : ""
 
                 readonly property int distance: lineItem.index - view.activeIndex
                 readonly property int absDistance: Math.abs(distance)
@@ -373,6 +377,22 @@ Item {
                         blurMax: 8
                         blur: Math.min(1.0, lineItem.blurAmount / 5.0)
                         autoPaddingEnabled: false
+                    }
+
+                    Text {
+                        width: parent.width
+                        visible: view.showRomaji && lineItem.lineRomaji.length > 0
+                        text: lineItem.lineRomaji
+                        horizontalAlignment: view.centeredStyle ? Text.AlignHCenter : Text.AlignLeft
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.max(11, Math.round(view.subSize * 0.78))
+                        font.weight: Font.Medium
+                        font.letterSpacing: 0.25
+                        lineHeight: 1.25
+                        wrapMode: Text.WordWrap
+                        textFormat: Text.PlainText
+                        color: Theme.darkPalette.labelSecondary
+                        opacity: lineItem.isActive ? 0.92 : 0.72
                     }
 
                     Flow {

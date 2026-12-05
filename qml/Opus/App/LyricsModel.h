@@ -43,6 +43,7 @@ public:
     enum Role {
         TextRole = Qt::UserRole + 1,
         TranslationRole,
+        RomajiRole,
         TextFontRole,
         TranslationFontRole,
         StartSecondsRole,

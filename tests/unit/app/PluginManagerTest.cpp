@@ -5,8 +5,10 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QEventLoop>
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QTimer>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
@@ -130,6 +132,69 @@ function searchMetadata(q) {
     // Sample plugin installer creates a disabled starter plugin
     EXPECT_TRUE(mgr.installSamplePlugin());
     EXPECT_EQ(mgr.plugins().size(), 3);
+
+    PluginManager::setPluginsDirForTests({});
+}
+
+TEST(PluginManagerTest, SearchesOnlineTracksAsynchronouslyFromEnabledPlugin) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PluginManager::setPluginsDirForTests(tmp.path());
+
+    const QString streamDir = tmp.filePath(QStringLiteral("mock-stream"));
+    ASSERT_TRUE(QDir().mkpath(streamDir));
+    {
+        QFile mf(QDir(streamDir).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"json({
+            "id": "mock-stream",
+            "name": "Mock Stream",
+            "version": "1.0.0",
+            "entry": "main.js",
+            "permissions": []
+        })json");
+    }
+    {
+        QFile js(QDir(streamDir).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(js.open(QIODevice::WriteOnly));
+        js.write(R"js(
+            function searchTracks(q) {
+                return [{
+                    id: "1",
+                    title: q.keyword + " Live",
+                    artist: "Demo Artist",
+                    duration: 195,
+                    streamUrl: "https://example.org/demo.mp3"
+                }];
+            }
+        )js");
+    }
+
+    PluginManager mgr;
+    EXPECT_FALSE(mgr.hasOnlineTrackPlugins());
+    mgr.setPluginEnabled(QStringLiteral("mock-stream"), true);
+    EXPECT_TRUE(mgr.hasOnlineTrackPlugins());
+
+    mgr.searchOnlineTracks(QStringLiteral("Bloom"));
+    EXPECT_TRUE(mgr.onlineTracksSearching());
+
+    QEventLoop loop;
+    QObject::connect(&mgr, &PluginManager::onlineTracksChanged, &loop, [&]() {
+        if (!mgr.onlineTracksSearching()) {
+            loop.quit();
+        }
+    });
+    QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+    if (mgr.onlineTracksSearching()) {
+        loop.exec();
+    }
+
+    EXPECT_FALSE(mgr.onlineTracksSearching());
+    ASSERT_EQ(mgr.onlineTrackResults().size(), 1);
+    const QVariantMap hit = mgr.onlineTrackResults().first().toMap();
+    EXPECT_EQ(hit.value(QStringLiteral("title")).toString(), QStringLiteral("Bloom Live"));
+    EXPECT_EQ(hit.value(QStringLiteral("source")).toString(), QStringLiteral("Mock Stream"));
 
     PluginManager::setPluginsDirForTests({});
 }

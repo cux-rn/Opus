@@ -4,6 +4,7 @@
 #include "Fonts.h"
 #include "UserLibrary.h"
 #include "opus/audio/Tags.h"
+#include "opus/lyrics/JapaneseRomaji.h"
 #include "opus/lyrics/LrcFormatter.h"
 #include "opus/lyrics/LrcParser.h"
 
@@ -57,6 +58,8 @@ QVariant LyricsModel::data(const QModelIndex& index, int role) const {
         return fromUtf8(line.text);
     case TranslationRole:
         return fromUtf8(line.translation);
+    case RomajiRole:
+        return fromUtf8(line.romaji);
     case TextFontRole:
         return design::Fonts::familyForText(fromUtf8(line.text));
     case TranslationFontRole:
@@ -86,6 +89,7 @@ QVariant LyricsModel::data(const QModelIndex& index, int role) const {
 QHash<int, QByteArray> LyricsModel::roleNames() const {
     return {{TextRole, "text"},
             {TranslationRole, "translation"},
+            {RomajiRole, "romaji"},
             {TextFontRole, "textFont"},
             {TranslationFontRole, "translationFont"},
             {StartSecondsRole, "startSeconds"},
@@ -142,6 +146,9 @@ void LyricsModel::loadFromDisk(const QString& trackPath, const QString& customLr
                     source = QStringLiteral("embedded");
                 }
             }
+        }
+        if (!parsed.empty()) {
+            lyrics::populateJapaneseRomaji(parsed);
         }
         if (!self) {
             return;
@@ -223,9 +230,10 @@ bool LyricsModel::saveAndBindLyricsText(const QString& lrcText) {
 
     UserLibrary::setTrackCustomLyricPath(m_trackPath, filePath);
     const QByteArray utf8 = trimmed.toUtf8();
-    applyLyrics(
-        lyrics::parseLyrics(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size()))),
-        QStringLiteral("plugin"));
+    lyrics::Lyrics parsed =
+        lyrics::parseLyrics(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    lyrics::populateJapaneseRomaji(parsed);
+    applyLyrics(std::move(parsed), QStringLiteral("plugin"));
     return hasLyrics();
 }
 
@@ -304,6 +312,7 @@ QVariantMap LyricsModel::lineAt(int row) const {
     }
     return QVariantMap{{QStringLiteral("text"), text},
                        {QStringLiteral("translation"), translation},
+                       {QStringLiteral("romaji"), fromUtf8(line.romaji)},
                        {QStringLiteral("textFont"), design::Fonts::familyForText(text)},
                        {QStringLiteral("translationFont"), design::Fonts::familyForText(translation)},
                        {QStringLiteral("startSeconds"), static_cast<double>(line.startMs) / 1000.0},
@@ -323,9 +332,10 @@ double LyricsModel::lineStartSeconds(int row) const {
 void LyricsModel::loadLrcText(const QString& lrcText) {
     ++m_generation;
     const QByteArray utf8 = lrcText.toUtf8();
-    applyLyrics(
-        lyrics::parseLyrics(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size()))),
-        QStringLiteral("inline"));
+    lyrics::Lyrics parsed =
+        lyrics::parseLyrics(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    lyrics::populateJapaneseRomaji(parsed);
+    applyLyrics(std::move(parsed), QStringLiteral("inline"));
 }
 
 namespace {

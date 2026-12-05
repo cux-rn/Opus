@@ -78,6 +78,9 @@ class AppSettings : public QObject {
     /// Whether the in-app Now Playing lyrics pane is expanded (true) or collapsed (false).
     Q_PROPERTY(bool nowPlayingLyricsOpen READ nowPlayingLyricsOpen WRITE setNowPlayingLyricsOpen NOTIFY
                    nowPlayingLyricsOpenChanged)
+    /// Whether to display generated Japanese Romaji readings alongside Japanese lyric lines for sing-along.
+    Q_PROPERTY(
+        bool showRomajiLyrics READ showRomajiLyrics WRITE setShowRomajiLyrics NOTIFY lyricsStyleChanged)
     /// Active Now Playing cover/visual theme id ("square", "orb", "vinyl", or an extension-registered id).
     Q_PROPERTY(QString coverStyle READ coverStyle WRITE setCoverStyle NOTIFY coverStyleChanged)
     /// Data-driven list of all built-in and extension-registered Now Playing cover/visual themes.
@@ -285,6 +288,8 @@ public:
     void setLyricsFontScale(double scale);
     [[nodiscard]] bool nowPlayingLyricsOpen() const;
     void setNowPlayingLyricsOpen(bool open);
+    [[nodiscard]] bool showRomajiLyrics() const;
+    void setShowRomajiLyrics(bool show);
     [[nodiscard]] QString coverStyle() const;
     void setCoverStyle(const QString& style);
     [[nodiscard]] QVariantList availableCoverStyles() const;

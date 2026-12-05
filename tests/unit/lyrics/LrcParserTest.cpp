@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "opus/lyrics/LrcParser.h"
 
+#include "opus/lyrics/JapaneseRomaji.h"
 #include "opus/lyrics/LrcFormatter.h"
 
 #include <gtest/gtest.h>
@@ -228,6 +229,27 @@ TEST(LrcParser, RejectsBinaryFilesWithNullBytes) {
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
     EXPECT_FALSE(res.has_value());
+}
+
+TEST(LrcParser, MergesBilingualLinesWithinSmallTimestampJitterAndGeneratesJapaneseRomaji) {
+    // 20 ms jitter between Japanese original and Chinese translation must still collapse into one line.
+    const Lyrics parsed =
+        parseLyrics("[00:10.00]さくらのはなびら\n[00:10.02]樱花的花瓣\n[00:15.00]纯中文歌词\n");
+    ASSERT_EQ(parsed.lines.size(), 3u); // interlude + 2 vocal lines
+    EXPECT_EQ(parsed.lines[1].text, "さくらのはなびら");
+    EXPECT_EQ(parsed.lines[1].translation, "樱花的花瓣");
+
+    Lyrics copy = parsed;
+    populateJapaneseRomaji(copy);
+    EXPECT_FALSE(copy.lines[1].romaji.empty());
+    EXPECT_NE(copy.lines[1].romaji.find("sakura"), std::string::npos);
+    // Pure Chinese line (no Kana) must NOT be converted as Japanese.
+    EXPECT_TRUE(copy.lines[2].romaji.empty());
+
+    EXPECT_TRUE(containsJapaneseKana("青い空の向こうへ"));
+    EXPECT_FALSE(containsJapaneseKana("纯中文歌词"));
+    EXPECT_EQ(kanaToRomaji("せんぼんざくら"), "senbonzakura");
+    EXPECT_EQ(kanaToRomaji("ずっと"), "zutto");
 }
 
 } // namespace
