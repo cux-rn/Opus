@@ -170,18 +170,20 @@ Item {
     // Exact 1:1 aspect-ratio half-height for each 2048x320 (6.4:1) hemisphere wrapping pi*R arc length.
     readonly property real ringHalfHeight: (Math.PI * liveRingRadius) / (2.0 * 6.4)
 
-    // Effective real-time duration of the active line (accounts for playbackRate so rapid-fire
-    // sections like 0.35-0.8s chants or Nightcore 2x speed accelerate orbital spin & fades and
-    // give the active lyric generous readable dwell time dead-front-center).
+    // Effective real-time duration of the active line (accounts for playbackRate). Normal songs and
+    // upbeat choruses (>= 1.05 s) remain 100% untouched at floating omega=6.2; only genuinely rapid
+    // burst sections (< 1.05 s, e.g. 0.35-0.9 s chants) ease smoothly onto a brisker yet still
+    // graceful orbital curve so the main lyric settles in front with comfortable dwell time.
     readonly property real activeLineRealDurSec: {
         let effEnd = currentLineEndSec;
         if (effEnd <= currentLineStartSec + 0.05 && nextLineStartSec > currentLineStartSec + 0.05)
             effEnd = nextLineStartSec;
         const rawDur = (effEnd > currentLineStartSec + 0.05) ? (effEnd - currentLineStartSec) : 3.5;
-        return Math.max(0.18, rawDur / Math.max(0.25, playbackRate));
+        return Math.max(0.20, rawDur / Math.max(0.25, playbackRate));
     }
-    // 0.0 = normal ballad/pop (>= 1.8 s), 1.0 = ultra-rapid fire (<= 0.35 s).
-    readonly property real paceUrgency: Math.max(0.0, Math.min(1.0, (1.80 - activeLineRealDurSec) / 1.45))
+    // Smooth ease-in urgency: 0.0 for all lines >= 1.05 s, gently rising to 1.0 around <= 0.30 s.
+    readonly property real rawPaceNorm: Math.max(0.0, Math.min(1.0, (1.05 - activeLineRealDurSec) / 0.75))
+    readonly property real paceUrgency: rawPaceNorm * rawPaceNorm
 
     // Floating zero-gravity pitch & roll (centered symmetrically around user-tuned pitchDeg / rollDeg)
     readonly property real liveSwayTime: isHost ? swayTime : Number(hostRing.swayTime)
@@ -223,8 +225,8 @@ Item {
             const p = Math.max(0.0, Math.min(1.0, rawP));
 
             // Half-sweep angle: normal lines glide +/-34 deg (68 deg arc) at 100% speed;
-            // rapid-fire short lines shrink drift span so punchlines stay centered and legible.
-            const baseSpan = Math.min(0.095, Math.max(0.014, 0.032 * dur));
+            // rapid-fire short lines gently narrow drift so punchlines stay centered yet still flow.
+            const baseSpan = Math.min(0.095, Math.max(0.032, 0.032 * dur));
             const span = Math.min(0.165, baseSpan * speedMul);
             let offset = -dirSign * (1.0 - 2.0 * p) * span;
 
@@ -379,7 +381,7 @@ Item {
         // GOLDEN PATH: The new active lyric is ALREADY waiting on the back hemisphere!
         // Accelerate smoothly in the SAME direction by 180 deg so it emerges seamlessly to front-left
         // and continues gliding rightward across the Beat Orb!
-        const adaptiveSwapDelay = Math.round(Math.max(35, Math.min(380, activeLineRealDurSec * 210)));
+        const adaptiveSwapDelay = Math.round(380 - paceUrgency * 270);
         if (cTxt !== "" && cTxt === getSlotText(backSlot) && cTr === getSlotTrans(backSlot)) {
             activeSlot = backSlot;
             advanceSlotBase(stepTurns);
@@ -457,7 +459,7 @@ Item {
 
     Timer {
         id: backSwapCommitTimer
-        interval: Motion.reduceMotion ? 10 : Math.round(Math.max(20, Math.min(180, root.activeLineRealDurSec * 95)))
+        interval: Motion.reduceMotion ? 10 : Math.round(180 - root.paceUrgency * 120)
         repeat: false
         onTriggered: {
             const backSlot = 1 - root.activeSlot;
@@ -490,10 +492,9 @@ Item {
                 root.currentTurns = desiredTurns;
                 root.turnVelocity = 0.0;
             } else {
-                // Critically damped spring: tracks normal lines at silky omega=6.2 and smoothly
-                // tightens up to omega=18.0 during rapid-fire lyric bursts so each line settles
-                // dead-front-center with generous dwell time.
-                const omega = 6.2 + root.paceUrgency * 11.8;
+                // Critically damped spring: stays at dreamy omega=6.2 for all lines >= 1.05 s, and
+                // gently tightens up to a graceful omega=11.5 on ultra-rapid lyric bursts (< 1.05 s).
+                const omega = 6.2 + root.paceUrgency * 5.3;
                 const x = root.currentTurns - desiredTurns;
                 const exp = Math.exp(-omega * dt);
                 const newX = (x + (root.turnVelocity + omega * x) * dt) * exp;
@@ -507,7 +508,7 @@ Item {
             }
 
             // 3. Smooth per-slot fades & whole-ring entrance/exit presence
-            const fadeBoost = 1.0 + root.paceUrgency * 2.2;
+            const fadeBoost = 1.0 + root.paceUrgency * 0.9;
             const kIn = 1.0 - Math.exp(-dt * 4.2 * fadeBoost);
             const kOut = 1.0 - Math.exp(-dt * 6.5 * fadeBoost);
             const kExpire = 1.0 - Math.exp(-dt * 2.2);

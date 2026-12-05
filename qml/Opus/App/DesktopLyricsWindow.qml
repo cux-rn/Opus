@@ -61,25 +61,25 @@ Window {
         const raw = s1 > s0 + 0.05 ? (s1 - s0) : 3.0;
         return Math.max(0.2, raw / Math.max(0.25, PlaybackController.speed));
     }
-    readonly property bool rapidLinePace: activeLineDurSec < 1.10
+    readonly property bool rapidLinePace: activeLineDurSec < 0.85
 
     ParallelAnimation {
         id: lineTransitionAnim
         NumberAnimation {
             target: win
             property: "lineReveal"
-            from: win.rapidLinePace ? 0.72 : 0.45
+            from: win.rapidLinePace ? 0.65 : 0.45
             to: 1.0
-            duration: win.rapidLinePace ? 70 : Motion.durationShort
+            duration: win.rapidLinePace ? 100 : Motion.durationShort
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Motion.easeStandard
         }
         NumberAnimation {
             target: win
             property: "lineSlideY"
-            from: win.rapidLinePace ? 2.5 : 6.0
+            from: win.rapidLinePace ? 3.5 : 6.0
             to: 0.0
-            duration: win.rapidLinePace ? 70 : Motion.durationShort
+            duration: win.rapidLinePace ? 100 : Motion.durationShort
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Motion.easeStandard
         }

@@ -26,10 +26,6 @@ Item {
     /// Sign of the latest activeIndex jump (+1 moving forward/up, -1 moving backward/down).
     property int scrollDirection: 1
     property int lastJumpSpan: 1
-    property real lastSwitchClockMs: 0
-    property real activeLinePaceMs: 3000
-    readonly property bool ultraRapidPace: view.activeLinePaceMs < 750
-    readonly property bool fastPace: view.activeLinePaceMs < 1350
     property bool awaitingClickSeek: false
     property int pendingClickIndex: -1
     property bool seekBlurHold: false
@@ -113,8 +109,6 @@ Item {
         view.lastActiveIndex = -1;
         view.scrollDirection = 1;
         view.lastJumpSpan = 1;
-        view.lastSwitchClockMs = 0;
-        view.activeLinePaceMs = 3000;
         view.snapNext = true;
         scheduleLayout();
     }
@@ -138,26 +132,6 @@ Item {
         function onModelReset(): void { view.resetTrackState(); }
     }
     onActiveIndexChanged: {
-        const nowMs = Date.now();
-        let lineDurMs = 3000;
-        if (view.activeIndex >= 0 && view.activeIndex < syncedRepeater.count) {
-            const curItem = syncedRepeater.itemAt(view.activeIndex);
-            if (curItem && curItem.endSeconds > curItem.startSeconds + 0.05) {
-                lineDurMs = (curItem.endSeconds - curItem.startSeconds) * 1000.0;
-            } else if (view.activeIndex + 1 < syncedRepeater.count) {
-                const nextItem = syncedRepeater.itemAt(view.activeIndex + 1);
-                if (curItem && nextItem && nextItem.startSeconds > curItem.startSeconds + 0.05)
-                    lineDurMs = (nextItem.startSeconds - curItem.startSeconds) * 1000.0;
-            }
-        }
-        const elapsedMs = view.lastSwitchClockMs > 0 ? (nowMs - view.lastSwitchClockMs) : 3000;
-        view.lastSwitchClockMs = nowMs;
-        // Blend upcoming line duration with actual cadence so rapid-fire sections (e.g. 0.35-0.8s
-        // lines) immediately accelerate transitions and leave maximum dwell time on the active line.
-        view.activeLinePaceMs = (elapsedMs < 1500 && !view.awaitingClickSeek)
-            ? Math.min(lineDurMs, elapsedMs)
-            : lineDurMs;
-
         if (view.lastActiveIndex >= 0 && view.activeIndex !== view.lastActiveIndex) {
             const targetIdx = view.activeIndex >= 0 ? view.activeIndex : 0;
             const delta = targetIdx - view.lastActiveIndex;
@@ -293,11 +267,7 @@ Item {
 
                 Behavior on blurAmount {
                     enabled: lineItem.visible && !Motion.reduceMotion
-                    NumberAnimation {
-                        duration: view.ultraRapidPace ? 75 : (view.fastPace ? 120 : Motion.durationMedium)
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: Motion.easeStandard
-                    }
+                    NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
                 }
 
                 // Gentle 1.6 s breathing cycle, only ticking while this interlude is active.
@@ -352,8 +322,8 @@ Item {
                     // independent): moving UP delays lines below; moving DOWN delays lines above so
                     // leading lines always clear space first and trailing lines never collide.
                     const movingUp = lineItem.wantY < ySpring.value;
-                    const stepMs = view.ultraRapidPace ? 8 : (view.fastPace || view.lastJumpSpan > 2 ? 18 : 45);
-                    const maxSteps = view.ultraRapidPace ? 2 : (view.fastPace || view.lastJumpSpan > 2 ? 4 : 8);
+                    const stepMs = view.lastJumpSpan > 2 ? 22 : 45;
+                    const maxSteps = view.lastJumpSpan > 2 ? 5 : 8;
                     const trailingDist = movingUp ? lineItem.distance : -lineItem.distance;
                     if (!view.effectiveManualScroll && trailingDist > 0) {
                         staggerTimer.interval = stepMs * Math.min(trailingDist, maxSteps);
@@ -366,23 +336,17 @@ Item {
 
                 Behavior on opacity {
                     enabled: lineItem.visible && !Motion.reduceMotion
-                    NumberAnimation {
-                        duration: view.ultraRapidPace ? 75 : (view.fastPace ? 120 : Motion.durationMedium)
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: Motion.easeStandard
-                    }
+                    NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
                 }
 
                 Spring {
                     id: ySpring
-                    spec: (view.effectiveManualScroll || view.ultraRapidPace)
-                        ? Motion.interactive
-                        : (view.fastPace ? Motion.snappy : Motion.lyric)
+                    spec: view.effectiveManualScroll ? Motion.interactive : Motion.lyric
                 }
 
                 Spring {
                     id: scaleSpring
-                    spec: view.ultraRapidPace ? Motion.interactive : (view.fastPace ? Motion.snappy : Motion.lyric)
+                    spec: Motion.lyric
                     animated: !Motion.reduceMotion && lineItem.nearViewport
                     target: lineItem.targetScale
                 }
