@@ -686,6 +686,9 @@ public:
     }
 
     void playQueue(std::vector<QueueItem> items, int start, int generation) {
+        if (m_controller != nullptr && generation < m_controller->latestGeneration()) {
+            return; // Superseded by a newer skip/selection before opening audio.
+        }
         m_items = std::move(items);
         m_generation = generation;
         m_order.reset(static_cast<int>(m_items.size()));
@@ -811,6 +814,42 @@ public:
             if (const auto following = m_order.next(*at)) {
                 playEntry(*following, true);
             }
+        }
+    }
+
+    void drainPendingSteps() {
+        if (m_controller == nullptr) {
+            return;
+        }
+        const int delta = m_controller->takePendingLocalSteps();
+        if (delta == 0) {
+            return;
+        }
+        const auto at = current();
+        if (!at) {
+            return;
+        }
+        if (delta == -1) {
+            previous();
+            return;
+        }
+        int cur = *at;
+        const int steps = std::abs(delta);
+        bool moved = false;
+        for (int i = 0; i < steps; ++i) {
+            const auto nextIdx = delta > 0 ? m_order.next(cur) : m_order.previous(cur);
+            if (!nextIdx) {
+                break;
+            }
+            cur = *nextIdx;
+            moved = true;
+        }
+        if (moved) {
+            playEntry(cur, true);
+        } else if (delta < 0) {
+            const double cueStart = m_items[static_cast<std::size_t>(*at)].cueStart;
+            m_player->seek(cueStart);
+            publish();
         }
     }
 
@@ -3876,8 +3915,27 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
     items.push_back({cleanedUrl, 0.0, -1.0});
 
     const int generation = ++m_generation;
+    m_pendingLocalSteps.store(0, std::memory_order_release);
     const QString proxy = proxyUrl.trimmed();
     m_streamHttpProxyUrl = proxy;
+
+    // Immediately commit the new online track's metadata (title, artist, cover) to UI state so
+    // artwork and labels stay 100% in lockstep while FFmpeg opens the remote stream.
+    m_state.generation = generation;
+    m_state.index = 0;
+    m_state.position = 0.0;
+    m_state.duration = std::max(0.0, durationSec);
+    m_state.error.clear();
+    m_state.liveStreamTitle.clear();
+    m_trackWaveform.clear();
+    clearLoop();
+    updateCoverAccentAsync();
+    updateTrackWaveformAsync();
+    emit trackWaveformChanged();
+    emit trackChanged();
+    emit stateChanged();
+    emit upNextChanged();
+
     QMetaObject::invokeMethod(
         m_engine,
         [e = m_engine, items = std::move(items), generation, proxy]() mutable {
@@ -4338,29 +4396,25 @@ void PlaybackController::stopIfPlayingPath(const QString& path) {
 }
 
 void PlaybackController::next() {
-    const Track* cur = current();
-    if (m_onlineQueueActive && m_queue.size() == 1 && cur != nullptr &&
-        (cur->path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
-         cur->path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))) {
+    if (m_onlineQueueActive) {
         emit onlineNextRequested();
         return;
     }
-    QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->next(); }, Qt::QueuedConnection);
+    m_pendingLocalSteps.fetch_add(1, std::memory_order_acq_rel);
+    QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->drainPendingSteps(); }, Qt::QueuedConnection);
 }
 
 void PlaybackController::previous() {
-    const Track* cur = current();
-    if (m_onlineQueueActive && m_queue.size() == 1 && cur != nullptr &&
-        (cur->path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
-         cur->path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))) {
-        if (m_state.position > 4.0) {
+    if (m_onlineQueueActive) {
+        if (hasTrack() && m_state.position > 4.0) {
             seek(0.0);
             return;
         }
         emit onlinePreviousRequested();
         return;
     }
-    QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->previous(); }, Qt::QueuedConnection);
+    m_pendingLocalSteps.fetch_sub(1, std::memory_order_acq_rel);
+    QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->drainPendingSteps(); }, Qt::QueuedConnection);
 }
 
 void PlaybackController::seek(double seconds) {

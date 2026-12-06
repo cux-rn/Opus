@@ -7,10 +7,12 @@
 #include <QtCore/QSet>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
+#include <QtCore/QThreadPool>
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -86,6 +88,10 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool activeCloudPlaylistEditable READ activeCloudPlaylistEditable NOTIFY accountPlaylistTracksChanged)
     /// Metadata of the currently streaming online plugin track (`{ pluginId, id, title, artist, ... }`), empty for local files.
     Q_PROPERTY(QVariantMap activeOnlineTrack READ activeOnlineTrack NOTIFY activeOnlineTrackChanged)
+    /// Upcoming tracks in the active cloud/online playback queue (formatted for QueuePanel).
+    Q_PROPERTY(QVariantList onlineUpNext READ onlineUpNext NOTIFY onlineQueueChanged)
+    Q_PROPERTY(double onlineUpNextDurationSeconds READ onlineUpNextDurationSeconds NOTIFY onlineQueueChanged)
+    Q_PROPERTY(int onlineQueueCount READ onlineQueueCount NOTIFY onlineQueueChanged)
     /// Monotonically incremented whenever cloud liked track IDs update so QML heart icons reactively refresh.
     Q_PROPERTY(int cloudLikesVersion READ cloudLikesVersion NOTIFY cloudLikesChanged)
     Q_PROPERTY(bool cloudActionRunning READ cloudActionRunning NOTIFY cloudActionChanged)
@@ -158,6 +164,9 @@ public:
     [[nodiscard]] QString activeCloudPlaylistPluginId() const { return m_activeCloudPlaylistPluginId; }
     [[nodiscard]] bool activeCloudPlaylistEditable() const { return m_activeCloudPlaylistEditable; }
     [[nodiscard]] QVariantMap activeOnlineTrack() const { return m_activeOnlineTrack; }
+    [[nodiscard]] QVariantList onlineUpNext() const;
+    [[nodiscard]] double onlineUpNextDurationSeconds() const;
+    [[nodiscard]] int onlineQueueCount() const { return static_cast<int>(m_onlineQueue.size()); }
     [[nodiscard]] int cloudLikesVersion() const { return m_cloudLikesVersion; }
     [[nodiscard]] bool cloudActionRunning() const { return m_cloudActionRunning; }
     [[nodiscard]] bool cloudActionOk() const { return m_cloudActionOk; }
@@ -226,6 +235,18 @@ public:
                                          opus::ui::PlaybackController* playback,
                                          opus::ui::LyricsModel* lyrics = nullptr,
                                          const QString& proxyUrl = {});
+    /// Jumps immediately to entry `index` in the active online/cloud playback queue.
+    Q_INVOKABLE void playOnlineQueueIndex(int index);
+    /// Removes entry `index` from the active online/cloud playback queue.
+    Q_INVOKABLE void removeOnlineQueueIndex(int index);
+    /// Moves entry `index` by `delta` positions in the active online/cloud playback queue.
+    Q_INVOKABLE void moveOnlineQueueEntry(int index, int delta);
+    /// Shuffles upcoming tracks after the currently playing entry in the online queue.
+    Q_INVOKABLE void shuffleOnlineUpNext();
+    /// Reverses upcoming tracks after the currently playing entry in the online queue.
+    Q_INVOKABLE void reverseOnlineUpNext();
+    /// Clears all upcoming tracks after the currently playing entry in the online queue.
+    Q_INVOKABLE void clearOnlineQueue();
     /// Returns the existing downloaded local file path in `Music/Opus Downloads/` if already saved, or "".
     Q_INVOKABLE [[nodiscard]] QString findDownloadedTrackPath(const QString& title,
                                                               const QString& artist) const;
@@ -286,6 +307,7 @@ signals:
     void accountPlaylistsChanged();
     void accountPlaylistTracksChanged();
     void activeOnlineTrackChanged();
+    void onlineQueueChanged();
     void cloudLikesChanged();
     void cloudActionChanged();
 
@@ -355,6 +377,9 @@ private:
     int m_onlineQueueIndex = -1;
     QPointer<LyricsModel> m_onlineQueueLyrics;
     QString m_onlineQueueProxy;
+    std::shared_ptr<std::atomic_bool> m_onlineResolveCancel;
+    int m_onlineAutoSkipStreak = 0;
+    QThreadPool m_resolvePool;
 
     std::uint64_t m_accountPlaylistsGen = 0;
     std::uint64_t m_accountPlaylistTracksGen = 0;

@@ -168,7 +168,8 @@ public:
     PluginHostBridge(QString pluginId, QSet<QString> permissions, QString storagePath,
                      QPointer<PlaybackController> playback, QPointer<LibraryModel> library,
                      QPointer<AppSettings> settings, QObject* parent = nullptr, QString proxyUrlOverride = {},
-                     int httpTimeoutMs = kHttpTimeoutMs)
+                     int httpTimeoutMs = kHttpTimeoutMs,
+                     std::shared_ptr<std::atomic_bool> cancelFlag = nullptr)
         : QObject(parent)
         , m_pluginId(std::move(pluginId))
         , m_permissions(std::move(permissions))
@@ -177,7 +178,8 @@ public:
         , m_library(std::move(library))
         , m_settings(std::move(settings))
         , m_proxyUrlOverride(std::move(proxyUrlOverride))
-        , m_httpTimeoutMs(httpTimeoutMs) {}
+        , m_httpTimeoutMs(httpTimeoutMs)
+        , m_cancelFlag(std::move(cancelFlag)) {}
 
     Q_INVOKABLE [[nodiscard]] bool hasPermission(const QString& perm) const {
         return m_permissions.contains(perm);
@@ -292,6 +294,12 @@ public:
                 req.setRawHeader(k, v);
             }
         }
+        if (m_cancelFlag && m_cancelFlag->load(std::memory_order_acquire)) {
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("status"), 0},
+                    {QStringLiteral("body"), QString()},
+                    {QStringLiteral("error"), QStringLiteral("cancelled")}};
+        }
         const QString upperMethod = method.trimmed().toUpper();
         QNetworkReply* reply =
             (upperMethod == QLatin1String("POST")) ? nam.post(req, bodyStr.toUtf8()) : nam.get(req);
@@ -300,10 +308,21 @@ public:
         timeoutTimer.setSingleShot(true);
         QObject::connect(&timeoutTimer, &QTimer::timeout, reply, &QNetworkReply::abort);
         QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+        QTimer cancelPollTimer;
+        if (m_cancelFlag) {
+            cancelPollTimer.setInterval(40);
+            QObject::connect(&cancelPollTimer, &QTimer::timeout, reply, [this, reply]() {
+                if (m_cancelFlag && m_cancelFlag->load(std::memory_order_acquire)) {
+                    reply->abort();
+                }
+            });
+            cancelPollTimer.start();
+        }
         timeoutTimer.start(m_httpTimeoutMs + 500);
         if (!reply->isFinished()) {
             loop.exec();
         }
+        cancelPollTimer.stop();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool ok = reply->error() == QNetworkReply::NoError;
         const QString err = ok ? QString() : reply->errorString();
@@ -364,17 +383,23 @@ private:
     QPointer<AppSettings> m_settings;
     QString m_proxyUrlOverride;
     int m_httpTimeoutMs = kHttpTimeoutMs;
+    std::shared_ptr<std::atomic_bool> m_cancelFlag;
 };
 
 } // namespace
 
 PluginManager::PluginManager(QObject* parent)
     : QObject(parent) {
+    m_resolvePool.setMaxThreadCount(4);
     loadEnabledSet();
     reloadPlugins();
 }
 
 PluginManager::~PluginManager() {
+    if (m_onlineResolveCancel) {
+        m_onlineResolveCancel->store(true, std::memory_order_release);
+    }
+    m_resolvePool.waitForDone(1500);
     unloadAllRuntimes();
 }
 
@@ -440,12 +465,18 @@ void PluginManager::attachHost(PlaybackController* playback, LibraryModel* libra
             const QString path = m_playback->currentPath();
             if (!path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
                 !path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
-                m_onlineQueue.clear();
-                m_onlineQueueIndex = -1;
-                m_playback->setOnlineQueueActive(false);
-                if (!m_activeOnlineTrack.isEmpty()) {
-                    m_activeOnlineTrack.clear();
-                    emit activeOnlineTrackChanged();
+                if (!m_onlineTrackResolving) {
+                    const bool hadQueue = !m_onlineQueue.isEmpty();
+                    m_onlineQueue.clear();
+                    m_onlineQueueIndex = -1;
+                    m_playback->setOnlineQueueActive(false);
+                    if (hadQueue) {
+                        emit onlineQueueChanged();
+                    }
+                    if (!m_activeOnlineTrack.isEmpty()) {
+                        m_activeOnlineTrack.clear();
+                        emit activeOnlineTrackChanged();
+                    }
                 }
             }
             notifyTrackChanged({{QStringLiteral("title"), m_playback->title()},
@@ -1340,6 +1371,13 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
 
     ++m_onlineResolveGen;
     const std::uint64_t gen = m_onlineResolveGen;
+    if (m_onlineResolveCancel) {
+        m_onlineResolveCancel->store(true, std::memory_order_release);
+    }
+    auto cancelFlag = std::make_shared<std::atomic_bool>(false);
+    m_onlineResolveCancel = cancelFlag;
+    m_activeOnlineTrack = track;
+    emit activeOnlineTrackChanged();
     m_onlineTrackResolving = true;
     m_onlineTracksError.clear();
     emit onlineTracksChanged();
@@ -1356,9 +1394,12 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
     const QPointer<PlaybackController> pbPtr(playback);
     const QPointer<LyricsModel> lmPtr(lyrics);
 
-    QThreadPool::globalInstance()->start([self, gen, id, scriptPath, scriptSource, perms, storagePath,
-                                          effProxy, track, title, artist, album, coverUrl, durationSec,
-                                          directUrl, directBpm, pbPtr, lmPtr, startStream] {
+    m_resolvePool.start([self, gen, cancelFlag, id, scriptPath, scriptSource, perms, storagePath,
+                         effProxy, track, title, artist, album, coverUrl, durationSec,
+                         directUrl, directBpm, pbPtr, lmPtr, startStream] {
+        if (cancelFlag->load(std::memory_order_acquire)) {
+            return;
+        }
         QString resolvedUrl = directUrl;
         QString resolvedCover = coverUrl;
         QString resolvedLyrics;
@@ -1367,10 +1408,10 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
         {
             QJSEngine engine;
             auto* bridge = new PluginHostBridge(id, perms, storagePath, nullptr, nullptr, nullptr, &engine,
-                                                effProxy, kWorkerHttpTimeoutMs);
+                                                effProxy, kWorkerHttpTimeoutMs, cancelFlag);
             engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
             const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
-            if (!evalRes.isError()) {
+            if (!evalRes.isError() && !cancelFlag->load(std::memory_order_acquire)) {
                 QJSValue fn = engine.globalObject().property(QStringLiteral("resolveTrackStream"));
                 if (fn.isCallable()) {
                     const QJSValue res = fn.call({engine.toScriptValue(track)});
@@ -1396,7 +1437,7 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
                 }
             }
         }
-        if (!self) {
+        if (!self || cancelFlag->load(std::memory_order_acquire)) {
             return;
         }
         QMetaObject::invokeMethod(
@@ -1408,6 +1449,7 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
                 }
                 self->m_onlineTrackResolving = false;
                 if (!resolvedUrl.isEmpty() && pbPtr) {
+                    self->m_onlineAutoSkipStreak = 0;
                     self->m_onlineTracksError.clear();
                     startStream(pbPtr.data(), lmPtr.data(), resolvedUrl, title, artist, album, resolvedCover,
                                 durationSec, effProxy, resolvedLyrics, resolvedBpm);
@@ -1432,16 +1474,119 @@ void PluginManager::playOnlineTrackList(const QVariantList& tracks, int startInd
     m_onlineQueueIndex = idx;
     m_onlineQueueLyrics = lyrics;
     m_onlineQueueProxy = proxyUrl;
+    m_onlineAutoSkipStreak = 0;
+    playback->setOnlineQueueActive(true);
+    emit onlineQueueChanged();
     playOnlineTrackResult(tracks.at(idx).toMap(), playback, lyrics, proxyUrl);
+}
+
+QVariantList PluginManager::onlineUpNext() const {
+    QVariantList out;
+    if (m_onlineQueue.isEmpty() || m_onlineQueueIndex < 0) {
+        return out;
+    }
+    const int n = static_cast<int>(m_onlineQueue.size());
+    out.reserve(std::max(0, n - m_onlineQueueIndex - 1));
+    for (int i = m_onlineQueueIndex + 1; i < n; ++i) {
+        const QVariantMap t = m_onlineQueue.at(i).toMap();
+        out.append(QVariantMap{
+            {QStringLiteral("entry"), i},
+            {QStringLiteral("title"), t.value(QStringLiteral("title")).toString()},
+            {QStringLiteral("titleFont"), QString()},
+            {QStringLiteral("artist"), t.value(QStringLiteral("artist")).toString()},
+            {QStringLiteral("artistFont"), QString()},
+            {QStringLiteral("artwork"), QUrl(t.value(QStringLiteral("coverUrl")).toString())},
+            {QStringLiteral("duration"), t.value(QStringLiteral("duration"), 0.0).toDouble()},
+        });
+    }
+    return out;
+}
+
+double PluginManager::onlineUpNextDurationSeconds() const {
+    double total = 0.0;
+    if (m_onlineQueue.isEmpty() || m_onlineQueueIndex < 0) {
+        return total;
+    }
+    for (int i = m_onlineQueueIndex + 1; i < m_onlineQueue.size(); ++i) {
+        total += std::max(0.0, m_onlineQueue.at(i).toMap().value(QStringLiteral("duration"), 0.0).toDouble());
+    }
+    return total;
+}
+
+void PluginManager::playOnlineQueueIndex(int index) {
+    if (!m_playback || index < 0 || index >= m_onlineQueue.size()) {
+        return;
+    }
+    m_onlineQueueIndex = index;
+    m_onlineAutoSkipStreak = 0;
+    m_playback->setOnlineQueueActive(true);
+    emit onlineQueueChanged();
+    playOnlineTrackResult(m_onlineQueue.at(index).toMap(), m_playback.data(), m_onlineQueueLyrics.data(),
+                          m_onlineQueueProxy);
+}
+
+void PluginManager::removeOnlineQueueIndex(int index) {
+    if (index < 0 || index >= m_onlineQueue.size() || index == m_onlineQueueIndex) {
+        return;
+    }
+    m_onlineQueue.removeAt(index);
+    if (index < m_onlineQueueIndex) {
+        --m_onlineQueueIndex;
+    }
+    emit onlineQueueChanged();
+}
+
+void PluginManager::moveOnlineQueueEntry(int index, int delta) {
+    if (delta == 0 || index <= m_onlineQueueIndex || index >= m_onlineQueue.size()) {
+        return;
+    }
+    const int target =
+        std::clamp(index + delta, m_onlineQueueIndex + 1, static_cast<int>(m_onlineQueue.size()) - 1);
+    if (target == index) {
+        return;
+    }
+    m_onlineQueue.move(index, target);
+    emit onlineQueueChanged();
+}
+
+void PluginManager::shuffleOnlineUpNext() {
+    const int start = m_onlineQueueIndex + 1;
+    const int n = static_cast<int>(m_onlineQueue.size());
+    if (start < 0 || n - start < 2) {
+        return;
+    }
+    for (int i = n - 1; i > start; --i) {
+        const int j = start + static_cast<int>(QRandomGenerator::global()->bounded(i - start + 1));
+        if (i != j) {
+            m_onlineQueue.swapItemsAt(i, j);
+        }
+    }
+    emit onlineQueueChanged();
+}
+
+void PluginManager::reverseOnlineUpNext() {
+    const int start = m_onlineQueueIndex + 1;
+    const int n = static_cast<int>(m_onlineQueue.size());
+    if (start < 0 || n - start < 2) {
+        return;
+    }
+    for (int l = start, r = n - 1; l < r; ++l, --r) {
+        m_onlineQueue.swapItemsAt(l, r);
+    }
+    emit onlineQueueChanged();
+}
+
+void PluginManager::clearOnlineQueue() {
+    const int start = m_onlineQueueIndex + 1;
+    if (start < 0 || start >= m_onlineQueue.size()) {
+        return;
+    }
+    m_onlineQueue.resize(start);
+    emit onlineQueueChanged();
 }
 
 void PluginManager::advanceOnlineQueue(int delta, bool fromAutoEnd) {
     if (!m_playback || m_onlineQueue.isEmpty() || m_onlineQueueIndex < 0) {
-        return;
-    }
-    const QString curPath = m_playback->currentPath();
-    if (!curPath.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
-        !curPath.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
         return;
     }
     const int n = static_cast<int>(m_onlineQueue.size());
@@ -1472,6 +1617,8 @@ void PluginManager::advanceOnlineQueue(int delta, bool fromAutoEnd) {
         }
     }
     m_onlineQueueIndex = nextIdx;
+    m_playback->setOnlineQueueActive(true);
+    emit onlineQueueChanged();
     playOnlineTrackResult(m_onlineQueue.at(nextIdx).toMap(), m_playback.data(), m_onlineQueueLyrics.data(),
                           m_onlineQueueProxy);
 }

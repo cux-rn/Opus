@@ -548,6 +548,12 @@ public:
                                      const QString& album = {});
     /// Marks whether an external online playlist/search queue owns Next/Previous navigation.
     void setOnlineQueueActive(bool active) { m_onlineQueueActive = active; }
+    [[nodiscard]] int latestGeneration() const noexcept {
+        return m_generation.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] int takePendingLocalSteps() noexcept {
+        return m_pendingLocalSteps.exchange(0, std::memory_order_acq_rel);
+    }
     /// Extracts the 96-bar waveform scrubber for the active track from a freshly downloaded local file.
     Q_INVOKABLE void loadWaveformFromLocalFile(const QString& localPath);
     /// Synchronously stops playback and releases the audio file handle if `path` is currently open
@@ -828,7 +834,8 @@ private:
     QString m_abxMode = QStringLiteral("stretch");
     QString m_abxChoice = QStringLiteral("X");
     bool m_abxOverrideActive = false;
-    int m_generation = 0;               ///< Bumped for every new queue; stale snapshots are dropped.
+    std::atomic_int m_generation{0};         ///< Bumped for every new queue; stale snapshots & opens are dropped.
+    std::atomic_int m_pendingLocalSteps{0};  ///< Coalesces rapid local Next/Prev clicks so skipping never stalls.
     std::uint64_t m_pendingSeekSeq = 0; ///< Latest UI seek request; suppresses stale pre-seek snapshots.
     std::uint64_t m_uiClockSeq = 0; ///< Monotonic UI-side clock tag (bit 63 set, never collides with engine).
 };

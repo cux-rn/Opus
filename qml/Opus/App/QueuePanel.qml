@@ -14,6 +14,7 @@ Item {
     property bool savedFlash: false
     property bool queueBpmDesc: false
     property string queueActionFlash: ""
+    readonly property bool onlineQueueMode: PluginManager.onlineQueueCount > 0
 
     Timer {
         id: savedReset
@@ -115,7 +116,7 @@ Item {
                     Button {
                         id: saveQueueBtn
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: PlaybackController.hasTrack && !panel.savingPlaylist
+                        visible: PlaybackController.hasTrack && !panel.savingPlaylist && !panel.onlineQueueMode
                         variant: "plain"
                         text: panel.savedFlash ? qsTr("Saved") : qsTr("Save as Playlist")
                         onClicked: {
@@ -217,7 +218,9 @@ Item {
                     const count = list.count;
                     if (count <= 0)
                         return base;
-                    const secs = Math.round(PlaybackController.upNextDurationSeconds);
+                    const secs = Math.round(panel.onlineQueueMode
+                        ? PluginManager.onlineUpNextDurationSeconds
+                        : PlaybackController.upNextDurationSeconds);
                     let durText = "";
                     if (secs >= 3600) {
                         const h = Math.floor(secs / 3600);
@@ -251,13 +254,17 @@ Item {
                     text: qsTr("Shuffle Next")
                     Accessible.name: qsTr("Shuffle upcoming queue tracks")
                     onClicked: {
-                        PlaybackController.shuffleUpNext();
+                        if (panel.onlineQueueMode)
+                            PluginManager.shuffleOnlineUpNext();
+                        else
+                            PlaybackController.shuffleUpNext();
                         panel.queueActionFlash = qsTr("Shuffled");
                         queueActionReset.restart();
                     }
                 }
 
                 Button {
+                    visible: !panel.onlineQueueMode
                     variant: "secondary"
                     text: panel.queueBpmDesc ? qsTr("BPM ↓") : qsTr("BPM ↑")
                     Accessible.name: qsTr("Sort upcoming queue tracks by BPM")
@@ -274,13 +281,17 @@ Item {
                     text: qsTr("Reverse")
                     Accessible.name: qsTr("Reverse upcoming queue order")
                     onClicked: {
-                        PlaybackController.reverseUpNext();
+                        if (panel.onlineQueueMode)
+                            PluginManager.reverseOnlineUpNext();
+                        else
+                            PlaybackController.reverseUpNext();
                         panel.queueActionFlash = qsTr("Reversed");
                         queueActionReset.restart();
                     }
                 }
 
                 Button {
+                    visible: !panel.onlineQueueMode
                     variant: "secondary"
                     text: qsTr("Spread")
                     Accessible.name: qsTr("Spread consecutive same-artist tracks apart in Up Next")
@@ -292,6 +303,7 @@ Item {
                 }
 
                 Button {
+                    visible: !panel.onlineQueueMode
                     variant: "secondary"
                     text: qsTr("Dedup")
                     Accessible.name: qsTr("Remove duplicate tracks from upcoming queue")
@@ -303,6 +315,7 @@ Item {
                 }
 
                 Button {
+                    visible: !panel.onlineQueueMode
                     variant: "secondary"
                     text: qsTr("Copy List")
                     Accessible.name: qsTr("Copy queue tracklist as Markdown")
@@ -318,7 +331,10 @@ Item {
                     text: qsTr("Clear")
                     Accessible.name: qsTr("Clear upcoming queue")
                     onClicked: {
-                        PlaybackController.clearUpNext();
+                        if (panel.onlineQueueMode)
+                            PluginManager.clearOnlineQueue();
+                        else
+                            PlaybackController.clearUpNext();
                         panel.queueActionFlash = qsTr("Cleared");
                         queueActionReset.restart();
                     }
@@ -352,7 +368,7 @@ Item {
             anchors.rightMargin: Theme.spacing.s4
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Theme.spacing.s8
-            model: PlaybackController.upNext
+            model: panel.onlineQueueMode ? PluginManager.onlineUpNext : PlaybackController.upNext
 
             function updateDragTarget(pointerYInList: real): void {
                 dragPointerY = Math.max(0, Math.min(height, pointerYInList));
@@ -371,7 +387,10 @@ Item {
                 dragTitle = "";
                 dragArtist = "";
                 if (commit && from >= 0 && to >= 0 && from !== to && entry >= 0) {
-                    PlaybackController.moveQueueEntry(entry, to - from);
+                    if (panel.onlineQueueMode)
+                        PluginManager.moveOnlineQueueEntry(entry, to - from);
+                    else
+                        PlaybackController.moveQueueEntry(entry, to - from);
                 }
             }
 
@@ -468,7 +487,12 @@ Item {
                 artwork: modelData.artwork
                 opacity: (list.reordering && list.dragSourceIndex === queueRow.index) ? 0.35 : 1.0
                 duration: queueRow.hovered ? 0 : (modelData.duration || 0)
-                onClicked: PlaybackController.playQueueEntry(modelData.entry)
+                onClicked: {
+                    if (panel.onlineQueueMode)
+                        PluginManager.playOnlineQueueIndex(modelData.entry);
+                    else
+                        PlaybackController.playQueueEntry(modelData.entry);
+                }
 
                 Row {
                     anchors.right: parent.right
@@ -525,7 +549,12 @@ Item {
                         iconColor: Theme.color.labelSecondary
                         visible: queueRow.index > 0
                         accessibleName: qsTr("Move up")
-                        onClicked: PlaybackController.moveQueueEntry(queueRow.modelData.entry, -1)
+                        onClicked: {
+                            if (panel.onlineQueueMode)
+                                PluginManager.moveOnlineQueueEntry(queueRow.modelData.entry, -1);
+                            else
+                                PlaybackController.moveQueueEntry(queueRow.modelData.entry, -1);
+                        }
                     }
                     IconButton {
                         width: 24
@@ -535,7 +564,12 @@ Item {
                         iconColor: Theme.color.labelSecondary
                         visible: queueRow.index + 1 < list.count
                         accessibleName: qsTr("Move down")
-                        onClicked: PlaybackController.moveQueueEntry(queueRow.modelData.entry, 1)
+                        onClicked: {
+                            if (panel.onlineQueueMode)
+                                PluginManager.moveOnlineQueueEntry(queueRow.modelData.entry, 1);
+                            else
+                                PlaybackController.moveQueueEntry(queueRow.modelData.entry, 1);
+                        }
                     }
                     IconButton {
                         width: 24
@@ -544,7 +578,12 @@ Item {
                         iconName: "close"
                         iconColor: Theme.color.labelTertiary
                         accessibleName: qsTr("Remove from Up Next")
-                        onClicked: PlaybackController.removeQueueEntry(queueRow.modelData.entry)
+                        onClicked: {
+                            if (panel.onlineQueueMode)
+                                PluginManager.removeOnlineQueueIndex(queueRow.modelData.entry);
+                            else
+                                PlaybackController.removeQueueEntry(queueRow.modelData.entry);
+                        }
                     }
                 }
             }

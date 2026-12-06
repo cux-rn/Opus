@@ -319,6 +319,8 @@ Item {
             if (!AppSettings.onlineAutoFetchLyrics && !AppSettings.onlineAutoFetchCover)
                 return;
             const path = PlaybackController.currentPath;
+            if (path.startsWith("http://") || path.startsWith("https://"))
+                return;
             const meta = LibraryModel.entryMetadata(path);
             OnlineEnrichmentClient.maybeAutoFetchForTrack(
                 path,

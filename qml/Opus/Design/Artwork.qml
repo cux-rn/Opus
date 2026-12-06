@@ -92,15 +92,21 @@ Item {
         // while the standby Image decodes the new cover, eliminating any 1-frame blank flicker.
         crossfadeAnim.stop();
         simpleFadeAnim.stop();
-        if (art.hasReadyBuffer && cur.status === Image.Ready) {
+        crossfadeAnim.outgoing = null;
+        if (art.hasReadyBuffer && cur.status === Image.Ready && cur.source.toString() === art.committedUrl) {
             cur.opacity = 1.0;
+        } else {
+            cur.opacity = 0.0;
         }
         const nextBuf = standbyImg();
         nextBuf.z = 2;
         cur.z = 1;
         nextBuf.opacity = 0;
-        nextBuf.source = next;
-        if (nextBuf.status === Image.Ready) {
+        // Clear first if assigning a brand-new URL so a previously cached Image never flashes stale.
+        if (nextBuf.source.toString() !== next) {
+            nextBuf.source = next;
+        }
+        if (nextBuf.status === Image.Ready && nextBuf.source.toString() === next) {
             art.commitStandby();
         }
     }
@@ -138,6 +144,10 @@ Item {
         if (!art.crossfade) {
             if (!isA)
                 return;
+            if (buf.source.toString() !== art.resolvedUrl) {
+                buf.opacity = 0.0;
+                return;
+            }
             if (buf.status === Image.Ready) {
                 art.committedUrl = buf.source.toString();
                 art.hasReadyBuffer = true;
@@ -156,7 +166,13 @@ Item {
         }
 
         if (isA === art.activeIsA) {
-            if (buf.status === Image.Ready && buf.source.toString() === art.resolvedUrl) {
+            if (buf.source.toString() !== art.resolvedUrl) {
+                if (buf.status === Image.Error || buf.status === Image.Null) {
+                    buf.opacity = 0.0;
+                }
+                return;
+            }
+            if (buf.status === Image.Ready) {
                 art.committedUrl = buf.source.toString();
                 art.hasReadyBuffer = true;
                 if (Motion.reduceMotion) {
