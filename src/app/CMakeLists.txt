@@ -37,6 +37,7 @@ target_link_libraries(Opus PRIVATE
     opus_uiplugin
     opus_design
     opus_designplugin
+    Qt6::Network
     Qt6::Quick)
 
 qt_add_resources(Opus "fonts"

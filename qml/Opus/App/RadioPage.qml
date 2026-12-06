@@ -1711,7 +1711,7 @@ Item {
                                 anchors.right: parent.right
                                 anchors.rightMargin: Theme.spacing.s12
                                 anchors.verticalCenter: parent.verticalCenter
-                                spacing: Theme.spacing.s6
+                                spacing: Theme.spacing.s8
 
                                 IconButton {
                                     visible: onlineRow.canCloudLike
@@ -1895,7 +1895,7 @@ Item {
                                     Label {
                                         width: parent.width
                                         text: String(cloudPlCard.modelData.name ?? "")
-                                        textStyle: Theme.typography.bodyStrong
+                                        textStyle: Theme.typography.headline
                                         elide: Text.ElideRight
                                     }
 
@@ -1957,7 +1957,7 @@ Item {
                                 Label {
                                     width: parent.width
                                     text: PluginManager.activeCloudPlaylistName
-                                    textStyle: Theme.typography.bodyStrong
+                                    textStyle: Theme.typography.headline
                                     elide: Text.ElideRight
                                 }
 
@@ -2088,7 +2088,7 @@ Item {
                                     anchors.right: parent.right
                                     anchors.rightMargin: Theme.spacing.s12
                                     anchors.verticalCenter: parent.verticalCenter
-                                    spacing: Theme.spacing.s6
+                                    spacing: Theme.spacing.s8
 
                                     IconButton {
                                         visible: plTrackRow.canCloudLike
@@ -2190,7 +2190,7 @@ Item {
             width: Math.min(440, parent.width - 48)
             height: Math.min(500, parent.height - 96)
             radius: Theme.radius.r16
-            color: Theme.color.surfaceElevated
+            color: Theme.color.surfaceRaised
             border.width: 1
             border.color: Theme.color.separator
 
@@ -2268,12 +2268,12 @@ Item {
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
 
-                    WheelScroller { target: collectPlFlick }
+                    WheelScroller { flickable: collectPlFlick }
 
                     Column {
                         id: collectPlCol
                         width: parent.width
-                        spacing: Theme.spacing.s6
+                        spacing: Theme.spacing.s8
 
                         Repeater {
                             model: cloudCollectModal.targetPlaylists
@@ -2299,9 +2299,9 @@ Item {
 
                                 Column {
                                     anchors.left: collectPlCov.right
-                                    anchors.leftMargin: Theme.spacing.s10
+                                    anchors.leftMargin: Theme.spacing.s12
                                     anchors.right: collectPlFavIcon.visible ? collectPlFavIcon.left : parent.right
-                                    anchors.rightMargin: Theme.spacing.s10
+                                    anchors.rightMargin: Theme.spacing.s12
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 1
 

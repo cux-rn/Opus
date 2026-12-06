@@ -6862,12 +6862,12 @@ Item {
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
 
-                        WheelScroller { target: npCollectFlick }
+                        WheelScroller { flickable: npCollectFlick }
 
                         Column {
                             id: npCollectCol
                             width: parent.width
-                            spacing: Theme.spacing.s6
+                            spacing: Theme.spacing.s8
 
                             Repeater {
                                 model: npCloudCollectModal.targetPlaylists
@@ -6894,9 +6894,9 @@ Item {
 
                                     Column {
                                         anchors.left: npCollectCov.right
-                                        anchors.leftMargin: Theme.spacing.s10
+                                        anchors.leftMargin: Theme.spacing.s12
                                         anchors.right: npCollectFav.visible ? npCollectFav.left : parent.right
-                                        anchors.rightMargin: Theme.spacing.s10
+                                        anchors.rightMargin: Theme.spacing.s12
                                         anchors.verticalCenter: parent.verticalCenter
                                         spacing: 1
 

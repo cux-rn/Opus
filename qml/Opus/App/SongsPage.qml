@@ -2207,7 +2207,7 @@ Item {
                 Label {
                     width: parent.width
                     text: qsTr("Move Song to Recycle Bin?")
-                    textStyle: Theme.typography.title3
+                    textStyle: Theme.typography.title2
                 }
 
                 Label {
@@ -2217,7 +2217,7 @@ Item {
                     text: page.deleteConfirmArtist !== ""
                         ? (page.deleteConfirmTitle + " — " + page.deleteConfirmArtist)
                         : page.deleteConfirmTitle
-                    textStyle: Theme.typography.bodyStrong
+                    textStyle: Theme.typography.headline
                 }
 
                 Label {

@@ -1817,7 +1817,7 @@ Item {
                                 anchors.right: scanLoudnessBtn.left
                                 anchors.rightMargin: Theme.spacing.s12
                                 anchors.verticalCenter: parent.verticalCenter
-                                spacing: Theme.spacing.s6
+                                spacing: Theme.spacing.s8
 
                                 Label {
                                     id: scanLoudnessLabel
@@ -1842,7 +1842,7 @@ Item {
                                     width: parent.width
                                     height: 4
                                     radius: 2
-                                    color: Theme.color.fillSecondary
+                                    color: Theme.color.fillHover
 
                                     Rectangle {
                                         height: parent.height

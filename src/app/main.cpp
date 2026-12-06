@@ -20,9 +20,12 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtGui/QFontDatabase>
 #include <QtGui/QGuiApplication>
+#include <QtNetwork/QLocalServer>
+#include <QtNetwork/QLocalSocket>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuick/QQuickGraphicsConfiguration>
@@ -30,10 +33,69 @@
 
 #include <memory>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 Q_IMPORT_QML_PLUGIN(Opus_DesignPlugin)
 Q_IMPORT_QML_PLUGIN(Opus_AppPlugin)
 
 namespace {
+
+const QString kSingleInstanceServerName = QStringLiteral("OpusSingleInstance_v1");
+
+void bringWindowToForeground(QQuickWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    if ((window->windowStates() & Qt::WindowMinimized) != 0) {
+        window->setWindowStates(window->windowStates() & ~Qt::WindowMinimized);
+    }
+    if (!window->isVisible()) {
+        window->show();
+    }
+    window->raise();
+    window->requestActivate();
+#ifdef _WIN32
+    if (const auto hwnd = reinterpret_cast<HWND>(window->winId()); hwnd != nullptr) {
+        if (IsIconic(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+    }
+#endif
+}
+
+bool notifyRunningInstance() {
+    QLocalSocket sock;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        sock.connectToServer(kSingleInstanceServerName, QIODevice::WriteOnly);
+        if (sock.waitForConnected(250)) {
+#ifdef _WIN32
+            // Grant the existing Opus process permission to bring itself to the foreground.
+            AllowSetForegroundWindow(ASFW_ANY);
+#endif
+            sock.write("ACTIVATE\n");
+            sock.flush();
+            sock.waitForBytesWritten(300);
+            sock.disconnectFromServer();
+            return true;
+        }
+        if (attempt < 3) {
+            QThread::msleep(80);
+        }
+    }
+    return false;
+}
 
 void loadBundledFonts() {
     const QDir fonts(QStringLiteral(":/fonts"));
@@ -109,6 +171,45 @@ int main(int argc, char* argv[]) {
         return QGuiApplication::exec();
     }
 
+    // Single-instance guard for normal desktop launches: if Opus is already running in this user
+    // session, raise and focus the existing window instead of opening a second copy.
+    const bool enforceSingleInstance =
+        !parser.isSet(captureOption) && !parser.isSet(qmlOption) && !parser.isSet(galleryOption);
+    std::unique_ptr<QLocalServer> singleInstanceServer;
+#ifdef _WIN32
+    HANDLE singleInstanceMutex = nullptr;
+    struct MutexGuard {
+        HANDLE* handle = nullptr;
+        ~MutexGuard() {
+            if (handle != nullptr && *handle != nullptr) {
+                CloseHandle(*handle);
+                *handle = nullptr;
+            }
+        }
+    } mutexGuard{&singleInstanceMutex};
+#endif
+    if (enforceSingleInstance) {
+        bool alreadyRunning = false;
+#ifdef _WIN32
+        singleInstanceMutex = CreateMutexW(nullptr, FALSE, L"Local\\OpusMusicPlayerSingleInstance_v1");
+        if (singleInstanceMutex != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
+            alreadyRunning = true;
+        }
+#endif
+        if (alreadyRunning) {
+            (void)notifyRunningInstance();
+            return 0;
+        }
+        // Fallback probe in case a previous instance created the IPC socket without holding our mutex.
+        if (notifyRunningInstance()) {
+            return 0;
+        }
+        QLocalServer::removeServer(kSingleInstanceServerName);
+        singleInstanceServer = std::make_unique<QLocalServer>();
+        singleInstanceServer->setSocketOptions(QLocalServer::UserAccessOption);
+        (void)singleInstanceServer->listen(kSingleInstanceServerName);
+    }
+
     loadBundledFonts();
     const double fontsLoadedMs = opus::app::platform::millisecondsSinceProcessStart();
     const QString startupLanguage =
@@ -139,6 +240,18 @@ int main(int argc, char* argv[]) {
                        : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
     if (window == nullptr) {
         return 1;
+    }
+
+    if (singleInstanceServer) {
+        QObject::connect(singleInstanceServer.get(), &QLocalServer::newConnection, window,
+                         [server = singleInstanceServer.get(), window] {
+                             while (QLocalSocket* client = server->nextPendingConnection()) {
+                                 client->readAll();
+                                 client->disconnectFromServer();
+                                 client->deleteLater();
+                             }
+                             bringWindowToForeground(window);
+                         });
     }
 
     // Persist compiled graphics pipelines so later starts skip shader compilation.
