@@ -15,13 +15,57 @@ Item {
     property real tabOpacity: 1.0
     property real tabSlideY: 0.0
     property bool cloudPlaylistsAutoTried: false
+    property bool hotKeywordsAutoTried: false
     property var cloudCollectTrack: null
     property string onlineSearchPlatformFilter: ""
+    property string onlineSearchType: "track"
+    property int onlineArtistSubTab: 0 // 0 = Top Songs, 1 = Albums
+    property bool onlineSuggestionsOpen: false
     property string cloudPlaylistPlatformFilter: ""
     property string cloudTrackFilterText: ""
-    readonly property bool showingOpenCloudPlaylist: page.activeTab === 3 && PluginManager.activeCloudPlaylistName !== ""
+    readonly property bool showingOpenOnlineAlbum: page.activeTab === 3 && PluginManager.onlineAlbumOpen
+    readonly property bool showingOpenOnlineArtist: page.activeTab === 3 && !PluginManager.onlineAlbumOpen && PluginManager.onlineArtistOpen
+    readonly property bool showingOpenCloudPlaylist: page.activeTab === 3
+        && !PluginManager.onlineAlbumOpen && !PluginManager.onlineArtistOpen
+        && PluginManager.activeCloudPlaylistName !== ""
     property var filteredCloudTrackEntries: []
     property int cloudLocatedFlashIndex: -1
+
+    function formatPlayCount(n: real): string {
+        if (!(n > 0))
+            return "";
+        if (n >= 100000000)
+            return (n / 100000000).toFixed(1) + qsTr("亿");
+        if (n >= 10000)
+            return (n / 10000).toFixed(1) + qsTr("万");
+        return String(Math.round(n));
+    }
+
+    function runOnlineSearch(keyword: string, type: string, loadMore: bool): void {
+        const kw = keyword.trim();
+        const t = type !== "" ? type : page.onlineSearchType;
+        page.onlineSearchType = t;
+        page.onlineSuggestionsOpen = false;
+        suggestDebounce.stop();
+        PluginManager.clearOnlineSearchSuggestions();
+        if (kw === "") {
+            PluginManager.clearOnlineTracks();
+            return;
+        }
+        PluginManager.searchOnline(kw, t, page.onlineSearchPlatformFilter, loadMore);
+    }
+
+    Timer {
+        id: suggestDebounce
+        interval: 220
+        repeat: false
+        onTriggered: {
+            if (onlineTrackInput.activeFocus && onlineTrackInput.text.trim().length >= 1) {
+                PluginManager.requestOnlineSearchSuggestions(
+                    onlineTrackInput.text, page.onlineSearchPlatformFilter);
+            }
+        }
+    }
 
     function isCloudTrackCurrentlyPlaying(t): bool {
         if (!t || !PlaybackController.hasTrack)
@@ -188,6 +232,12 @@ Item {
             page.cloudPlaylistsAutoTried = true;
             PluginManager.loadAccountPlaylists();
         }
+        if (page.activeTab === 3 && !page.hotKeywordsAutoTried
+            && PluginManager.hasOnlineTrackPlugins
+            && PluginManager.onlineHotKeywords.length === 0) {
+            page.hotKeywordsAutoTried = true;
+            PluginManager.loadOnlineHotKeywords(page.onlineSearchPlatformFilter);
+        }
     }
 
     onActiveTabChanged: {
@@ -305,7 +355,7 @@ Item {
     Flickable {
         id: flick
         anchors.fill: parent
-        visible: !page.showingOpenCloudPlaylist
+        visible: !page.showingOpenOnlineAlbum && !page.showingOpenOnlineArtist && !page.showingOpenCloudPlaylist
         contentWidth: width
         contentHeight: content.implicitHeight + page.bottomInset + Theme.spacing.s48
         clip: true
@@ -1529,7 +1579,7 @@ Item {
                                     id: onlineTrackInput
                                     anchors.fill: parent
                                     anchors.leftMargin: Theme.spacing.s12
-                                    anchors.rightMargin: Theme.spacing.s12
+                                    anchors.rightMargin: 32
                                     verticalAlignment: TextInput.AlignVCenter
                                     color: Theme.color.labelPrimary
                                     selectionColor: Theme.color.fillSelected
@@ -1538,17 +1588,56 @@ Item {
                                     font.pixelSize: Theme.typography.callout.size
                                     selectByMouse: true
                                     clip: true
-                                    onAccepted: PluginManager.searchOnlineTracks(
-                                        onlineTrackInput.text, page.onlineSearchPlatformFilter)
+                                    onAccepted: page.runOnlineSearch(onlineTrackInput.text, page.onlineSearchType, false)
+                                    onTextEdited: {
+                                        if (onlineTrackInput.text.trim().length > 0) {
+                                            page.onlineSuggestionsOpen = true;
+                                            suggestDebounce.restart();
+                                        } else {
+                                            page.onlineSuggestionsOpen = false;
+                                            suggestDebounce.stop();
+                                            PluginManager.clearOnlineSearchSuggestions();
+                                        }
+                                    }
+                                    onActiveFocusChanged: {
+                                        if (!activeFocus)
+                                            suggestCloseDelay.restart();
+                                    }
 
                                     Label {
                                         anchors.fill: parent
                                         verticalAlignment: Text.AlignVCenter
                                         visible: onlineTrackInput.text.length === 0
-                                        text: qsTr("Search songs, artists, or albums online…")
+                                        text: qsTr("Search songs, artists, albums, or playlists online…")
                                         textStyle: Theme.typography.callout
                                         color: Theme.color.labelTertiary
                                     }
+                                }
+
+                                IconButton {
+                                    visible: onlineTrackInput.text.length > 0
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Theme.spacing.s4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 24
+                                    height: 24
+                                    iconSize: 13
+                                    iconName: "close"
+                                    iconColor: Theme.color.labelSecondary
+                                    accessibleName: qsTr("Clear search")
+                                    onClicked: {
+                                        onlineTrackInput.text = "";
+                                        page.onlineSuggestionsOpen = false;
+                                        PluginManager.clearOnlineSearchSuggestions();
+                                        PluginManager.clearOnlineTracks();
+                                    }
+                                }
+
+                                Timer {
+                                    id: suggestCloseDelay
+                                    interval: 160
+                                    repeat: false
+                                    onTriggered: page.onlineSuggestionsOpen = false
                                 }
                             }
 
@@ -1559,8 +1648,161 @@ Item {
                                 variant: "primary"
                                 enabled: onlineTrackInput.text.trim() !== ""
                                 text: PluginManager.onlineTracksSearching ? qsTr("Searching…") : qsTr("Search")
-                                onClicked: PluginManager.searchOnlineTracks(
-                                    onlineTrackInput.text, page.onlineSearchPlatformFilter)
+                                onClicked: page.runOnlineSearch(onlineTrackInput.text, page.onlineSearchType, false)
+                            }
+                        }
+
+                        // Live autocomplete suggestions panel (Songs / Artists / Albums)
+                        Rectangle {
+                            visible: page.onlineSuggestionsOpen && PluginManager.onlineSearchSuggestions.length > 0
+                            width: parent.width
+                            height: suggestCol.implicitHeight + Theme.spacing.s8
+                            radius: Theme.radius.r8
+                            color: Theme.color.surfaceRaised
+                            border.width: 1
+                            border.color: Theme.color.separator
+
+                            Column {
+                                id: suggestCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: Theme.spacing.s4
+                                spacing: Theme.spacing.s2
+
+                                Repeater {
+                                    model: PluginManager.onlineSearchSuggestions
+                                    delegate: Rectangle {
+                                        id: sugRow
+                                        required property var modelData
+                                        readonly property string sugType: String(sugRow.modelData.type ?? "track")
+                                        readonly property string sugText: String(sugRow.modelData.text ?? "")
+                                        width: parent.width
+                                        height: 32
+                                        radius: Theme.radius.r8
+                                        color: sugArea.containsMouse ? Theme.color.fillHover : "transparent"
+
+                                        Row {
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: Theme.spacing.s8
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: Theme.spacing.s8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: Theme.spacing.s8
+
+                                            Icon {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                name: sugRow.sugType === "artist" ? "artist"
+                                                    : (sugRow.sugType === "album" ? "album" : "search")
+                                                size: 14
+                                                color: sugRow.sugType === "artist" ? Theme.color.accent : Theme.color.labelSecondary
+                                            }
+                                            Label {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - 78
+                                                text: sugRow.sugText
+                                                textStyle: Theme.typography.caption
+                                                color: Theme.color.labelPrimary
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: sugRow.sugType === "artist" ? qsTr("Artist")
+                                                    : (sugRow.sugType === "album" ? qsTr("Album") : "")
+                                                textStyle: Theme.typography.micro
+                                                color: Theme.color.labelTertiary
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: sugArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                page.onlineSuggestionsOpen = false;
+                                                PluginManager.clearOnlineSearchSuggestions();
+                                                if (sugRow.sugType === "artist" && String(sugRow.modelData.id ?? "") !== "") {
+                                                    page.onlineArtistSubTab = 0;
+                                                    PluginManager.openOnlineArtist({
+                                                        id: String(sugRow.modelData.id ?? ""),
+                                                        name: sugRow.sugText,
+                                                        pluginId: String(sugRow.modelData.pluginId ?? ""),
+                                                        source: String(sugRow.modelData.source ?? "")
+                                                    });
+                                                } else if (sugRow.sugType === "album" && String(sugRow.modelData.id ?? "") !== "") {
+                                                    PluginManager.openOnlineAlbum({
+                                                        id: String(sugRow.modelData.id ?? ""),
+                                                        name: sugRow.sugText,
+                                                        pluginId: String(sugRow.modelData.pluginId ?? ""),
+                                                        source: String(sugRow.modelData.source ?? "")
+                                                    });
+                                                } else {
+                                                    onlineTrackInput.text = sugRow.sugText;
+                                                    page.runOnlineSearch(sugRow.sugText, page.onlineSearchType, false);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Multi-entity commercial search tabs: Songs / Artists / Albums / Playlists
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Repeater {
+                                model: [
+                                    { id: "track", icon: "songs", label: qsTr("Songs") },
+                                    { id: "artist", icon: "artist", label: qsTr("Artists") },
+                                    { id: "album", icon: "album", label: qsTr("Albums") },
+                                    { id: "playlist", icon: "playlist", label: qsTr("Playlists") }
+                                ]
+                                delegate: Rectangle {
+                                    id: entityChip
+                                    required property var modelData
+                                    readonly property bool active: page.onlineSearchType === String(entityChip.modelData.id)
+                                    height: 28
+                                    width: entityRow.implicitWidth + 2 * Theme.spacing.s12
+                                    radius: height / 2
+                                    color: active ? Theme.color.fillSelected
+                                        : entityArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+                                    border.width: 1
+                                    border.color: active ? Theme.color.accent : Theme.color.separator
+
+                                    Row {
+                                        id: entityRow
+                                        anchors.centerIn: parent
+                                        spacing: Theme.spacing.s4
+
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            name: String(entityChip.modelData.icon)
+                                            size: 13
+                                            color: entityChip.active ? Theme.color.accent : Theme.color.labelSecondary
+                                        }
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: String(entityChip.modelData.label)
+                                            textStyle: entityChip.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                            color: entityChip.active ? Theme.color.accent : Theme.color.labelSecondary
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: entityArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            const nextType = String(entityChip.modelData.id);
+                                            page.onlineSearchType = nextType;
+                                            if (onlineTrackInput.text.trim() !== "")
+                                                page.runOnlineSearch(onlineTrackInput.text, nextType, false);
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1597,7 +1839,7 @@ Item {
                                     onClicked: {
                                         page.onlineSearchPlatformFilter = "";
                                         if (onlineTrackInput.text.trim() !== "")
-                                            PluginManager.searchOnlineTracks(onlineTrackInput.text, "");
+                                            page.runOnlineSearch(onlineTrackInput.text, page.onlineSearchType, false);
                                     }
                                 }
                             }
@@ -1632,7 +1874,151 @@ Item {
                                         onClicked: {
                                             page.onlineSearchPlatformFilter = srcChip.pid;
                                             if (onlineTrackInput.text.trim() !== "")
-                                                PluginManager.searchOnlineTracks(onlineTrackInput.text, srcChip.pid);
+                                                page.runOnlineSearch(onlineTrackInput.text, page.onlineSearchType, false);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Recent search history pills (shown when no search results are displayed)
+                        Column {
+                            visible: PluginManager.onlineSearchHistory.length > 0
+                                && PluginManager.onlineTrackResults.length === 0
+                                && PluginManager.onlineArtistResults.length === 0
+                                && PluginManager.onlineAlbumResults.length === 0
+                                && PluginManager.onlinePlaylistResults.length === 0
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Item {
+                                width: parent.width
+                                height: 22
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Recent Searches")
+                                    textStyle: Theme.typography.captionStrong
+                                    color: Theme.color.labelSecondary
+                                }
+
+                                Button {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 22
+                                    variant: "plain"
+                                    text: qsTr("Clear History")
+                                    onClicked: PluginManager.clearOnlineSearchHistory()
+                                }
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spacing.s8
+
+                                Repeater {
+                                    model: PluginManager.onlineSearchHistory
+                                    delegate: Rectangle {
+                                        id: histPill
+                                        required property string modelData
+                                        height: 26
+                                        width: histRow.implicitWidth + 2 * Theme.spacing.s8
+                                        radius: height / 2
+                                        color: histArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+                                        border.width: 1
+                                        border.color: Theme.color.separator
+
+                                        Row {
+                                            id: histRow
+                                            anchors.centerIn: parent
+                                            spacing: Theme.spacing.s4
+
+                                            Label {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: histPill.modelData
+                                                textStyle: Theme.typography.caption
+                                                color: Theme.color.labelPrimary
+                                            }
+                                            IconButton {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 16
+                                                height: 16
+                                                iconSize: 10
+                                                iconName: "close"
+                                                iconColor: Theme.color.labelTertiary
+                                                accessibleName: qsTr("Remove search history item")
+                                                onClicked: PluginManager.removeOnlineSearchHistory(histPill.modelData)
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: histArea
+                                            anchors.fill: parent
+                                            anchors.rightMargin: 22
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                onlineTrackInput.text = histPill.modelData;
+                                                page.runOnlineSearch(histPill.modelData, page.onlineSearchType, false);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Trending / Hot search keywords (loaded from enabled online plugins)
+                        Column {
+                            visible: PluginManager.onlineHotKeywords.length > 0
+                                && PluginManager.onlineTrackResults.length === 0
+                                && PluginManager.onlineArtistResults.length === 0
+                                && PluginManager.onlineAlbumResults.length === 0
+                                && PluginManager.onlinePlaylistResults.length === 0
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Label {
+                                text: qsTr("Trending Searches")
+                                textStyle: Theme.typography.captionStrong
+                                color: Theme.color.labelSecondary
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spacing.s8
+
+                                Repeater {
+                                    model: PluginManager.onlineHotKeywords
+                                    delegate: Rectangle {
+                                        id: hotPill
+                                        required property string modelData
+                                        required property int index
+                                        height: 26
+                                        width: hotLbl.implicitWidth + 2 * Theme.spacing.s12
+                                        radius: height / 2
+                                        color: hotArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+                                        border.width: 1
+                                        border.color: hotPill.index < 3
+                                            ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.35)
+                                            : Theme.color.separator
+
+                                        Label {
+                                            id: hotLbl
+                                            anchors.centerIn: parent
+                                            text: hotPill.modelData
+                                            textStyle: Theme.typography.caption
+                                            color: hotPill.index < 3 ? Theme.color.accent : Theme.color.labelSecondary
+                                        }
+                                        MouseArea {
+                                            id: hotArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                onlineTrackInput.text = hotPill.modelData;
+                                                page.runOnlineSearch(hotPill.modelData, page.onlineSearchType, false);
+                                            }
                                         }
                                     }
                                 }
@@ -1930,6 +2316,32 @@ Item {
                                 spacing: Theme.spacing.s8
 
                                 IconButton {
+                                    visible: String(onlineRow.modelData.artist ?? "").trim() !== ""
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 34
+                                    height: 34
+                                    iconSize: 15
+                                    iconName: "artist"
+                                    iconColor: Theme.color.labelSecondary
+                                    accessibleName: qsTr("Open Artist Page")
+                                    onClicked: {
+                                        page.onlineArtistSubTab = 0;
+                                        const aid = String(onlineRow.modelData.artistId ?? "");
+                                        const aname = String(onlineRow.modelData.artist ?? "").split("/")[0].trim();
+                                        if (aid !== "") {
+                                            PluginManager.openOnlineArtist({
+                                                id: aid,
+                                                name: aname,
+                                                pluginId: onlineRow.rowPluginId,
+                                                source: String(onlineRow.modelData.source ?? "")
+                                            });
+                                        } else {
+                                            PluginManager.openOnlineArtistByName(aname, onlineRow.rowPluginId);
+                                        }
+                                    }
+                                }
+
+                                IconButton {
                                     visible: onlineRow.canCloudLike
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 34
@@ -1997,6 +2409,370 @@ Item {
                                 }
                             }
                         }
+                    }
+                    Button {
+                        visible: PluginManager.onlineSearchCanLoadMore && PluginManager.onlineSearchType === "track"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        height: 32
+                        variant: "secondary"
+                        enabled: !PluginManager.onlineTracksSearching
+                        text: PluginManager.onlineTracksSearching ? qsTr("Loading…") : qsTr("Load More")
+                        onClicked: page.runOnlineSearch(PluginManager.onlineSearchKeyword, "track", true)
+                    }
+                }
+
+                // ===================== ARTIST SEARCH RESULTS =====================
+                Column {
+                    visible: PluginManager.onlineArtistResults.length > 0
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Artists (%1)").arg(PluginManager.onlineArtistResults.length)
+                            textStyle: Theme.typography.headline
+                        }
+                        Item { width: Math.max(8, parent.width - 220); height: 1 }
+                        Button {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 28
+                            variant: "secondary"
+                            text: qsTr("Clear")
+                            onClicked: PluginManager.clearOnlineTracks()
+                        }
+                    }
+
+                    Repeater {
+                        model: PluginManager.onlineArtistResults
+                        delegate: Rectangle {
+                            id: artistCardRow
+                            required property var modelData
+                            width: parent.width
+                            height: 68
+                            radius: Theme.radius.r12
+                            color: artistCardArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+
+                            MouseArea {
+                                id: artistCardArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    page.onlineArtistSubTab = 0;
+                                    PluginManager.openOnlineArtist(artistCardRow.modelData);
+                                }
+                            }
+
+                            Artwork {
+                                id: artistCardAvatar
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 48
+                                height: 48
+                                radius: 24
+                                placeholderIcon: "artist"
+                                source: String(artistCardRow.modelData.avatarUrl ?? "")
+                            }
+
+                            Column {
+                                anchors.left: artistCardAvatar.right
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.right: artistCardRight.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                Label {
+                                    width: parent.width
+                                    text: {
+                                        const nm = String(artistCardRow.modelData.name ?? "");
+                                        const al = String(artistCardRow.modelData.alias ?? "");
+                                        return al !== "" ? (nm + " (" + al + ")") : nm;
+                                    }
+                                    textStyle: Theme.typography.body
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    width: parent.width
+                                    text: {
+                                        const parts = [];
+                                        const sc = Number(artistCardRow.modelData.songCount ?? 0);
+                                        const ac = Number(artistCardRow.modelData.albumCount ?? 0);
+                                        if (sc > 0) parts.push(qsTr("%1 songs").arg(sc));
+                                        if (ac > 0) parts.push(qsTr("%1 albums").arg(ac));
+                                        const src = String(artistCardRow.modelData.source ?? "");
+                                        if (src !== "") parts.push(src);
+                                        return parts.join(" · ");
+                                    }
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Row {
+                                id: artistCardRight
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s8
+
+                                Label {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Artist Page")
+                                    textStyle: Theme.typography.caption
+                                    color: artistCardArea.containsMouse ? Theme.color.accent : Theme.color.labelSecondary
+                                }
+                                Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: "chevronRight"
+                                    size: 16
+                                    color: Theme.color.labelTertiary
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        visible: PluginManager.onlineSearchCanLoadMore && PluginManager.onlineSearchType === "artist"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        height: 32
+                        variant: "secondary"
+                        enabled: !PluginManager.onlineTracksSearching
+                        text: PluginManager.onlineTracksSearching ? qsTr("Loading…") : qsTr("Load More")
+                        onClicked: page.runOnlineSearch(PluginManager.onlineSearchKeyword, "artist", true)
+                    }
+                }
+
+                // ===================== ALBUM SEARCH RESULTS =====================
+                Column {
+                    visible: PluginManager.onlineAlbumResults.length > 0
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Albums (%1)").arg(PluginManager.onlineAlbumResults.length)
+                            textStyle: Theme.typography.headline
+                        }
+                        Item { width: Math.max(8, parent.width - 220); height: 1 }
+                        Button {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 28
+                            variant: "secondary"
+                            text: qsTr("Clear")
+                            onClicked: PluginManager.clearOnlineTracks()
+                        }
+                    }
+
+                    Repeater {
+                        model: PluginManager.onlineAlbumResults
+                        delegate: Rectangle {
+                            id: albumCardRow
+                            required property var modelData
+                            width: parent.width
+                            height: 68
+                            radius: Theme.radius.r12
+                            color: albumCardArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+
+                            MouseArea {
+                                id: albumCardArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: PluginManager.openOnlineAlbum(albumCardRow.modelData)
+                            }
+
+                            Artwork {
+                                id: albumCardCov
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 48
+                                height: 48
+                                radius: Theme.radius.r8
+                                placeholderIcon: "album"
+                                source: String(albumCardRow.modelData.coverUrl ?? "")
+                            }
+
+                            Column {
+                                anchors.left: albumCardCov.right
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.right: albumCardChev.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                Label {
+                                    width: parent.width
+                                    text: String(albumCardRow.modelData.name ?? "")
+                                    textStyle: Theme.typography.body
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    width: parent.width
+                                    text: {
+                                        const parts = [];
+                                        const ar = String(albumCardRow.modelData.artist ?? "");
+                                        if (ar !== "") parts.push(ar);
+                                        const yr = String(albumCardRow.modelData.publishYear ?? "");
+                                        if (yr !== "") parts.push(yr);
+                                        const tc = Number(albumCardRow.modelData.trackCount ?? 0);
+                                        if (tc > 0) parts.push(qsTr("%1 tracks").arg(tc));
+                                        const src = String(albumCardRow.modelData.source ?? "");
+                                        if (src !== "") parts.push(src);
+                                        return parts.join(" · ");
+                                    }
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Icon {
+                                id: albumCardChev
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "chevronRight"
+                                size: 16
+                                color: Theme.color.labelTertiary
+                            }
+                        }
+                    }
+
+                    Button {
+                        visible: PluginManager.onlineSearchCanLoadMore && PluginManager.onlineSearchType === "album"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        height: 32
+                        variant: "secondary"
+                        enabled: !PluginManager.onlineTracksSearching
+                        text: PluginManager.onlineTracksSearching ? qsTr("Loading…") : qsTr("Load More")
+                        onClicked: page.runOnlineSearch(PluginManager.onlineSearchKeyword, "album", true)
+                    }
+                }
+
+                // ===================== PUBLIC PLAYLIST SEARCH RESULTS =====================
+                Column {
+                    visible: PluginManager.onlinePlaylistResults.length > 0
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Playlists (%1)").arg(PluginManager.onlinePlaylistResults.length)
+                            textStyle: Theme.typography.headline
+                        }
+                        Item { width: Math.max(8, parent.width - 220); height: 1 }
+                        Button {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 28
+                            variant: "secondary"
+                            text: qsTr("Clear")
+                            onClicked: PluginManager.clearOnlineTracks()
+                        }
+                    }
+
+                    Repeater {
+                        model: PluginManager.onlinePlaylistResults
+                        delegate: Rectangle {
+                            id: pubPlRow
+                            required property var modelData
+                            width: parent.width
+                            height: 68
+                            radius: Theme.radius.r12
+                            color: pubPlArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+
+                            MouseArea {
+                                id: pubPlArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: PluginManager.openAccountPlaylist(pubPlRow.modelData)
+                            }
+
+                            Artwork {
+                                id: pubPlCov
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 48
+                                height: 48
+                                radius: Theme.radius.r8
+                                placeholderIcon: "playlist"
+                                source: String(pubPlRow.modelData.coverUrl ?? "")
+                            }
+
+                            Column {
+                                anchors.left: pubPlCov.right
+                                anchors.leftMargin: Theme.spacing.s12
+                                anchors.right: pubPlChev.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                Label {
+                                    width: parent.width
+                                    text: String(pubPlRow.modelData.name ?? "")
+                                    textStyle: Theme.typography.body
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    width: parent.width
+                                    text: {
+                                        const parts = [];
+                                        const cr = String(pubPlRow.modelData.creator ?? "");
+                                        if (cr !== "") parts.push(cr);
+                                        const tc = Number(pubPlRow.modelData.trackCount ?? 0);
+                                        if (tc > 0) parts.push(qsTr("%1 tracks").arg(tc));
+                                        const pc = page.formatPlayCount(Number(pubPlRow.modelData.playCount ?? 0));
+                                        if (pc !== "") parts.push(qsTr("%1 plays").arg(pc));
+                                        const src = String(pubPlRow.modelData.source ?? "");
+                                        if (src !== "") parts.push(src);
+                                        return parts.join(" · ");
+                                    }
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Icon {
+                                id: pubPlChev
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "chevronRight"
+                                size: 16
+                                color: Theme.color.labelTertiary
+                            }
+                        }
+                    }
+
+                    Button {
+                        visible: PluginManager.onlineSearchCanLoadMore && PluginManager.onlineSearchType === "playlist"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        height: 32
+                        variant: "secondary"
+                        enabled: !PluginManager.onlineTracksSearching
+                        text: PluginManager.onlineTracksSearching ? qsTr("Loading…") : qsTr("Load More")
+                        onClicked: page.runOnlineSearch(PluginManager.onlineSearchKeyword, "playlist", true)
                     }
                 }
 
@@ -2607,6 +3383,32 @@ Item {
                     spacing: Theme.spacing.s8
 
                     IconButton {
+                        visible: String(plTrackWrap.trackObj.artist ?? "").trim() !== ""
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: "artist"
+                        iconColor: Theme.color.labelSecondary
+                        accessibleName: qsTr("Open Artist Page")
+                        onClicked: {
+                            page.onlineArtistSubTab = 0;
+                            const aid = String(plTrackWrap.trackObj.artistId ?? "");
+                            const aname = String(plTrackWrap.trackObj.artist ?? "").split("/")[0].trim();
+                            if (aid !== "") {
+                                PluginManager.openOnlineArtist({
+                                    id: aid,
+                                    name: aname,
+                                    pluginId: plTrackRow.rowPluginId,
+                                    source: String(plTrackWrap.trackObj.source ?? "")
+                                });
+                            } else {
+                                PluginManager.openOnlineArtistByName(aname, plTrackRow.rowPluginId);
+                            }
+                        }
+                    }
+
+                    IconButton {
                         visible: plTrackRow.canCloudLike
                         anchors.verticalCenter: parent.verticalCenter
                         width: 32
@@ -2758,6 +3560,826 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: page.locateCurrentTrack()
+        }
+    }
+
+    // ===================== ONLINE ARTIST DETAIL PAGE (艺人主页) =====================
+    ListView {
+        id: onlineArtistView
+        anchors.fill: parent
+        visible: page.showingOpenOnlineArtist
+        clip: true
+        interactive: false
+        boundsBehavior: Flickable.StopAtBounds
+        cacheBuffer: 420
+        spacing: Theme.spacing.s8
+        model: !page.showingOpenOnlineArtist
+            ? []
+            : (page.onlineArtistSubTab === 0
+                ? PluginManager.activeOnlineArtistTracks
+                : PluginManager.activeOnlineArtistAlbums)
+
+        WheelScroller {
+            flickable: onlineArtistView
+        }
+
+        header: Item {
+            width: onlineArtistView.width
+            height: artistHeaderCol.implicitHeight + Theme.spacing.s24 + Theme.spacing.s12
+
+            Column {
+                id: artistHeaderCol
+                x: Theme.spacing.s32
+                y: Theme.spacing.s24
+                width: Math.min(onlineArtistView.width - 2 * Theme.spacing.s32, 1040)
+                spacing: Theme.spacing.s12
+
+                Item {
+                    width: parent.width
+                    height: 36
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s12
+
+                        Button {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 32
+                            variant: "secondary"
+                            iconName: "chevronLeft"
+                            text: qsTr("Back")
+                            onClicked: PluginManager.closeOnlineArtist()
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Artist Page")
+                            textStyle: Theme.typography.title2
+                        }
+                    }
+
+                    Label {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: String(PluginManager.activeOnlineArtist.source ?? "")
+                        textStyle: Theme.typography.caption
+                        color: Theme.color.labelSecondary
+                    }
+                }
+
+                // Artist hero card (avatar, name, alias, counts, bio, Play All)
+                Rectangle {
+                    width: parent.width
+                    height: Math.max(96, artistInfoCol.implicitHeight + 2 * Theme.spacing.s16)
+                    radius: Theme.radius.r16
+                    color: Theme.color.surfaceSunken
+
+                    Artwork {
+                        id: artistHeroAvatar
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s16
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 72
+                        height: 72
+                        radius: 36
+                        placeholderIcon: "artist"
+                        source: String(PluginManager.activeOnlineArtist.avatarUrl ?? "")
+                    }
+
+                    Column {
+                        id: artistInfoCol
+                        anchors.left: artistHeroAvatar.right
+                        anchors.leftMargin: Theme.spacing.s16
+                        anchors.right: artistPlayAllBtn.left
+                        anchors.rightMargin: Theme.spacing.s16
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s4
+
+                        Label {
+                            width: parent.width
+                            text: {
+                                const nm = String(PluginManager.activeOnlineArtist.name ?? "");
+                                const al = String(PluginManager.activeOnlineArtist.alias ?? "");
+                                return al !== "" ? (nm + " (" + al + ")") : nm;
+                            }
+                            textStyle: Theme.typography.title2
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            width: parent.width
+                            text: {
+                                if (PluginManager.onlineArtistLoading)
+                                    return qsTr("Loading artist discography…");
+                                const parts = [];
+                                const sc = Number(PluginManager.activeOnlineArtist.songCount ?? 0);
+                                const ac = Number(PluginManager.activeOnlineArtist.albumCount ?? 0);
+                                if (sc > 0) parts.push(qsTr("%1 songs").arg(sc));
+                                else if (PluginManager.activeOnlineArtistTracks.length > 0)
+                                    parts.push(qsTr("%1 top songs").arg(PluginManager.activeOnlineArtistTracks.length));
+                                if (ac > 0) parts.push(qsTr("%1 albums").arg(ac));
+                                else if (PluginManager.activeOnlineArtistAlbums.length > 0)
+                                    parts.push(qsTr("%1 albums").arg(PluginManager.activeOnlineArtistAlbums.length));
+                                return parts.join(" · ");
+                            }
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelSecondary
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            visible: String(PluginManager.activeOnlineArtist.bio ?? "").trim() !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            text: String(PluginManager.activeOnlineArtist.bio ?? "")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelTertiary
+                        }
+                    }
+
+                    Button {
+                        id: artistPlayAllBtn
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.s16
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 34
+                        variant: "primary"
+                        iconName: "play"
+                        enabled: PluginManager.activeOnlineArtistTracks.length > 0 && !PluginManager.onlineArtistLoading
+                        text: qsTr("Play Top Songs")
+                        onClicked: PluginManager.playOnlineTrackList(
+                            PluginManager.activeOnlineArtistTracks, 0,
+                            PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                    }
+                }
+
+                // Sub-tabs: Top Songs | Albums
+                Row {
+                    spacing: Theme.spacing.s8
+
+                    Repeater {
+                        model: [
+                            { idx: 0, label: qsTr("Top Songs (%1)").arg(PluginManager.activeOnlineArtistTracks.length) },
+                            { idx: 1, label: qsTr("Albums (%1)").arg(PluginManager.activeOnlineArtistAlbums.length) }
+                        ]
+                        delegate: Rectangle {
+                            id: artTabChip
+                            required property var modelData
+                            readonly property bool active: page.onlineArtistSubTab === Number(artTabChip.modelData.idx)
+                            height: 30
+                            width: artTabLbl.implicitWidth + 2 * Theme.spacing.s12
+                            radius: height / 2
+                            color: active ? Theme.color.fillSelected
+                                : artTabArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+                            border.width: 1
+                            border.color: active ? Theme.color.accent : Theme.color.separator
+
+                            Label {
+                                id: artTabLbl
+                                anchors.centerIn: parent
+                                text: String(artTabChip.modelData.label)
+                                textStyle: artTabChip.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                color: artTabChip.active ? Theme.color.accent : Theme.color.labelSecondary
+                            }
+                            MouseArea {
+                                id: artTabArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: page.onlineArtistSubTab = Number(artTabChip.modelData.idx)
+                            }
+                        }
+                    }
+                }
+
+                Label {
+                    visible: PluginManager.onlineArtistError !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: PluginManager.onlineArtistError
+                    textStyle: Theme.typography.caption
+                    color: "#F5C469"
+                }
+            }
+        }
+
+        footer: Item {
+            width: 1
+            height: page.bottomInset + Theme.spacing.s48
+        }
+
+        delegate: Item {
+            id: artItemWrap
+            required property var modelData
+            required property int index
+            width: onlineArtistView.width
+            height: page.onlineArtistSubTab === 0 ? 58 : 68
+
+            // Top Song Row (subTab === 0)
+            Rectangle {
+                id: artSongRow
+                visible: page.onlineArtistSubTab === 0
+                x: Theme.spacing.s32
+                width: Math.min(onlineArtistView.width - 2 * Theme.spacing.s32, 1040)
+                height: 58
+                radius: Theme.radius.r12
+                readonly property bool playing: page.isCloudTrackCurrentlyPlaying(artItemWrap.modelData)
+                readonly property string rowPluginId: String(artItemWrap.modelData.pluginId ?? "")
+                readonly property string rowTrackId: String(artItemWrap.modelData.id ?? "")
+                readonly property bool downloaded: PluginManager.downloadedCatalogVersion >= 0
+                    && PluginManager.isOnlineTrackDownloaded(
+                        String(artItemWrap.modelData.title ?? ""), String(artItemWrap.modelData.artist ?? ""))
+                readonly property bool hasLocalFile: String(artItemWrap.modelData.localPath ?? "") !== "" || downloaded
+                readonly property bool canCloudLike: rowPluginId !== "" && rowTrackId !== ""
+                    && PluginManager.pluginSupportsCloudLike(rowPluginId)
+                readonly property bool canCloudCollect: rowPluginId !== "" && rowTrackId !== ""
+                    && PluginManager.pluginSupportsCloudPlaylistEdit(rowPluginId)
+                readonly property bool cloudLiked: canCloudLike && PluginManager.cloudLikesVersion >= 0
+                    && PluginManager.isCloudTrackLiked(rowPluginId, rowTrackId)
+                color: playing
+                    ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
+                    : artSongArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+                border.width: playing ? 1 : 0
+                border.color: Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.45)
+
+                MouseArea {
+                    id: artSongArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onDoubleClicked: PluginManager.playOnlineTrackList(
+                        PluginManager.activeOnlineArtistTracks, artItemWrap.index,
+                        PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                }
+
+                Label {
+                    id: artRankLbl
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.spacing.s12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24
+                    horizontalAlignment: Text.AlignHCenter
+                    text: String(artItemWrap.index + 1)
+                    textStyle: Theme.typography.caption
+                    tabularNumbers: true
+                    color: artSongRow.playing ? Theme.color.accent : Theme.color.labelTertiary
+                }
+
+                Artwork {
+                    id: artSongCov
+                    anchors.left: artRankLbl.right
+                    anchors.leftMargin: Theme.spacing.s8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 40
+                    height: 40
+                    radius: Theme.radius.r8
+                    source: String(artItemWrap.modelData.coverUrl ?? "")
+                }
+
+                Column {
+                    anchors.left: artSongCov.right
+                    anchors.leftMargin: Theme.spacing.s12
+                    anchors.right: artSongActions.left
+                    anchors.rightMargin: Theme.spacing.s12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Label {
+                        width: parent.width
+                        text: String(artItemWrap.modelData.title ?? "")
+                        textStyle: Theme.typography.body
+                        color: artSongRow.playing ? Theme.color.accent : Theme.color.labelPrimary
+                        elide: Text.ElideRight
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: {
+                            const parts = [];
+                            const al = String(artItemWrap.modelData.album ?? "");
+                            if (al !== "") parts.push(al);
+                            if (artSongRow.hasLocalFile) parts.push(qsTr("Local"));
+                            const badge = String(artItemWrap.modelData.badge ?? "");
+                            if (badge !== "") parts.push(badge);
+                            const dur = page.formatNetDuration(Number(artItemWrap.modelData.duration ?? 0));
+                            if (dur !== "") parts.push(dur);
+                            return parts.join(" · ");
+                        }
+                        textStyle: Theme.typography.caption
+                        color: Theme.color.labelSecondary
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Row {
+                    id: artSongActions
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spacing.s12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Theme.spacing.s8
+
+                    IconButton {
+                        visible: artSongRow.canCloudLike
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: artSongRow.cloudLiked ? "heartFilled" : "heart"
+                        iconColor: artSongRow.cloudLiked ? Theme.color.danger : Theme.color.labelSecondary
+                        accessibleName: artSongRow.cloudLiked ? qsTr("Unlike on Cloud") : qsTr("Like on Cloud")
+                        onClicked: PluginManager.toggleCloudTrackLike(artItemWrap.modelData)
+                    }
+
+                    IconButton {
+                        visible: artSongRow.canCloudCollect
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: "plus"
+                        iconColor: Theme.color.labelSecondary
+                        accessibleName: qsTr("Add to Cloud Playlist")
+                        onClicked: page.openCloudCollectDialog(artItemWrap.modelData)
+                    }
+
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: "download"
+                        iconColor: artSongRow.hasLocalFile ? Theme.color.accent : Theme.color.labelSecondary
+                        enabled: artSongRow.hasLocalFile || !PluginManager.onlineDownloading
+                        accessibleName: artSongRow.hasLocalFile ? qsTr("Already in Local Library") : qsTr("Download")
+                        onClicked: {
+                            if (artSongRow.downloaded) {
+                                PluginManager.openDownloadsDirectory();
+                            } else if (!artSongRow.hasLocalFile) {
+                                PluginManager.downloadOnlineTrack(
+                                    artItemWrap.modelData, AppSettings.networkProxyUrl);
+                            }
+                        }
+                    }
+
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: "queue"
+                        iconColor: Theme.color.labelSecondary
+                        accessibleName: qsTr("Play Next")
+                        onClicked: PluginManager.playNextOnlineTrack(artItemWrap.modelData)
+                    }
+
+                    Button {
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 32
+                        variant: artSongRow.playing ? "primary" : "secondary"
+                        iconName: "play"
+                        text: (artSongRow.playing && PluginManager.onlineTrackResolving)
+                            ? qsTr("Resolving…")
+                            : (artSongRow.playing ? qsTr("Playing") : qsTr("Play"))
+                        onClicked: PluginManager.playOnlineTrackList(
+                            PluginManager.activeOnlineArtistTracks, artItemWrap.index,
+                            PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                    }
+                }
+            }
+
+            // Artist Album Row (subTab === 1)
+            Rectangle {
+                id: artAlbRow
+                visible: page.onlineArtistSubTab === 1
+                x: Theme.spacing.s32
+                width: Math.min(onlineArtistView.width - 2 * Theme.spacing.s32, 1040)
+                height: 68
+                radius: Theme.radius.r12
+                color: artAlbArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+
+                MouseArea {
+                    id: artAlbArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: PluginManager.openOnlineAlbum(artItemWrap.modelData)
+                }
+
+                Artwork {
+                    id: artAlbCov
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.spacing.s12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 48
+                    height: 48
+                    radius: Theme.radius.r8
+                    placeholderIcon: "album"
+                    source: String(artItemWrap.modelData.coverUrl ?? "")
+                }
+
+                Column {
+                    anchors.left: artAlbCov.right
+                    anchors.leftMargin: Theme.spacing.s12
+                    anchors.right: artAlbChev.left
+                    anchors.rightMargin: Theme.spacing.s12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Label {
+                        width: parent.width
+                        text: String(artItemWrap.modelData.name ?? "")
+                        textStyle: Theme.typography.body
+                        elide: Text.ElideRight
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: {
+                            const parts = [];
+                            const yr = String(artItemWrap.modelData.publishYear ?? "");
+                            if (yr !== "") parts.push(yr);
+                            const tc = Number(artItemWrap.modelData.trackCount ?? 0);
+                            if (tc > 0) parts.push(qsTr("%1 tracks").arg(tc));
+                            return parts.join(" · ");
+                        }
+                        textStyle: Theme.typography.caption
+                        color: Theme.color.labelSecondary
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Icon {
+                    id: artAlbChev
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spacing.s16
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "chevronRight"
+                    size: 16
+                    color: Theme.color.labelTertiary
+                }
+            }
+        }
+    }
+
+    // ===================== ONLINE ALBUM DETAIL PAGE (专辑详情页) =====================
+    ListView {
+        id: onlineAlbumView
+        anchors.fill: parent
+        visible: page.showingOpenOnlineAlbum
+        clip: true
+        interactive: false
+        boundsBehavior: Flickable.StopAtBounds
+        cacheBuffer: 420
+        spacing: Theme.spacing.s8
+        model: page.showingOpenOnlineAlbum ? PluginManager.activeOnlineAlbumTracks : []
+
+        WheelScroller {
+            flickable: onlineAlbumView
+        }
+
+        header: Item {
+            width: onlineAlbumView.width
+            height: albumHeaderCol.implicitHeight + Theme.spacing.s24 + Theme.spacing.s12
+
+            Column {
+                id: albumHeaderCol
+                x: Theme.spacing.s32
+                y: Theme.spacing.s24
+                width: Math.min(onlineAlbumView.width - 2 * Theme.spacing.s32, 1040)
+                spacing: Theme.spacing.s12
+
+                Item {
+                    width: parent.width
+                    height: 36
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s12
+
+                        Button {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 32
+                            variant: "secondary"
+                            iconName: "chevronLeft"
+                            text: qsTr("Back")
+                            onClicked: PluginManager.closeOnlineAlbum()
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Album")
+                            textStyle: Theme.typography.title2
+                        }
+                    }
+
+                    Label {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: String(PluginManager.activeOnlineAlbum.source ?? "")
+                        textStyle: Theme.typography.caption
+                        color: Theme.color.labelSecondary
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: Math.max(96, albumHeroCol.implicitHeight + 2 * Theme.spacing.s16)
+                    radius: Theme.radius.r16
+                    color: Theme.color.surfaceSunken
+
+                    Artwork {
+                        id: albumHeroCov
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s16
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 72
+                        height: 72
+                        radius: Theme.radius.r12
+                        placeholderIcon: "album"
+                        source: String(PluginManager.activeOnlineAlbum.coverUrl ?? "")
+                    }
+
+                    Column {
+                        id: albumHeroCol
+                        anchors.left: albumHeroCov.right
+                        anchors.leftMargin: Theme.spacing.s16
+                        anchors.right: albumPlayAllBtn.left
+                        anchors.rightMargin: Theme.spacing.s16
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s4
+
+                        Label {
+                            width: parent.width
+                            text: String(PluginManager.activeOnlineAlbum.name ?? "")
+                            textStyle: Theme.typography.title2
+                            elide: Text.ElideRight
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Label {
+                                id: albumArtistLink
+                                visible: String(PluginManager.activeOnlineAlbum.artist ?? "") !== ""
+                                text: String(PluginManager.activeOnlineAlbum.artist ?? "")
+                                textStyle: Theme.typography.captionStrong
+                                color: albumArtistArea.containsMouse ? Theme.color.accent : Theme.color.labelPrimary
+
+                                MouseArea {
+                                    id: albumArtistArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        const aid = String(PluginManager.activeOnlineAlbum.artistId ?? "");
+                                        const aname = String(PluginManager.activeOnlineAlbum.artist ?? "");
+                                        const pid = String(PluginManager.activeOnlineAlbum.pluginId ?? "");
+                                        PluginManager.closeOnlineAlbum();
+                                        page.onlineArtistSubTab = 0;
+                                        if (aid !== "") {
+                                            PluginManager.openOnlineArtist({
+                                                id: aid,
+                                                name: aname,
+                                                pluginId: pid,
+                                                source: String(PluginManager.activeOnlineAlbum.source ?? "")
+                                            });
+                                        } else {
+                                            PluginManager.openOnlineArtistByName(aname, pid);
+                                        }
+                                    }
+                                }
+                            }
+
+                            Label {
+                                text: {
+                                    if (PluginManager.onlineAlbumLoading)
+                                        return qsTr("Loading album tracks…");
+                                    const parts = [];
+                                    const yr = String(PluginManager.activeOnlineAlbum.publishYear ?? "");
+                                    if (yr !== "") parts.push(yr);
+                                    const tc = PluginManager.activeOnlineAlbumTracks.length;
+                                    if (tc > 0) parts.push(qsTr("%1 tracks").arg(tc));
+                                    return parts.join(" · ");
+                                }
+                                textStyle: Theme.typography.caption
+                                color: Theme.color.labelSecondary
+                            }
+                        }
+
+                        Label {
+                            visible: String(PluginManager.activeOnlineAlbum.description ?? "").trim() !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            text: String(PluginManager.activeOnlineAlbum.description ?? "")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelTertiary
+                        }
+                    }
+
+                    Button {
+                        id: albumPlayAllBtn
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.s16
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 34
+                        variant: "primary"
+                        iconName: "play"
+                        enabled: PluginManager.activeOnlineAlbumTracks.length > 0 && !PluginManager.onlineAlbumLoading
+                        text: qsTr("Play All")
+                        onClicked: PluginManager.playOnlineTrackList(
+                            PluginManager.activeOnlineAlbumTracks, 0,
+                            PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                    }
+                }
+
+                Label {
+                    visible: PluginManager.onlineAlbumError !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: PluginManager.onlineAlbumError
+                    textStyle: Theme.typography.caption
+                    color: "#F5C469"
+                }
+            }
+        }
+
+        footer: Item {
+            width: 1
+            height: page.bottomInset + Theme.spacing.s48
+        }
+
+        delegate: Item {
+            id: albTrackWrap
+            required property var modelData
+            required property int index
+            width: onlineAlbumView.width
+            height: 58
+
+            Rectangle {
+                id: albTrackRow
+                x: Theme.spacing.s32
+                width: Math.min(onlineAlbumView.width - 2 * Theme.spacing.s32, 1040)
+                height: 58
+                radius: Theme.radius.r12
+                readonly property bool playing: page.isCloudTrackCurrentlyPlaying(albTrackWrap.modelData)
+                readonly property string rowPluginId: String(albTrackWrap.modelData.pluginId ?? "")
+                readonly property string rowTrackId: String(albTrackWrap.modelData.id ?? "")
+                readonly property bool downloaded: PluginManager.downloadedCatalogVersion >= 0
+                    && PluginManager.isOnlineTrackDownloaded(
+                        String(albTrackWrap.modelData.title ?? ""), String(albTrackWrap.modelData.artist ?? ""))
+                readonly property bool hasLocalFile: String(albTrackWrap.modelData.localPath ?? "") !== "" || downloaded
+                readonly property bool canCloudLike: rowPluginId !== "" && rowTrackId !== ""
+                    && PluginManager.pluginSupportsCloudLike(rowPluginId)
+                readonly property bool canCloudCollect: rowPluginId !== "" && rowTrackId !== ""
+                    && PluginManager.pluginSupportsCloudPlaylistEdit(rowPluginId)
+                readonly property bool cloudLiked: canCloudLike && PluginManager.cloudLikesVersion >= 0
+                    && PluginManager.isCloudTrackLiked(rowPluginId, rowTrackId)
+                color: playing
+                    ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
+                    : albTrackArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+                border.width: playing ? 1 : 0
+                border.color: Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.45)
+
+                MouseArea {
+                    id: albTrackArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onDoubleClicked: PluginManager.playOnlineTrackList(
+                        PluginManager.activeOnlineAlbumTracks, albTrackWrap.index,
+                        PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                }
+
+                Label {
+                    id: albTrackNo
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.spacing.s16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24
+                    horizontalAlignment: Text.AlignHCenter
+                    text: (albTrackWrap.index + 1 < 10 ? "0" : "") + (albTrackWrap.index + 1)
+                    textStyle: Theme.typography.caption
+                    tabularNumbers: true
+                    color: albTrackRow.playing ? Theme.color.accent : Theme.color.labelTertiary
+                }
+
+                Column {
+                    anchors.left: albTrackNo.right
+                    anchors.leftMargin: Theme.spacing.s12
+                    anchors.right: albTrackActions.left
+                    anchors.rightMargin: Theme.spacing.s12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Label {
+                        width: parent.width
+                        text: String(albTrackWrap.modelData.title ?? "")
+                        textStyle: Theme.typography.body
+                        color: albTrackRow.playing ? Theme.color.accent : Theme.color.labelPrimary
+                        elide: Text.ElideRight
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: {
+                            const parts = [];
+                            const ar = String(albTrackWrap.modelData.artist ?? "");
+                            if (ar !== "") parts.push(ar);
+                            if (albTrackRow.hasLocalFile) parts.push(qsTr("Local"));
+                            const badge = String(albTrackWrap.modelData.badge ?? "");
+                            if (badge !== "") parts.push(badge);
+                            const dur = page.formatNetDuration(Number(albTrackWrap.modelData.duration ?? 0));
+                            if (dur !== "") parts.push(dur);
+                            return parts.join(" · ");
+                        }
+                        textStyle: Theme.typography.caption
+                        color: Theme.color.labelSecondary
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Row {
+                    id: albTrackActions
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spacing.s12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Theme.spacing.s8
+
+                    IconButton {
+                        visible: albTrackRow.canCloudLike
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: albTrackRow.cloudLiked ? "heartFilled" : "heart"
+                        iconColor: albTrackRow.cloudLiked ? Theme.color.danger : Theme.color.labelSecondary
+                        accessibleName: albTrackRow.cloudLiked ? qsTr("Unlike on Cloud") : qsTr("Like on Cloud")
+                        onClicked: PluginManager.toggleCloudTrackLike(albTrackWrap.modelData)
+                    }
+
+                    IconButton {
+                        visible: albTrackRow.canCloudCollect
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: "plus"
+                        iconColor: Theme.color.labelSecondary
+                        accessibleName: qsTr("Add to Cloud Playlist")
+                        onClicked: page.openCloudCollectDialog(albTrackWrap.modelData)
+                    }
+
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: "download"
+                        iconColor: albTrackRow.hasLocalFile ? Theme.color.accent : Theme.color.labelSecondary
+                        enabled: albTrackRow.hasLocalFile || !PluginManager.onlineDownloading
+                        accessibleName: albTrackRow.hasLocalFile ? qsTr("Already in Local Library") : qsTr("Download")
+                        onClicked: {
+                            if (albTrackRow.downloaded) {
+                                PluginManager.openDownloadsDirectory();
+                            } else if (!albTrackRow.hasLocalFile) {
+                                PluginManager.downloadOnlineTrack(
+                                    albTrackWrap.modelData, AppSettings.networkProxyUrl);
+                            }
+                        }
+                    }
+
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        iconSize: 15
+                        iconName: "queue"
+                        iconColor: Theme.color.labelSecondary
+                        accessibleName: qsTr("Play Next")
+                        onClicked: PluginManager.playNextOnlineTrack(albTrackWrap.modelData)
+                    }
+
+                    Button {
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 32
+                        variant: albTrackRow.playing ? "primary" : "secondary"
+                        iconName: "play"
+                        text: (albTrackRow.playing && PluginManager.onlineTrackResolving)
+                            ? qsTr("Resolving…")
+                            : (albTrackRow.playing ? qsTr("Playing") : qsTr("Play"))
+                        onClicked: PluginManager.playOnlineTrackList(
+                            PluginManager.activeOnlineAlbumTracks, albTrackWrap.index,
+                            PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                    }
+                }
+            }
         }
     }
 

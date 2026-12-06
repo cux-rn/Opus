@@ -451,6 +451,7 @@ PluginManager::PluginManager(QObject* parent)
     m_cachePool.setMaxThreadCount(2);
     m_cacheCancel = std::make_shared<std::atomic_bool>(false);
     loadEnabledSet();
+    loadOnlineSearchHistory();
     reloadPlugins();
 }
 
@@ -804,11 +805,27 @@ void PluginManager::loadPluginRuntime(PluginInfo& info) {
         engine->globalObject().property(QStringLiteral("toggleAccountLike")).isCallable();
     const bool hasAccountPlaylistEditFn =
         engine->globalObject().property(QStringLiteral("modifyAccountPlaylistTrack")).isCallable();
+    const bool hasSearchArtistsFn =
+        engine->globalObject().property(QStringLiteral("searchArtists")).isCallable();
+    const bool hasSearchAlbumsFn =
+        engine->globalObject().property(QStringLiteral("searchAlbums")).isCallable();
+    const bool hasSearchPlaylistsFn =
+        engine->globalObject().property(QStringLiteral("searchPlaylists")).isCallable();
+    const bool hasArtistDetailFn =
+        engine->globalObject().property(QStringLiteral("getArtistDetail")).isCallable();
+    const bool hasAlbumTracksFn =
+        engine->globalObject().property(QStringLiteral("getAlbumTracks")).isCallable();
+    const bool hasSearchSuggestionsFn =
+        engine->globalObject().property(QStringLiteral("getSearchSuggestions")).isCallable();
+    const bool hasHotSearchFn =
+        engine->globalObject().property(QStringLiteral("getHotSearchKeywords")).isCallable();
     info.loaded = true;
     m_runtimes.push_back({info.id, info.name.isEmpty() ? info.id : info.name, scriptPath, source, permSet,
                           std::move(engine), storagePath, hasLyricsFn, hasMetadataFn, hasArtistFn,
                           hasTracksFn, hasResolveStreamFn, hasAccountPlaylistsFn,
-                          hasAccountPlaylistTracksFn, hasAccountLikeFn, hasAccountPlaylistEditFn});
+                          hasAccountPlaylistTracksFn, hasAccountLikeFn, hasAccountPlaylistEditFn,
+                          hasSearchArtistsFn, hasSearchAlbumsFn, hasSearchPlaylistsFn, hasArtistDetailFn,
+                          hasAlbumTracksFn, hasSearchSuggestionsFn, hasHotSearchFn});
 }
 
 void PluginManager::reloadPlugins() {
@@ -1169,7 +1186,7 @@ int PluginManager::runPluginHookAsync(
     const QString& hookName, const QVariantMap& query,
     std::function<void(const QString& pluginId, const QString& pluginName, const QVariant& result)>
         onEachPlugin,
-    std::function<void()> onAllDone) {
+    std::function<void()> onAllDone, const QString& pluginFilterId) {
     struct TaskSpec {
         QString id;
         QString name;
@@ -1179,12 +1196,21 @@ int PluginManager::runPluginHookAsync(
         QString storagePath;
     };
 
+    const QString filterTrim = pluginFilterId.trimmed();
     std::vector<TaskSpec> tasks;
     for (const LoadedRuntime& rt : m_runtimes) {
+        if (!filterTrim.isEmpty() && rt.id != filterTrim) {
+            continue;
+        }
         const bool match = (hookName == QLatin1String("searchLyrics") && rt.hasLyricsFn) ||
                            (hookName == QLatin1String("searchMetadata") && rt.hasMetadataFn) ||
                            (hookName == QLatin1String("searchArtist") && rt.hasArtistFn) ||
-                           (hookName == QLatin1String("searchTracks") && rt.hasTracksFn);
+                           (hookName == QLatin1String("searchTracks") && rt.hasTracksFn) ||
+                           (hookName == QLatin1String("searchArtists") && rt.hasSearchArtistsFn) ||
+                           (hookName == QLatin1String("searchAlbums") && rt.hasSearchAlbumsFn) ||
+                           (hookName == QLatin1String("searchPlaylists") && rt.hasSearchPlaylistsFn) ||
+                           (hookName == QLatin1String("getSearchSuggestions") && rt.hasSearchSuggestionsFn) ||
+                           (hookName == QLatin1String("getHotSearchKeywords") && rt.hasHotSearchFn);
         if (!match || rt.scriptSource.isEmpty()) {
             continue;
         }
@@ -1366,17 +1392,206 @@ QVariantList PluginManager::onlineTrackSources() const {
     return out;
 }
 
+void PluginManager::loadOnlineSearchHistory() {
+    QSettings settings(resolveSettingsFile(), QSettings::IniFormat);
+    const QStringList raw = settings.value(QStringLiteral("online/searchHistory")).toStringList();
+    m_onlineSearchHistory.clear();
+    for (const QString& item : raw) {
+        const QString t = item.trimmed();
+        if (!t.isEmpty() && !m_onlineSearchHistory.contains(t, Qt::CaseInsensitive)) {
+            m_onlineSearchHistory.append(t);
+            if (m_onlineSearchHistory.size() >= 15) {
+                break;
+            }
+        }
+    }
+}
+
+void PluginManager::saveOnlineSearchHistory() const {
+    QSettings settings(resolveSettingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/searchHistory"), m_onlineSearchHistory);
+    settings.sync();
+}
+
+void PluginManager::recordOnlineSearchHistory(const QString& keyword) {
+    const QString t = keyword.trimmed();
+    if (t.isEmpty()) {
+        return;
+    }
+    for (qsizetype i = m_onlineSearchHistory.size() - 1; i >= 0; --i) {
+        if (m_onlineSearchHistory[i].compare(t, Qt::CaseInsensitive) == 0) {
+            m_onlineSearchHistory.removeAt(i);
+        }
+    }
+    m_onlineSearchHistory.prepend(t);
+    while (m_onlineSearchHistory.size() > 15) {
+        m_onlineSearchHistory.removeLast();
+    }
+    saveOnlineSearchHistory();
+    emit onlineSearchHistoryChanged();
+}
+
+void PluginManager::removeOnlineSearchHistory(const QString& keyword) {
+    const QString t = keyword.trimmed();
+    if (t.isEmpty()) {
+        return;
+    }
+    bool changed = false;
+    for (qsizetype i = m_onlineSearchHistory.size() - 1; i >= 0; --i) {
+        if (m_onlineSearchHistory[i].compare(t, Qt::CaseInsensitive) == 0) {
+            m_onlineSearchHistory.removeAt(i);
+            changed = true;
+        }
+    }
+    if (changed) {
+        saveOnlineSearchHistory();
+        emit onlineSearchHistoryChanged();
+    }
+}
+
+void PluginManager::clearOnlineSearchHistory() {
+    if (m_onlineSearchHistory.isEmpty()) {
+        return;
+    }
+    m_onlineSearchHistory.clear();
+    saveOnlineSearchHistory();
+    emit onlineSearchHistoryChanged();
+}
+
+void PluginManager::clearOnlineSearchSuggestions() {
+    ++m_onlineSuggestGen;
+    if (m_onlineSearchSuggestions.isEmpty()) {
+        return;
+    }
+    m_onlineSearchSuggestions.clear();
+    emit onlineSuggestionsChanged();
+}
+
+void PluginManager::requestOnlineSearchSuggestions(const QString& keyword, const QString& pluginFilterId) {
+    const QString trimmed = keyword.trimmed();
+    if (trimmed.isEmpty()) {
+        clearOnlineSearchSuggestions();
+        return;
+    }
+    ++m_onlineSuggestGen;
+    const std::uint64_t gen = m_onlineSuggestGen;
+    auto seen = std::make_shared<QSet<QString>>();
+    m_onlineSearchSuggestions.clear();
+    const QVariantMap query{{QStringLiteral("keyword"), trimmed}};
+    const int started = runPluginHookAsync(
+        QStringLiteral("getSearchSuggestions"), query,
+        [this, gen, seen](const QString& pluginId, const QString& pluginName, const QVariant& result) {
+            if (gen != m_onlineSuggestGen || result.typeId() != QMetaType::QVariantList) {
+                return;
+            }
+            bool added = false;
+            for (const QVariant& item : result.toList()) {
+                if (m_onlineSearchSuggestions.size() >= 10) {
+                    break;
+                }
+                QVariantMap m;
+                if (item.typeId() == QMetaType::QString) {
+                    const QString txt = item.toString().trimmed();
+                    if (txt.isEmpty()) {
+                        continue;
+                    }
+                    m.insert(QStringLiteral("text"), txt);
+                    m.insert(QStringLiteral("type"), QStringLiteral("keyword"));
+                } else {
+                    m = item.toMap();
+                    const QString txt = m.value(QStringLiteral("text")).toString().trimmed();
+                    if (txt.isEmpty()) {
+                        continue;
+                    }
+                    m.insert(QStringLiteral("text"), txt);
+                    if (m.value(QStringLiteral("type")).toString().trimmed().isEmpty()) {
+                        m.insert(QStringLiteral("type"), QStringLiteral("keyword"));
+                    }
+                }
+                const QString dedupKey = m.value(QStringLiteral("type")).toString().toLower() +
+                                         QLatin1Char(':') + m.value(QStringLiteral("text")).toString().toLower();
+                if (seen->contains(dedupKey)) {
+                    continue;
+                }
+                seen->insert(dedupKey);
+                m.insert(QStringLiteral("pluginId"), pluginId);
+                m.insert(QStringLiteral("source"), pluginName);
+                m_onlineSearchSuggestions.append(m);
+                added = true;
+            }
+            if (added) {
+                emit onlineSuggestionsChanged();
+            }
+        },
+        [this, gen]() {
+            if (gen == m_onlineSuggestGen) {
+                emit onlineSuggestionsChanged();
+            }
+        },
+        pluginFilterId);
+    if (started == 0) {
+        emit onlineSuggestionsChanged();
+    }
+}
+
+void PluginManager::loadOnlineHotKeywords(const QString& pluginFilterId) {
+    ++m_onlineHotGen;
+    const std::uint64_t gen = m_onlineHotGen;
+    auto seen = std::make_shared<QSet<QString>>();
+    auto freshBox = std::make_shared<QStringList>();
+    const int started = runPluginHookAsync(
+        QStringLiteral("getHotSearchKeywords"), QVariantMap{},
+        [this, gen, seen, freshBox](const QString& /*pluginId*/, const QString& /*pluginName*/,
+                                    const QVariant& result) {
+            if (gen != m_onlineHotGen || result.typeId() != QMetaType::QVariantList) {
+                return;
+            }
+            bool added = false;
+            for (const QVariant& item : result.toList()) {
+                if (freshBox->size() >= 16) {
+                    break;
+                }
+                const QString kw = (item.typeId() == QMetaType::QString)
+                                       ? item.toString().trimmed()
+                                       : item.toMap().value(QStringLiteral("keyword")).toString().trimmed();
+                if (kw.isEmpty()) {
+                    continue;
+                }
+                const QString lower = kw.toLower();
+                if (seen->contains(lower)) {
+                    continue;
+                }
+                seen->insert(lower);
+                freshBox->append(kw);
+                added = true;
+            }
+            if (added) {
+                m_onlineHotKeywords = *freshBox;
+                emit onlineHotKeywordsChanged();
+            }
+        },
+        []() {}, pluginFilterId);
+    (void)started;
+}
+
 void PluginManager::clearOnlineTracks() {
     ++m_onlineTracksGen;
     ++m_onlineResolveGen;
     if (!m_onlineTracksSearching && !m_onlineTrackResolving && m_onlineTrackResults.isEmpty() &&
-        m_onlineTracksError.isEmpty()) {
+        m_onlineArtistResults.isEmpty() && m_onlineAlbumResults.isEmpty() && m_onlinePlaylistResults.isEmpty() &&
+        m_onlineTracksError.isEmpty() && m_onlineSearchKeyword.isEmpty()) {
         return;
     }
     m_onlineTracksSearching = false;
     m_onlineTrackResolving = false;
     m_onlineTrackResults.clear();
+    m_onlineArtistResults.clear();
+    m_onlineAlbumResults.clear();
+    m_onlinePlaylistResults.clear();
     m_onlineTracksError.clear();
+    m_onlineSearchKeyword.clear();
+    m_onlineSearchOffset = 0;
+    m_onlineSearchCanLoadMore = false;
     emit onlineTracksChanged();
 }
 
@@ -1389,73 +1604,625 @@ void PluginManager::clearOnlineTracksError() {
 }
 
 void PluginManager::searchOnlineTracks(const QString& keyword, const QString& pluginFilterId) {
+    searchOnline(keyword, QStringLiteral("track"), pluginFilterId, false);
+}
+
+void PluginManager::searchOnline(const QString& keyword, const QString& type, const QString& pluginFilterId,
+                                 bool loadMore) {
     const QString trimmed = keyword.trimmed();
     if (trimmed.isEmpty()) {
         clearOnlineTracks();
         return;
     }
+    const QString normType =
+        (type == QLatin1String("artist") || type == QLatin1String("album") || type == QLatin1String("playlist"))
+            ? type
+            : QStringLiteral("track");
     const QString filterId = pluginFilterId.trimmed();
+    const bool appendMode = loadMore && trimmed == m_onlineSearchKeyword && normType == m_onlineSearchType &&
+                            filterId == m_onlineSearchFilterId;
+
+    if (!appendMode) {
+        recordOnlineSearchHistory(trimmed);
+        clearOnlineSearchSuggestions();
+    }
+
     ++m_onlineTracksGen;
     const std::uint64_t gen = m_onlineTracksGen;
-    m_onlineTrackResults.clear();
+    m_onlineSearchType = normType;
+    m_onlineSearchKeyword = trimmed;
+    m_onlineSearchFilterId = filterId;
     m_onlineTracksError.clear();
 
-    const QVariantMap query{{QStringLiteral("keyword"), trimmed}, {QStringLiteral("limit"), 12}};
-    const int started = runPluginHookAsync(
-        QStringLiteral("searchTracks"), query,
-        [this, gen, filterId](const QString& pluginId, const QString& pluginName, const QVariant& result) {
+    constexpr int kPageLimit = 20;
+    if (appendMode) {
+        m_onlineSearchOffset += kPageLimit;
+    } else {
+        m_onlineSearchOffset = 0;
+        m_onlineSearchCanLoadMore = false;
+        m_onlineTrackResults.clear();
+        m_onlineArtistResults.clear();
+        m_onlineAlbumResults.clear();
+        m_onlinePlaylistResults.clear();
+    }
+    const int offset = m_onlineSearchOffset;
+
+    auto dedupKeys = std::make_shared<QSet<QString>>();
+    const auto seedExisting = [&](const QVariantList& existing, const QString& fallbackField) {
+        for (const QVariant& item : existing) {
+            const QVariantMap m = item.toMap();
+            const QString pid = m.value(QStringLiteral("pluginId")).toString();
+            const QString id = m.value(QStringLiteral("id")).toString();
+            const QString key =
+                pid + QLatin1Char(':') + (id.isEmpty() ? m.value(fallbackField).toString().toLower() : id);
+            dedupKeys->insert(key);
+        }
+    };
+    if (appendMode) {
+        if (normType == QLatin1String("track")) {
+            seedExisting(m_onlineTrackResults, QStringLiteral("title"));
+        } else if (normType == QLatin1String("artist")) {
+            seedExisting(m_onlineArtistResults, QStringLiteral("name"));
+        } else if (normType == QLatin1String("album")) {
+            seedExisting(m_onlineAlbumResults, QStringLiteral("name"));
+        } else if (normType == QLatin1String("playlist")) {
+            seedExisting(m_onlinePlaylistResults, QStringLiteral("name"));
+        }
+    }
+
+    auto gotNewItems = std::make_shared<int>(0);
+    const QVariantMap query{
+        {QStringLiteral("keyword"), trimmed},
+        {QStringLiteral("limit"), kPageLimit},
+        {QStringLiteral("offset"), offset},
+        {QStringLiteral("page"), (offset / kPageLimit) + 1},
+    };
+
+    const QString hookName = (normType == QLatin1String("artist"))     ? QStringLiteral("searchArtists")
+                             : (normType == QLatin1String("album"))    ? QStringLiteral("searchAlbums")
+                             : (normType == QLatin1String("playlist")) ? QStringLiteral("searchPlaylists")
+                                                                       : QStringLiteral("searchTracks");
+
+    int started = runPluginHookAsync(
+        hookName, query,
+        [this, gen, normType, dedupKeys, gotNewItems](const QString& pluginId, const QString& pluginName,
+                                                      const QVariant& result) {
             if (gen != m_onlineTracksGen || result.typeId() != QMetaType::QVariantList) {
-                return;
-            }
-            if (!filterId.isEmpty() && pluginId != filterId) {
                 return;
             }
             const QVariantList arr = result.toList();
             bool added = false;
             for (const QVariant& item : arr) {
                 QVariantMap m = item.toMap();
-                if (m.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                const QString primaryField =
+                    (normType == QLatin1String("track")) ? QStringLiteral("title") : QStringLiteral("name");
+                if (m.value(primaryField).toString().trimmed().isEmpty()) {
                     continue;
                 }
+                const QString itemId = m.value(QStringLiteral("id")).toString().trimmed();
+                const QString dkey =
+                    pluginId + QLatin1Char(':') +
+                    (itemId.isEmpty() ? m.value(primaryField).toString().trimmed().toLower() : itemId);
+                if (dedupKeys->contains(dkey)) {
+                    continue;
+                }
+                dedupKeys->insert(dkey);
                 const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
                 m.insert(QStringLiteral("pluginId"), pluginId);
                 m.insert(QStringLiteral("source"), customSrc.isEmpty() ? pluginName : customSrc);
-                const QString localMatch = findLocalLibraryTrackPath(
-                    m.value(QStringLiteral("title")).toString(),
-                    m.value(QStringLiteral("artist")).toString(),
-                    m.value(QStringLiteral("duration"), 0.0).toDouble());
-                if (!localMatch.isEmpty()) {
-                    m.insert(QStringLiteral("localPath"), localMatch);
+                if (normType == QLatin1String("track")) {
+                    const QString localMatch = findLocalLibraryTrackPathFast(
+                        m.value(QStringLiteral("title")).toString(),
+                        m.value(QStringLiteral("artist")).toString(),
+                        m.value(QStringLiteral("duration"), 0.0).toDouble());
+                    if (!localMatch.isEmpty()) {
+                        m.insert(QStringLiteral("localPath"), localMatch);
+                    }
+                    m_onlineTrackResults.append(m);
+                } else if (normType == QLatin1String("artist")) {
+                    m_onlineArtistResults.append(m);
+                } else if (normType == QLatin1String("album")) {
+                    m_onlineAlbumResults.append(m);
+                } else {
+                    m_onlinePlaylistResults.append(m);
                 }
-                m_onlineTrackResults.append(m);
+                (*gotNewItems) += 1;
                 added = true;
             }
             if (added) {
+                m_onlineSearchCanLoadMore = (*gotNewItems >= 6);
                 emit onlineTracksChanged();
             }
         },
-        [this, gen]() {
+        [this, gen, normType, appendMode, gotNewItems]() {
             if (gen != m_onlineTracksGen) {
                 return;
             }
             m_onlineTracksSearching = false;
-            if (m_onlineTrackResults.isEmpty()) {
-                m_onlineTracksError = tr("No playable online tracks matched this query.");
+            m_onlineSearchCanLoadMore = (*gotNewItems >= 6);
+            const bool empty = (normType == QLatin1String("track"))     ? m_onlineTrackResults.isEmpty()
+                               : (normType == QLatin1String("artist"))  ? m_onlineArtistResults.isEmpty()
+                               : (normType == QLatin1String("album"))   ? m_onlineAlbumResults.isEmpty()
+                                                                        : m_onlinePlaylistResults.isEmpty();
+            if (empty && !appendMode) {
+                if (normType == QLatin1String("artist")) {
+                    m_onlineTracksError = tr("No matching artists found.");
+                } else if (normType == QLatin1String("album")) {
+                    m_onlineTracksError = tr("No matching albums found.");
+                } else if (normType == QLatin1String("playlist")) {
+                    m_onlineTracksError = tr("No matching playlists found.");
+                } else {
+                    m_onlineTracksError = tr("No playable online tracks matched this query.");
+                }
             }
             emit onlineTracksChanged();
-        });
+        },
+        filterId);
+
+    // Graceful fallback: if searching for Artists/Albums and no enabled plugin implements that hook,
+    // synthesize unique artist/album cards from `searchTracks` so every plugin stays usable.
+    if (started == 0 && normType == QLatin1String("artist") && !appendMode) {
+        started = runPluginHookAsync(
+            QStringLiteral("searchTracks"), query,
+            [this, gen, dedupKeys](const QString& pluginId, const QString& pluginName,
+                                   const QVariant& result) {
+                if (gen != m_onlineTracksGen || result.typeId() != QMetaType::QVariantList) {
+                    return;
+                }
+                bool added = false;
+                for (const QVariant& item : result.toList()) {
+                    const QVariantMap tm = item.toMap();
+                    const QString rawArtist = tm.value(QStringLiteral("artist")).toString().trimmed();
+                    if (rawArtist.isEmpty()) {
+                        continue;
+                    }
+                    const QString firstArtist = rawArtist.section(QLatin1Char('/'), 0, 0).trimmed();
+                    if (firstArtist.isEmpty()) {
+                        continue;
+                    }
+                    const QString dkey = pluginId + QLatin1Char(':') + firstArtist.toLower();
+                    if (dedupKeys->contains(dkey)) {
+                        continue;
+                    }
+                    dedupKeys->insert(dkey);
+                    const QString customSrc = tm.value(QStringLiteral("source")).toString().trimmed();
+                    m_onlineArtistResults.append(QVariantMap{
+                        {QStringLiteral("id"), tm.value(QStringLiteral("artistId")).toString()},
+                        {QStringLiteral("name"), firstArtist},
+                        {QStringLiteral("avatarUrl"), tm.value(QStringLiteral("coverUrl")).toString()},
+                        {QStringLiteral("pluginId"), pluginId},
+                        {QStringLiteral("source"), customSrc.isEmpty() ? pluginName : customSrc},
+                    });
+                    added = true;
+                }
+                if (added) {
+                    emit onlineTracksChanged();
+                }
+            },
+            [this, gen]() {
+                if (gen != m_onlineTracksGen) {
+                    return;
+                }
+                m_onlineTracksSearching = false;
+                if (m_onlineArtistResults.isEmpty()) {
+                    m_onlineTracksError = tr("No matching artists found.");
+                }
+                emit onlineTracksChanged();
+            },
+            filterId);
+    }
 
     if (started == 0) {
         m_onlineTracksSearching = false;
+        m_onlineSearchCanLoadMore = false;
         m_onlineTracksError =
-            tr("No online music search plugin is enabled. Install and enable a searchTracks plugin in "
-               "Settings → Plugins.");
+            (normType == QLatin1String("track"))
+                ? tr("No online music search plugin is enabled. Install and enable a searchTracks plugin in "
+                     "Settings → Plugins.")
+                : tr("No enabled online plugin supports this search category yet.");
         emit onlineTracksChanged();
         return;
     }
 
     m_onlineTracksSearching = true;
     emit onlineTracksChanged();
+}
+
+void PluginManager::openOnlineArtist(const QVariantMap& artist) {
+    if (artist.isEmpty()) {
+        return;
+    }
+    const QString pluginId = artist.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString artistName = artist.value(QStringLiteral("name")).toString().trimmed();
+    if (artistName.isEmpty() && artist.value(QStringLiteral("id")).toString().trimmed().isEmpty()) {
+        return;
+    }
+
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (!pluginId.isEmpty() && rt.id == pluginId && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr) {
+        for (const LoadedRuntime& rt : m_runtimes) {
+            if ((rt.hasArtistDetailFn || rt.hasTracksFn) && !rt.scriptSource.isEmpty()) {
+                targetRt = &rt;
+                break;
+            }
+        }
+    }
+    if (targetRt == nullptr) {
+        m_onlineArtistOpen = true;
+        m_onlineArtistLoading = false;
+        m_activeOnlineArtist = artist;
+        m_activeOnlineArtistTracks.clear();
+        m_activeOnlineArtistAlbums.clear();
+        m_onlineArtistError = tr("No enabled online plugin can load this artist page.");
+        emit onlineArtistChanged();
+        return;
+    }
+
+    ++m_onlineArtistGen;
+    const std::uint64_t gen = m_onlineArtistGen;
+    m_onlineArtistOpen = true;
+    m_onlineArtistLoading = true;
+    m_activeOnlineArtist = artist;
+    if (m_activeOnlineArtist.value(QStringLiteral("pluginId")).toString().trimmed().isEmpty()) {
+        m_activeOnlineArtist.insert(QStringLiteral("pluginId"), targetRt->id);
+    }
+    if (m_activeOnlineArtist.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+        m_activeOnlineArtist.insert(QStringLiteral("source"), targetRt->name);
+    }
+    m_activeOnlineArtistTracks.clear();
+    m_activeOnlineArtistAlbums.clear();
+    m_onlineArtistError.clear();
+    emit onlineArtistChanged();
+
+    const QString id = targetRt->id;
+    const QString name = targetRt->name;
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QVariantMap reqArtist = m_activeOnlineArtist;
+    const QPointer<PluginManager> self(this);
+
+    QThreadPool::globalInstance()->start(
+        [self, gen, id, name, scriptPath, scriptSource, perms, storagePath, effProxy, reqArtist] {
+            QVariantMap profile = reqArtist;
+            QVariantList tracks;
+            QVariantList albums;
+            QString err;
+            {
+                QJSEngine engine;
+                auto* bridge = new PluginHostBridge(id, perms, storagePath, nullptr, nullptr, nullptr,
+                                                    &engine, effProxy, 12000);
+                engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+                const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+                if (evalRes.isError()) {
+                    err = evalRes.toString();
+                } else {
+                    QVariantMap lookupArg = reqArtist;
+                    const QString reqArtistId = lookupArg.value(QStringLiteral("id")).toString().trimmed();
+                    const QString reqArtistName = lookupArg.value(QStringLiteral("name")).toString().trimmed();
+                    // If caller clicked an artist name without an explicit artistId, resolve it via searchArtists first.
+                    if (reqArtistId.isEmpty() && !reqArtistName.isEmpty()) {
+                        QJSValue searchFn = engine.globalObject().property(QStringLiteral("searchArtists"));
+                        if (searchFn.isCallable()) {
+                            const QJSValue sRes = searchFn.call(
+                                {engine.toScriptValue(QVariantMap{{QStringLiteral("keyword"), reqArtistName},
+                                                                  {QStringLiteral("limit"), 5}})});
+                            if (!sRes.isError() && sRes.isArray()) {
+                                const QVariantList hits = sRes.toVariant().toList();
+                                QVariantMap best;
+                                for (const QVariant& hv : hits) {
+                                    const QVariantMap hm = hv.toMap();
+                                    if (hm.value(QStringLiteral("name"))
+                                            .toString()
+                                            .trimmed()
+                                            .compare(reqArtistName, Qt::CaseInsensitive) == 0) {
+                                        best = hm;
+                                        break;
+                                    }
+                                    if (best.isEmpty()) {
+                                        best = hm;
+                                    }
+                                }
+                                if (!best.isEmpty()) {
+                                    for (auto it = best.cbegin(); it != best.cend(); ++it) {
+                                        if (!it.value().toString().trimmed().isEmpty() ||
+                                            it.value().toInt() > 0) {
+                                            lookupArg.insert(it.key(), it.value());
+                                            profile.insert(it.key(), it.value());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    QJSValue detailFn = engine.globalObject().property(QStringLiteral("getArtistDetail"));
+                    if (detailFn.isCallable()) {
+                        const QJSValue dRes = detailFn.call({engine.toScriptValue(lookupArg)});
+                        if (dRes.isError()) {
+                            err = dRes.toString();
+                        } else if (dRes.isObject()) {
+                            const QVariantMap obj = dRes.toVariant().toMap();
+                            err = obj.value(QStringLiteral("error")).toString().trimmed();
+                            const QVariantMap retArtist = obj.value(QStringLiteral("artist")).toMap();
+                            for (auto it = retArtist.cbegin(); it != retArtist.cend(); ++it) {
+                                if (it.value().isValid() && !it.value().toString().trimmed().isEmpty()) {
+                                    profile.insert(it.key(), it.value());
+                                } else if (it.value().toInt() > 0) {
+                                    profile.insert(it.key(), it.value());
+                                }
+                            }
+                            for (const QVariant& tv : obj.value(QStringLiteral("tracks")).toList()) {
+                                QVariantMap tm = tv.toMap();
+                                if (tm.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                                    continue;
+                                }
+                                tm.insert(QStringLiteral("pluginId"), id);
+                                if (tm.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                    tm.insert(QStringLiteral("source"), name);
+                                }
+                                tracks.append(tm);
+                            }
+                            for (const QVariant& av : obj.value(QStringLiteral("albums")).toList()) {
+                                QVariantMap am = av.toMap();
+                                if (am.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
+                                    continue;
+                                }
+                                am.insert(QStringLiteral("pluginId"), id);
+                                if (am.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                    am.insert(QStringLiteral("source"), name);
+                                }
+                                albums.append(am);
+                            }
+                        }
+                    }
+
+                    // Fallback if plugin has no getArtistDetail or returned 0 tracks: query searchTracks by artist name.
+                    if (tracks.isEmpty() && !reqArtistName.isEmpty()) {
+                        QJSValue tracksFn = engine.globalObject().property(QStringLiteral("searchTracks"));
+                        if (tracksFn.isCallable()) {
+                            const QJSValue tRes = tracksFn.call(
+                                {engine.toScriptValue(QVariantMap{{QStringLiteral("keyword"), reqArtistName},
+                                                                  {QStringLiteral("limit"), 30},
+                                                                  {QStringLiteral("offset"), 0}})});
+                            if (!tRes.isError() && tRes.isArray()) {
+                                for (const QVariant& tv : tRes.toVariant().toList()) {
+                                    QVariantMap tm = tv.toMap();
+                                    if (tm.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                                        continue;
+                                    }
+                                    tm.insert(QStringLiteral("pluginId"), id);
+                                    if (tm.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                        tm.insert(QStringLiteral("source"), name);
+                                    }
+                                    tracks.append(tm);
+                                }
+                                if (!tracks.isEmpty()) {
+                                    err.clear();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, profile = std::move(profile), tracks = std::move(tracks),
+                 albums = std::move(albums), err = std::move(err)]() mutable {
+                    if (!self || gen != self->m_onlineArtistGen) {
+                        return;
+                    }
+                    self->m_onlineArtistLoading = false;
+                    self->m_activeOnlineArtist = std::move(profile);
+                    self->m_activeOnlineArtistTracks.clear();
+                    self->m_activeOnlineArtistTracks.reserve(tracks.size());
+                    for (const QVariant& tv : tracks) {
+                        QVariantMap tm = tv.toMap();
+                        const QString localMatch = self->findLocalLibraryTrackPathFast(
+                            tm.value(QStringLiteral("title")).toString(),
+                            tm.value(QStringLiteral("artist")).toString(),
+                            tm.value(QStringLiteral("duration"), 0.0).toDouble());
+                        if (!localMatch.isEmpty()) {
+                            tm.insert(QStringLiteral("localPath"), localMatch);
+                        }
+                        self->m_activeOnlineArtistTracks.append(tm);
+                    }
+                    self->m_activeOnlineArtistAlbums = std::move(albums);
+                    self->m_onlineArtistError =
+                        (!err.isEmpty() && self->m_activeOnlineArtistTracks.isEmpty()) ? err : QString();
+                    emit self->onlineArtistChanged();
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void PluginManager::openOnlineArtistByName(const QString& artistName, const QString& pluginId) {
+    const QString clean = artistName.section(QLatin1Char('/'), 0, 0).trimmed();
+    if (clean.isEmpty()) {
+        return;
+    }
+    QVariantMap m{{QStringLiteral("name"), clean}};
+    if (!pluginId.trimmed().isEmpty()) {
+        m.insert(QStringLiteral("pluginId"), pluginId.trimmed());
+    }
+    openOnlineArtist(m);
+}
+
+void PluginManager::closeOnlineArtist() {
+    ++m_onlineArtistGen;
+    if (!m_onlineArtistOpen && !m_onlineArtistLoading) {
+        return;
+    }
+    m_onlineArtistOpen = false;
+    m_onlineArtistLoading = false;
+    m_activeOnlineArtist.clear();
+    m_activeOnlineArtistTracks.clear();
+    m_activeOnlineArtistAlbums.clear();
+    m_onlineArtistError.clear();
+    emit onlineArtistChanged();
+}
+
+void PluginManager::openOnlineAlbum(const QVariantMap& album) {
+    if (album.isEmpty()) {
+        return;
+    }
+    const QString pluginId = album.value(QStringLiteral("pluginId")).toString().trimmed();
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (!pluginId.isEmpty() && rt.id == pluginId && rt.hasAlbumTracksFn && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr) {
+        for (const LoadedRuntime& rt : m_runtimes) {
+            if (rt.hasAlbumTracksFn && !rt.scriptSource.isEmpty()) {
+                targetRt = &rt;
+                break;
+            }
+        }
+    }
+    if (targetRt == nullptr) {
+        m_onlineAlbumOpen = true;
+        m_onlineAlbumLoading = false;
+        m_activeOnlineAlbum = album;
+        m_activeOnlineAlbumTracks.clear();
+        m_onlineAlbumError = tr("This plugin cannot load album tracklists.");
+        emit onlineAlbumChanged();
+        return;
+    }
+
+    ++m_onlineAlbumGen;
+    const std::uint64_t gen = m_onlineAlbumGen;
+    m_onlineAlbumOpen = true;
+    m_onlineAlbumLoading = true;
+    m_activeOnlineAlbum = album;
+    if (m_activeOnlineAlbum.value(QStringLiteral("pluginId")).toString().trimmed().isEmpty()) {
+        m_activeOnlineAlbum.insert(QStringLiteral("pluginId"), targetRt->id);
+    }
+    if (m_activeOnlineAlbum.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+        m_activeOnlineAlbum.insert(QStringLiteral("source"), targetRt->name);
+    }
+    m_activeOnlineAlbumTracks.clear();
+    m_onlineAlbumError.clear();
+    emit onlineAlbumChanged();
+
+    const QString id = targetRt->id;
+    const QString name = targetRt->name;
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QVariantMap reqAlbum = m_activeOnlineAlbum;
+    const QPointer<PluginManager> self(this);
+
+    QThreadPool::globalInstance()->start(
+        [self, gen, id, name, scriptPath, scriptSource, perms, storagePath, effProxy, reqAlbum] {
+            QVariantMap albumInfo = reqAlbum;
+            QVariantList tracks;
+            QString err;
+            {
+                QJSEngine engine;
+                auto* bridge = new PluginHostBridge(id, perms, storagePath, nullptr, nullptr, nullptr,
+                                                    &engine, effProxy, 12000);
+                engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+                const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+                if (evalRes.isError()) {
+                    err = evalRes.toString();
+                } else {
+                    QJSValue fn = engine.globalObject().property(QStringLiteral("getAlbumTracks"));
+                    if (fn.isCallable()) {
+                        const QJSValue res = fn.call({engine.toScriptValue(reqAlbum)});
+                        if (res.isError()) {
+                            err = res.toString();
+                        } else {
+                            QVariantList rawTracks;
+                            if (res.isArray()) {
+                                rawTracks = res.toVariant().toList();
+                            } else if (res.isObject()) {
+                                const QVariantMap obj = res.toVariant().toMap();
+                                err = obj.value(QStringLiteral("error")).toString().trimmed();
+                                const QVariantMap retAlbum = obj.value(QStringLiteral("album")).toMap();
+                                for (auto it = retAlbum.cbegin(); it != retAlbum.cend(); ++it) {
+                                    if (it.value().isValid() && !it.value().toString().trimmed().isEmpty()) {
+                                        albumInfo.insert(it.key(), it.value());
+                                    } else if (it.value().toInt() > 0) {
+                                        albumInfo.insert(it.key(), it.value());
+                                    }
+                                }
+                                rawTracks = obj.value(QStringLiteral("tracks")).toList();
+                            }
+                            for (const QVariant& tv : rawTracks) {
+                                QVariantMap tm = tv.toMap();
+                                if (tm.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                                    continue;
+                                }
+                                tm.insert(QStringLiteral("pluginId"), id);
+                                if (tm.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                    tm.insert(QStringLiteral("source"), name);
+                                }
+                                tracks.append(tm);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, albumInfo = std::move(albumInfo), tracks = std::move(tracks),
+                 err = std::move(err)]() mutable {
+                    if (!self || gen != self->m_onlineAlbumGen) {
+                        return;
+                    }
+                    self->m_onlineAlbumLoading = false;
+                    self->m_activeOnlineAlbum = std::move(albumInfo);
+                    self->m_activeOnlineAlbumTracks.clear();
+                    self->m_activeOnlineAlbumTracks.reserve(tracks.size());
+                    for (const QVariant& tv : tracks) {
+                        QVariantMap tm = tv.toMap();
+                        const QString localMatch = self->findLocalLibraryTrackPathFast(
+                            tm.value(QStringLiteral("title")).toString(),
+                            tm.value(QStringLiteral("artist")).toString(),
+                            tm.value(QStringLiteral("duration"), 0.0).toDouble());
+                        if (!localMatch.isEmpty()) {
+                            tm.insert(QStringLiteral("localPath"), localMatch);
+                        }
+                        self->m_activeOnlineAlbumTracks.append(tm);
+                    }
+                    self->m_onlineAlbumError =
+                        (!err.isEmpty() && self->m_activeOnlineAlbumTracks.isEmpty()) ? err : QString();
+                    emit self->onlineAlbumChanged();
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void PluginManager::closeOnlineAlbum() {
+    ++m_onlineAlbumGen;
+    if (!m_onlineAlbumOpen && !m_onlineAlbumLoading) {
+        return;
+    }
+    m_onlineAlbumOpen = false;
+    m_onlineAlbumLoading = false;
+    m_activeOnlineAlbum.clear();
+    m_activeOnlineAlbumTracks.clear();
+    m_onlineAlbumError.clear();
+    emit onlineAlbumChanged();
 }
 
 void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackController* playback,

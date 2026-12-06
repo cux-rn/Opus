@@ -590,5 +590,177 @@ TEST(PluginManagerTest, MultiPlatformSearchFilterPartialAuthErrorsAndCacheStats)
     PluginManager::setPluginsDirForTests({});
 }
 
+TEST(PluginManagerTest, CommercialSearchMultiEntityHistorySuggestionsAndArtistAlbumPages) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PluginManager::setPluginsDirForTests(tmp.path());
+
+    const QString plDir = tmp.filePath(QStringLiteral("comm-search"));
+    ASSERT_TRUE(QDir().mkpath(plDir));
+    {
+        QFile mf(QDir(plDir).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"json({
+            "id": "comm-search",
+            "name": "Commercial Mock",
+            "version": "1.0.0",
+            "entry": "main.js",
+            "permissions": []
+        })json");
+    }
+    {
+        QFile js(QDir(plDir).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(js.open(QIODevice::WriteOnly));
+        js.write(R"js(
+            function searchTracks(q) {
+                var off = Number((q && q.offset) || 0);
+                var out = [];
+                for (var i = 0; i < 6; ++i) {
+                    var n = off + i + 1;
+                    out.push({ id: "t" + n, title: q.keyword + " Song " + n, artist: "Jay", artistId: "ar1", album: "Fantasy", albumId: "al1", duration: 210 });
+                }
+                return out;
+            }
+            function searchArtists(q) {
+                return [{ id: "ar1", name: q.keyword, alias: "Jay Chou", songCount: 500, albumCount: 40 }];
+            }
+            function searchAlbums(q) {
+                return [{ id: "al1", name: q.keyword + " Album", artist: "Jay", artistId: "ar1", publishYear: "2001", trackCount: 10 }];
+            }
+            function searchPlaylists(q) {
+                return [{ id: "pl1", name: q.keyword + " Mix", creator: "Curator", trackCount: 30, playCount: 120000 }];
+            }
+            function getArtistDetail(a) {
+                return {
+                    artist: { id: a.id || "ar1", name: a.name || "Jay", bio: "Singer-songwriter", songCount: 500, albumCount: 40 },
+                    tracks: [{ id: "t1", title: "Nocturne", artist: "Jay", album: "November", duration: 226 }],
+                    albums: [{ id: "al1", name: "Fantasy", artist: "Jay", publishYear: "2001", trackCount: 10 }]
+                };
+            }
+            function getAlbumTracks(al) {
+                return {
+                    album: { id: al.id || "al1", name: "Fantasy", artist: "Jay", artistId: "ar1", publishYear: "2001", trackCount: 2 },
+                    tracks: [
+                        { id: "t1", title: "Love Before BC", artist: "Jay", duration: 234 },
+                        { id: "t2", title: "Simple Love", artist: "Jay", duration: 270 }
+                    ]
+                };
+            }
+            function getSearchSuggestions(q) {
+                return [
+                    { text: q.keyword + " Artist", type: "artist", id: "ar1" },
+                    { text: q.keyword + " Song", type: "track" }
+                ];
+            }
+            function getHotSearchKeywords() {
+                return ["Jay", "Ballads", "Hi-Res"];
+            }
+        )js");
+    }
+
+    PluginManager mgr;
+    mgr.setPluginEnabled(QStringLiteral("comm-search"), true);
+    mgr.clearOnlineSearchHistory();
+
+    auto waitUntil = [&](auto isBusy, auto signal) {
+        QEventLoop loop;
+        QObject::connect(&mgr, signal, &loop, [&]() {
+            if (!isBusy()) {
+                loop.quit();
+            }
+        });
+        QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+        if (isBusy()) {
+            loop.exec();
+        }
+    };
+
+    // 1. Track search + pagination + search history recording.
+    mgr.searchOnline(QStringLiteral("Jay"), QStringLiteral("track"), {}, false);
+    waitUntil([&] { return mgr.onlineTracksSearching(); }, &PluginManager::onlineTracksChanged);
+    EXPECT_EQ(mgr.onlineTrackResults().size(), 6);
+    EXPECT_TRUE(mgr.onlineSearchCanLoadMore());
+    ASSERT_FALSE(mgr.onlineSearchHistory().isEmpty());
+    EXPECT_EQ(mgr.onlineSearchHistory().first(), QStringLiteral("Jay"));
+
+    mgr.searchOnline(QStringLiteral("Jay"), QStringLiteral("track"), {}, true);
+    waitUntil([&] { return mgr.onlineTracksSearching(); }, &PluginManager::onlineTracksChanged);
+    EXPECT_EQ(mgr.onlineTrackResults().size(), 12);
+
+    // 2. Artist / Album / Playlist search tabs.
+    mgr.searchOnline(QStringLiteral("Jay"), QStringLiteral("artist"), {}, false);
+    waitUntil([&] { return mgr.onlineTracksSearching(); }, &PluginManager::onlineTracksChanged);
+    ASSERT_EQ(mgr.onlineArtistResults().size(), 1);
+    EXPECT_EQ(mgr.onlineArtistResults().first().toMap().value(QStringLiteral("id")).toString(),
+              QStringLiteral("ar1"));
+
+    mgr.searchOnline(QStringLiteral("Fantasy"), QStringLiteral("album"), {}, false);
+    waitUntil([&] { return mgr.onlineTracksSearching(); }, &PluginManager::onlineTracksChanged);
+    ASSERT_EQ(mgr.onlineAlbumResults().size(), 1);
+
+    mgr.searchOnline(QStringLiteral("Chill"), QStringLiteral("playlist"), {}, false);
+    waitUntil([&] { return mgr.onlineTracksSearching(); }, &PluginManager::onlineTracksChanged);
+    ASSERT_EQ(mgr.onlinePlaylistResults().size(), 1);
+
+    // 3. Live suggestions & trending keywords.
+    {
+        QEventLoop loop;
+        QObject::connect(&mgr, &PluginManager::onlineSuggestionsChanged, &loop, [&]() {
+            if (!mgr.onlineSearchSuggestions().isEmpty()) {
+                loop.quit();
+            }
+        });
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        mgr.requestOnlineSearchSuggestions(QStringLiteral("Ja"));
+        if (mgr.onlineSearchSuggestions().isEmpty()) {
+            loop.exec();
+        }
+    }
+    EXPECT_EQ(mgr.onlineSearchSuggestions().size(), 2);
+
+    {
+        QEventLoop loop;
+        QObject::connect(&mgr, &PluginManager::onlineHotKeywordsChanged, &loop, [&]() {
+            if (!mgr.onlineHotKeywords().isEmpty()) {
+                loop.quit();
+            }
+        });
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        mgr.loadOnlineHotKeywords();
+        if (mgr.onlineHotKeywords().isEmpty()) {
+            loop.exec();
+        }
+    }
+    EXPECT_EQ(mgr.onlineHotKeywords().size(), 3);
+
+    // 4. Open Artist Page by name (resolves artistId via searchArtists + loads top songs & albums).
+    mgr.openOnlineArtistByName(QStringLiteral("Jay"), QStringLiteral("comm-search"));
+    waitUntil([&] { return mgr.onlineArtistLoading(); }, &PluginManager::onlineArtistChanged);
+    EXPECT_TRUE(mgr.onlineArtistOpen());
+    EXPECT_EQ(mgr.activeOnlineArtistTracks().size(), 1);
+    EXPECT_EQ(mgr.activeOnlineArtistAlbums().size(), 1);
+
+    // 5. Open Album Page from artist's albums list.
+    mgr.openOnlineAlbum(mgr.activeOnlineArtistAlbums().first().toMap());
+    waitUntil([&] { return mgr.onlineAlbumLoading(); }, &PluginManager::onlineAlbumChanged);
+    EXPECT_TRUE(mgr.onlineAlbumOpen());
+    EXPECT_EQ(mgr.activeOnlineAlbumTracks().size(), 2);
+
+    mgr.closeOnlineAlbum();
+    EXPECT_FALSE(mgr.onlineAlbumOpen());
+    EXPECT_TRUE(mgr.onlineArtistOpen());
+    mgr.closeOnlineArtist();
+    EXPECT_FALSE(mgr.onlineArtistOpen());
+
+    // 6. History removal & clear.
+    mgr.removeOnlineSearchHistory(QStringLiteral("Chill"));
+    EXPECT_FALSE(mgr.onlineSearchHistory().contains(QStringLiteral("Chill")));
+    mgr.clearOnlineSearchHistory();
+    EXPECT_TRUE(mgr.onlineSearchHistory().isEmpty());
+
+    PluginManager::setPluginsDirForTests({});
+}
+
 } // namespace
 } // namespace opus::ui

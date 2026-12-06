@@ -2675,6 +2675,122 @@ Title - Artist
         <translation>网络电台</translation>
     </message>
     <message>
+        <source>Search songs, artists, albums, or playlists online…</source>
+        <translation>在线搜索单曲、歌手、专辑或歌单…</translation>
+    </message>
+    <message>
+        <source>Clear search</source>
+        <translation>清空搜索</translation>
+    </message>
+    <message>
+        <source>Songs</source>
+        <translation>单曲</translation>
+    </message>
+    <message>
+        <source>Artists</source>
+        <translation>歌手</translation>
+    </message>
+    <message>
+        <source>Albums</source>
+        <translation>专辑</translation>
+    </message>
+    <message>
+        <source>Playlists</source>
+        <translation>歌单</translation>
+    </message>
+    <message>
+        <source>Artist</source>
+        <translation>歌手</translation>
+    </message>
+    <message>
+        <source>Album</source>
+        <translation>专辑</translation>
+    </message>
+    <message>
+        <source>Recent Searches</source>
+        <translation>搜索历史</translation>
+    </message>
+    <message>
+        <source>Clear History</source>
+        <translation>清空历史</translation>
+    </message>
+    <message>
+        <source>Remove search history item</source>
+        <translation>删除该条搜索历史</translation>
+    </message>
+    <message>
+        <source>Trending Searches</source>
+        <translation>热门搜索</translation>
+    </message>
+    <message>
+        <source>Open Artist Page</source>
+        <translation>查看艺人主页</translation>
+    </message>
+    <message>
+        <source>Load More</source>
+        <translation>加载更多</translation>
+    </message>
+    <message>
+        <source>Artists (%1)</source>
+        <translation>歌手（%1）</translation>
+    </message>
+    <message>
+        <source>Albums (%1)</source>
+        <translation>专辑（%1）</translation>
+    </message>
+    <message>
+        <source>Playlists (%1)</source>
+        <translation>歌单（%1）</translation>
+    </message>
+    <message>
+        <source>Artist Page</source>
+        <translation>艺人主页</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>Play Top Songs</source>
+        <translation>播放热门歌曲</translation>
+    </message>
+    <message>
+        <source>Top Songs (%1)</source>
+        <translation>热门歌曲（%1）</translation>
+    </message>
+    <message>
+        <source>Loading artist discography…</source>
+        <translation>正在加载艺人主页与作品…</translation>
+    </message>
+    <message>
+        <source>Loading album tracks…</source>
+        <translation>正在加载专辑曲目…</translation>
+    </message>
+    <message>
+        <source>%1 songs</source>
+        <translation>%1 首单曲</translation>
+    </message>
+    <message>
+        <source>%1 top songs</source>
+        <translation>%1 首热门歌曲</translation>
+    </message>
+    <message>
+        <source>%1 albums</source>
+        <translation>%1 张专辑</translation>
+    </message>
+    <message>
+        <source>%1 plays</source>
+        <translation>%1 播放</translation>
+    </message>
+    <message>
+        <source>亿</source>
+        <translation>亿</translation>
+    </message>
+    <message>
+        <source>万</source>
+        <translation>万</translation>
+    </message>
+    <message>
         <source>Podcasts</source>
         <translation>播客</translation>
     </message>

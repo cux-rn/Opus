@@ -67,6 +67,26 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool onlineTrackResolving READ onlineTrackResolving NOTIFY onlineTracksChanged)
     Q_PROPERTY(QVariantList onlineTrackResults READ onlineTrackResults NOTIFY onlineTracksChanged)
     Q_PROPERTY(QString onlineTracksError READ onlineTracksError NOTIFY onlineTracksChanged)
+    Q_PROPERTY(QString onlineSearchType READ onlineSearchType NOTIFY onlineTracksChanged)
+    Q_PROPERTY(QString onlineSearchKeyword READ onlineSearchKeyword NOTIFY onlineTracksChanged)
+    Q_PROPERTY(bool onlineSearchCanLoadMore READ onlineSearchCanLoadMore NOTIFY onlineTracksChanged)
+    Q_PROPERTY(QVariantList onlineArtistResults READ onlineArtistResults NOTIFY onlineTracksChanged)
+    Q_PROPERTY(QVariantList onlineAlbumResults READ onlineAlbumResults NOTIFY onlineTracksChanged)
+    Q_PROPERTY(QVariantList onlinePlaylistResults READ onlinePlaylistResults NOTIFY onlineTracksChanged)
+    Q_PROPERTY(QStringList onlineSearchHistory READ onlineSearchHistory NOTIFY onlineSearchHistoryChanged)
+    Q_PROPERTY(QVariantList onlineSearchSuggestions READ onlineSearchSuggestions NOTIFY onlineSuggestionsChanged)
+    Q_PROPERTY(QStringList onlineHotKeywords READ onlineHotKeywords NOTIFY onlineHotKeywordsChanged)
+    Q_PROPERTY(bool onlineArtistOpen READ onlineArtistOpen NOTIFY onlineArtistChanged)
+    Q_PROPERTY(bool onlineArtistLoading READ onlineArtistLoading NOTIFY onlineArtistChanged)
+    Q_PROPERTY(QVariantMap activeOnlineArtist READ activeOnlineArtist NOTIFY onlineArtistChanged)
+    Q_PROPERTY(QVariantList activeOnlineArtistTracks READ activeOnlineArtistTracks NOTIFY onlineArtistChanged)
+    Q_PROPERTY(QVariantList activeOnlineArtistAlbums READ activeOnlineArtistAlbums NOTIFY onlineArtistChanged)
+    Q_PROPERTY(QString onlineArtistError READ onlineArtistError NOTIFY onlineArtistChanged)
+    Q_PROPERTY(bool onlineAlbumOpen READ onlineAlbumOpen NOTIFY onlineAlbumChanged)
+    Q_PROPERTY(bool onlineAlbumLoading READ onlineAlbumLoading NOTIFY onlineAlbumChanged)
+    Q_PROPERTY(QVariantMap activeOnlineAlbum READ activeOnlineAlbum NOTIFY onlineAlbumChanged)
+    Q_PROPERTY(QVariantList activeOnlineAlbumTracks READ activeOnlineAlbumTracks NOTIFY onlineAlbumChanged)
+    Q_PROPERTY(QString onlineAlbumError READ onlineAlbumError NOTIFY onlineAlbumChanged)
     Q_PROPERTY(bool pluginActionRunning READ pluginActionRunning NOTIFY pluginActionChanged)
     Q_PROPERTY(QString pluginActionPluginId READ pluginActionPluginId NOTIFY pluginActionChanged)
     Q_PROPERTY(bool pluginActionOk READ pluginActionOk NOTIFY pluginActionChanged)
@@ -152,6 +172,26 @@ public:
     [[nodiscard]] bool onlineTrackResolving() const { return m_onlineTrackResolving; }
     [[nodiscard]] QVariantList onlineTrackResults() const { return m_onlineTrackResults; }
     [[nodiscard]] QString onlineTracksError() const { return m_onlineTracksError; }
+    [[nodiscard]] QString onlineSearchType() const { return m_onlineSearchType; }
+    [[nodiscard]] QString onlineSearchKeyword() const { return m_onlineSearchKeyword; }
+    [[nodiscard]] bool onlineSearchCanLoadMore() const { return m_onlineSearchCanLoadMore; }
+    [[nodiscard]] QVariantList onlineArtistResults() const { return m_onlineArtistResults; }
+    [[nodiscard]] QVariantList onlineAlbumResults() const { return m_onlineAlbumResults; }
+    [[nodiscard]] QVariantList onlinePlaylistResults() const { return m_onlinePlaylistResults; }
+    [[nodiscard]] QStringList onlineSearchHistory() const { return m_onlineSearchHistory; }
+    [[nodiscard]] QVariantList onlineSearchSuggestions() const { return m_onlineSearchSuggestions; }
+    [[nodiscard]] QStringList onlineHotKeywords() const { return m_onlineHotKeywords; }
+    [[nodiscard]] bool onlineArtistOpen() const { return m_onlineArtistOpen; }
+    [[nodiscard]] bool onlineArtistLoading() const { return m_onlineArtistLoading; }
+    [[nodiscard]] QVariantMap activeOnlineArtist() const { return m_activeOnlineArtist; }
+    [[nodiscard]] QVariantList activeOnlineArtistTracks() const { return m_activeOnlineArtistTracks; }
+    [[nodiscard]] QVariantList activeOnlineArtistAlbums() const { return m_activeOnlineArtistAlbums; }
+    [[nodiscard]] QString onlineArtistError() const { return m_onlineArtistError; }
+    [[nodiscard]] bool onlineAlbumOpen() const { return m_onlineAlbumOpen; }
+    [[nodiscard]] bool onlineAlbumLoading() const { return m_onlineAlbumLoading; }
+    [[nodiscard]] QVariantMap activeOnlineAlbum() const { return m_activeOnlineAlbum; }
+    [[nodiscard]] QVariantList activeOnlineAlbumTracks() const { return m_activeOnlineAlbumTracks; }
+    [[nodiscard]] QString onlineAlbumError() const { return m_onlineAlbumError; }
     [[nodiscard]] bool pluginActionRunning() const { return m_pluginActionRunning; }
     [[nodiscard]] QString pluginActionPluginId() const { return m_pluginActionPluginId; }
     [[nodiscard]] bool pluginActionOk() const { return m_pluginActionOk; }
@@ -237,6 +277,19 @@ public:
 
     /// Searches all enabled plugins (or a single `pluginFilterId` if non-empty) implementing `searchTracks(query)`.
     Q_INVOKABLE void searchOnlineTracks(const QString& keyword, const QString& pluginFilterId = {});
+    /// Multi-entity commercial online search (`type`: "track", "artist", "album", "playlist") with pagination.
+    Q_INVOKABLE void searchOnline(const QString& keyword, const QString& type = QStringLiteral("track"),
+                                  const QString& pluginFilterId = {}, bool loadMore = false);
+    Q_INVOKABLE void removeOnlineSearchHistory(const QString& keyword);
+    Q_INVOKABLE void clearOnlineSearchHistory();
+    Q_INVOKABLE void requestOnlineSearchSuggestions(const QString& keyword, const QString& pluginFilterId = {});
+    Q_INVOKABLE void clearOnlineSearchSuggestions();
+    Q_INVOKABLE void loadOnlineHotKeywords(const QString& pluginFilterId = {});
+    Q_INVOKABLE void openOnlineArtist(const QVariantMap& artist);
+    Q_INVOKABLE void openOnlineArtistByName(const QString& artistName, const QString& pluginId = {});
+    Q_INVOKABLE void closeOnlineArtist();
+    Q_INVOKABLE void openOnlineAlbum(const QVariantMap& album);
+    Q_INVOKABLE void closeOnlineAlbum();
     /// Clears online track search results and errors.
     Q_INVOKABLE void clearOnlineTracks();
     /// Dismisses the current online playback error message without clearing search results.
@@ -349,6 +402,11 @@ signals:
     void cloudLikesChanged();
     void cloudActionChanged();
     void cacheStatsChanged();
+    void onlineSearchHistoryChanged();
+    void onlineSuggestionsChanged();
+    void onlineHotKeywordsChanged();
+    void onlineArtistChanged();
+    void onlineAlbumChanged();
 
 private:
     struct LoadedRuntime {
@@ -368,13 +426,23 @@ private:
         bool hasAccountPlaylistTracksFn = false;
         bool hasAccountLikeFn = false;
         bool hasAccountPlaylistEditFn = false;
+        bool hasSearchArtistsFn = false;
+        bool hasSearchAlbumsFn = false;
+        bool hasSearchPlaylistsFn = false;
+        bool hasArtistDetailFn = false;
+        bool hasAlbumTracksFn = false;
+        bool hasSearchSuggestionsFn = false;
+        bool hasHotSearchFn = false;
     };
 
     int runPluginHookAsync(
         const QString& hookName, const QVariantMap& query,
         std::function<void(const QString& pluginId, const QString& pluginName, const QVariant& result)>
             onEachPlugin,
-        std::function<void()> onAllDone);
+        std::function<void()> onAllDone, const QString& pluginFilterId = {});
+    void loadOnlineSearchHistory();
+    void saveOnlineSearchHistory() const;
+    void recordOnlineSearchHistory(const QString& keyword);
 
     void loadEnabledSet();
     void saveEnabledSet() const;
@@ -417,6 +485,32 @@ private:
     bool m_onlineTrackResolving = false;
     QVariantList m_onlineTrackResults;
     QString m_onlineTracksError;
+    QString m_onlineSearchType = QStringLiteral("track");
+    QString m_onlineSearchKeyword;
+    QString m_onlineSearchFilterId;
+    int m_onlineSearchOffset = 0;
+    bool m_onlineSearchCanLoadMore = false;
+    QVariantList m_onlineArtistResults;
+    QVariantList m_onlineAlbumResults;
+    QVariantList m_onlinePlaylistResults;
+    QStringList m_onlineSearchHistory;
+    std::uint64_t m_onlineSuggestGen = 0;
+    QVariantList m_onlineSearchSuggestions;
+    std::uint64_t m_onlineHotGen = 0;
+    QStringList m_onlineHotKeywords;
+    std::uint64_t m_onlineArtistGen = 0;
+    bool m_onlineArtistOpen = false;
+    bool m_onlineArtistLoading = false;
+    QVariantMap m_activeOnlineArtist;
+    QVariantList m_activeOnlineArtistTracks;
+    QVariantList m_activeOnlineArtistAlbums;
+    QString m_onlineArtistError;
+    std::uint64_t m_onlineAlbumGen = 0;
+    bool m_onlineAlbumOpen = false;
+    bool m_onlineAlbumLoading = false;
+    QVariantMap m_activeOnlineAlbum;
+    QVariantList m_activeOnlineAlbumTracks;
+    QString m_onlineAlbumError;
     bool m_pluginActionRunning = false;
     QString m_pluginActionPluginId;
     bool m_pluginActionOk = false;
