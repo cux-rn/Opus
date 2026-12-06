@@ -24,6 +24,16 @@ Item {
             ? url + "/r" + Math.round(art.radius * Screen.devicePixelRatio)
             : url;
     }
+    readonly property bool isProviderUrl: art.resolvedUrl.startsWith("image://cover/")
+    readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
+    readonly property int physWidth: Math.max(1, Math.ceil(art.width * art.dpr))
+    readonly property int physHeight: Math.max(1, Math.ceil(art.height * art.dpr))
+    readonly property int decodeWidth: art.isProviderUrl
+        ? Math.ceil(art.width)
+        : (art.width >= 96 ? Math.max(art.physWidth, 1200) : art.physWidth)
+    readonly property int decodeHeight: art.isProviderUrl
+        ? Math.ceil(art.height)
+        : (art.height >= 96 ? Math.max(art.physHeight, 1200) : art.physHeight)
 
     property bool activeIsA: true
     property string committedUrl: ""
@@ -270,6 +280,10 @@ Item {
         id: artImages
         anchors.fill: parent
         visible: !art.needsClientMask
+        layer.enabled: art.needsClientMask
+        layer.smooth: true
+        layer.mipmap: true
+        layer.textureSize: art.needsClientMask ? Qt.size(art.physWidth, art.physHeight) : Qt.size(0, 0)
 
         Image {
             id: imgA
@@ -277,11 +291,12 @@ Item {
             asynchronous: true
             cache: true
             smooth: true
+            mipmap: !art.isProviderUrl
             fillMode: Image.PreserveAspectCrop
-            // In logical pixels: Image asks the provider for sourceSize × devicePixelRatio itself.
-            // The radius in the URL is in the requested image's pixels, so it is scaled above.
-            sourceSize.width: Math.ceil(art.width)
-            sourceSize.height: Math.ceil(art.height)
+            // image://cover/ multiplies sourceSize by devicePixelRatio inside QQuickImageProvider;
+            // remote HTTP/HTTPS covers decode at exact sourceSize pixels, so scale to full HiDPI.
+            sourceSize.width: art.decodeWidth
+            sourceSize.height: art.decodeHeight
             opacity: 0
             onStatusChanged: art.handleBufferStatus(imgA, true)
         }
@@ -293,9 +308,10 @@ Item {
             asynchronous: true
             cache: true
             smooth: true
+            mipmap: !art.isProviderUrl
             fillMode: Image.PreserveAspectCrop
-            sourceSize.width: Math.ceil(art.width)
-            sourceSize.height: Math.ceil(art.height)
+            sourceSize.width: art.decodeWidth
+            sourceSize.height: art.decodeHeight
             opacity: 0
             onStatusChanged: art.handleBufferStatus(imgB, false)
         }
@@ -318,6 +334,7 @@ Item {
                 visible: false
                 layer.enabled: true
                 layer.smooth: true
+                layer.textureSize: Qt.size(art.physWidth, art.physHeight)
 
                 Rectangle {
                     anchors.fill: parent
