@@ -602,7 +602,8 @@ Window {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             win.dismiss();
-                            win.quitAppRequested();
+                            PluginManager.saveOnlineSession();
+                            AppSettings.quitApplication();
                         }
                     }
                 }

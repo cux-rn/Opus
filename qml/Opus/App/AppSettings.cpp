@@ -2877,9 +2877,10 @@ void AppSettings::quitApplication() {
     for (QWindow* w : QGuiApplication::allWindows()) {
         if (w != nullptr) {
             w->setProperty("_opusForceQuit", true);
+            w->hide();
         }
     }
-    QCoreApplication::quit();
+    QCoreApplication::exit(0);
 }
 
 QString AppSettings::systemDiagnostics() const {

@@ -60,11 +60,12 @@ TrayBinder::TrayBinder(QQuickWindow* window, ui::PlaybackController* playback, u
         m_quitting = true;
         if (m_window != nullptr) {
             m_window->setProperty("_opusForceQuit", true);
+            m_window->hide();
         }
         if (m_settings != nullptr) {
             m_settings->setDesktopLyricsOpen(false);
         }
-        QGuiApplication::quit();
+        QCoreApplication::exit(0);
     };
     cb.onContextMenuRequested = [this](int /*physX*/, int /*physY*/) {
         if (m_settings != nullptr) {
@@ -88,7 +89,8 @@ TrayBinder::TrayBinder(QQuickWindow* window, ui::PlaybackController* playback, u
 }
 
 bool TrayBinder::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == m_window && event->type() == QEvent::Close && !m_quitting && m_settings != nullptr &&
+    if (watched == m_window && event->type() == QEvent::Close && !m_quitting &&
+        !m_window->property("_opusForceQuit").toBool() && m_settings != nullptr &&
         !m_settings->askOnClose() && m_settings->closeToTray()) {
         event->ignore();
         m_window->hide();
