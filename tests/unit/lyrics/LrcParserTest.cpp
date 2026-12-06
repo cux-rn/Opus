@@ -275,5 +275,106 @@ TEST(LrcParser, MergesBilingualLinesWithinSmallTimestampJitterAndGeneratesJapane
     EXPECT_EQ(kanaToRomaji("ずっと"), "zutto");
 }
 
+TEST(LrcParser, NormalizesSimplifiedChineseKanjiInJapaneseLyricsWithoutLeakingRawKanji) {
+    // Real-world NetEase/QQ Japanese lyrics (Euthanasia — Himawari) often mix Simplified Chinese
+    // characters (纹, 伤, 闭, 饮, 终, 优, 绽, 时, 间, 离, 还, 连, 许, 鸣) into Japanese lines.
+    const Lyrics parsed = parseLyrics(
+        "[00:26.90]静寂に落ちた雫は\n"
+        "[00:32.98]波纹を描き消えた\n"
+        "[00:39.37]感伤の小波(さざなみ)に抱かれ\n"
+        "[00:45.41]私は目を闭じた\n"
+        "[00:57.01]そっと 饮み干して\n"
+        "[01:17.07]一つの终わり 儚くて优しい\n"
+        "[01:42.40]绽びた时间の中で\n"
+        "[01:48.71]繋いだ指も离れ\n"
+        "[01:55.47]感伤の残骸はやがて\n"
+        "[02:01.01]土へと还るでしょう\n"
+        "[02:51.71]深い闇から 私を连れだした\n"
+        "[02:58.48]その手を ずっと离せずにいた\n"
+        "[03:04.90]それはきっと 许されぬ罪\n"
+        "[03:11.17]鸣り止まない La folia\n");
+
+    Lyrics lyrics = parsed;
+    populateJapaneseRomaji(lyrics);
+
+    auto hasCjkIdeograph = [](std::string_view utf8) -> bool {
+        for (std::size_t i = 0; i < utf8.size();) {
+            const auto b0 = static_cast<unsigned char>(utf8[i]);
+            char32_t cp = b0;
+            if (b0 < 0x80) {
+                ++i;
+            } else if ((b0 & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
+                cp = ((b0 & 0x1Fu) << 6) | (static_cast<unsigned char>(utf8[i + 1]) & 0x3Fu);
+                i += 2;
+            } else if ((b0 & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
+                cp = ((b0 & 0x0Fu) << 12) | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3Fu) << 6) |
+                     (static_cast<unsigned char>(utf8[i + 2]) & 0x3Fu);
+                i += 3;
+            } else if ((b0 & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
+                cp = ((b0 & 0x07u) << 18) | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3Fu) << 12) |
+                     ((static_cast<unsigned char>(utf8[i + 2]) & 0x3Fu) << 6) |
+                     (static_cast<unsigned char>(utf8[i + 3]) & 0x3Fu);
+                i += 4;
+            } else {
+                ++i;
+            }
+            if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
+                (cp >= 0xF900 && cp <= 0xFAFF) || cp == 0x3005) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    for (const LyricLine& line : lyrics.lines) {
+        if (line.isInterlude) {
+            continue;
+        }
+        EXPECT_FALSE(line.romaji.empty()) << "Line had empty romaji: " << line.text;
+        EXPECT_FALSE(hasCjkIdeograph(line.romaji))
+            << "Raw Kanji leaked into flat romaji for [" << line.text << "] -> [" << line.romaji << "]";
+
+        std::string rebuilt;
+        for (const RubySegment& seg : line.romajiSegments) {
+            rebuilt += seg.text;
+            EXPECT_FALSE(hasCjkIdeograph(seg.romaji))
+                << "Raw Kanji leaked into Ruby segment [" << seg.text << "] -> [" << seg.romaji << "]";
+        }
+        EXPECT_EQ(rebuilt, line.text) << "Ruby segments must preserve exact original lyric text";
+    }
+
+#ifdef _WIN32
+    // Verify Windows MSIME.Japan accurately reads the normalized Japanese words & compounds.
+    auto compactRomajiFor = [&](std::string_view text) -> std::string {
+        for (const LyricLine& line : lyrics.lines) {
+            if (line.text == text) {
+                std::string compact;
+                compact.reserve(line.romaji.size());
+                for (const char c : line.romaji) {
+                    if (c != ' ') {
+                        compact.push_back(c);
+                    }
+                }
+                return compact;
+            }
+        }
+        return {};
+    };
+    EXPECT_NE(compactRomajiFor("波纹を描き消えた").find("hamon"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("感伤の小波(さざなみ)に抱かれ").find("kanshou"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("私は目を闭じた").find("tojita"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("そっと 饮み干して").find("nomihoshite"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("一つの终わり 儚くて优しい").find("owari"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("一つの终わり 儚くて优しい").find("hakanakuteyasashii"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("绽びた时间の中で").find("jikan"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("繋いだ指も离れ").find("tsunaidayubimohanare"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("土へと还るでしょう").find("kaeru"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("深い闇から 私を连れだした").find("tsure"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("その手を ずっと离せずにいた").find("zuttohanasezu"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("それはきっと 许されぬ罪").find("yurusarenu"), std::string::npos);
+    EXPECT_NE(compactRomajiFor("鸣り止まない La folia").find("nari"), std::string::npos);
+#endif
+}
+
 } // namespace
 } // namespace opus::lyrics

@@ -86,9 +86,26 @@ bool isKanaCp(char32_t cp) noexcept {
     return (cp >= 0x3041 && cp <= 0x309F) || (cp >= 0x30A1 && cp <= 0x30FF) || (cp >= 0x31F0 && cp <= 0x31FF);
 }
 
+bool isCjkIdeographCp(char32_t cp) noexcept {
+    return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
+           (cp >= 0xF900 && cp <= 0xFAFF) || cp == 0x3005; // 々
+}
+
 bool isJapaneseScriptCp(char32_t cp) noexcept {
-    return isKanaCp(cp) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
-           cp == 0x3005; // 々
+    return isKanaCp(cp) || isCjkIdeographCp(cp);
+}
+
+std::string stripCjkIdeographs(std::string_view utf8) {
+    std::string out;
+    out.reserve(utf8.size());
+    std::size_t pos = 0;
+    char32_t cp = 0;
+    while (decodeUtf8(utf8, pos, cp)) {
+        if (!isCjkIdeographCp(cp)) {
+            appendUtf8(out, cp);
+        }
+    }
+    return out;
 }
 
 bool hasJapaneseScript(std::wstring_view w) noexcept {
@@ -614,16 +631,260 @@ std::string wideToUtf8(std::wstring_view w) {
     return out;
 }
 
+bool containsCjkIdeograph(std::wstring_view w) noexcept {
+    for (const wchar_t ch : w) {
+        if (isCjkIdeographCp(static_cast<char32_t>(ch))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Map Traditional Chinese (Kyujitai) characters to modern Japanese Shinjitai where Japanese uses a
+// distinct Unicode codepoint, so MSIME.Japan recognizes compound words and inflected stems reliably.
+wchar_t traditionalToJapaneseShinjitai(wchar_t ch) noexcept {
+    switch (ch) {
+    case L'體': return L'体';
+    case L'國': return L'国';
+    case L'學': return L'学';
+    case L'氣': return L'気';
+    case L'聽': return L'聴';
+    case L'殘': return L'残';
+    case L'淺': return L'浅';
+    case L'淚': return L'涙';
+    case L'變': return L'変';
+    case L'戀': return L'恋';
+    case L'聲': return L'声';
+    case L'覺': return L'覚';
+    case L'觀': return L'観';
+    case L'轉': return L'転';
+    case L'輕': return L'軽';
+    case L'邊': return L'辺';
+    case L'遲': return L'遅';
+    case L'遙': return L'遥';
+    case L'醉': return L'酔';
+    case L'鐵': return L'鉄';
+    case L'關': return L'関';
+    case L'險': return L'険';
+    case L'隱': return L'隠';
+    case L'雙': return L'双';
+    case L'雜': return L'雑';
+    case L'靈': return L'霊';
+    case L'靜': return L'静';
+    case L'黑': return L'黒';
+    case L'點': return L'点';
+    case L'齊': return L'斉';
+    case L'龍': return L'竜';
+    case L'櫻': return L'桜';
+    case L'歸': return L'帰';
+    case L'繪': return L'絵';
+    case L'續': return L'続';
+    case L'絕': return L'絶';
+    case L'經': return L'経';
+    case L'綠': return L'緑';
+    case L'總': return L'総';
+    case L'縱': return L'縦';
+    case L'繼': return L'継';
+    case L'纖': return L'繊';
+    case L'繩': return L'縄';
+    case L'緣': return L'縁';
+    case L'傳': return L'伝';
+    case L'價': return L'価';
+    case L'兒': return L'児';
+    case L'兩': return L'両';
+    case L'圓': return L'円';
+    case L'圖': return L'図';
+    case L'團': return L'団';
+    case L'圍': return L'囲';
+    case L'壓': return L'圧';
+    case L'壞': return L'壊';
+    case L'賣': return L'売';
+    case L'實': return L'実';
+    case L'寫': return L'写';
+    case L'寶': return L'宝';
+    case L'對': return L'対';
+    case L'專': return L'専';
+    case L'將': return L'将';
+    case L'屆': return L'届';
+    case L'屬': return L'属';
+    case L'廣': return L'広';
+    case L'應': return L'応';
+    case L'懷': return L'懐';
+    case L'戰': return L'戦';
+    case L'戲': return L'戯';
+    case L'拂': return L'払';
+    case L'擇': return L'択';
+    case L'擔': return L'担';
+    case L'據': return L'拠';
+    case L'擴': return L'拡';
+    case L'搖': return L'揺';
+    case L'攝': return L'摂';
+    case L'攜': return L'携';
+    case L'數': return L'数';
+    case L'斷': return L'断';
+    case L'晝': return L'昼';
+    case L'晚': return L'晩';
+    case L'曉': return L'暁';
+    case L'會': return L'会';
+    case L'條': return L'条';
+    case L'來': return L'来';
+    case L'榮': return L'栄';
+    case L'樂': return L'楽';
+    case L'樣': return L'様';
+    case L'權': return L'権';
+    case L'橫': return L'横';
+    case L'檢': return L'検';
+    case L'樓': return L'楼';
+    case L'樞': return L'枢';
+    case L'棲': return L'栖';
+    case L'歐': return L'欧';
+    case L'歡': return L'歓';
+    case L'勸': return L'勧';
+    case L'步': return L'歩';
+    case L'歷': return L'歴';
+    case L'歲': return L'歳';
+    case L'殼': return L'殻';
+    case L'沒': return L'没';
+    case L'澤': return L'沢';
+    case L'濟': return L'済';
+    case L'濱': return L'浜';
+    case L'瀧': return L'滝';
+    case L'灣': return L'湾';
+    case L'溫': return L'温';
+    case L'濕': return L'湿';
+    case L'滿': return L'満';
+    case L'淨': return L'浄';
+    case L'涉': return L'渉';
+    case L'濤': return L'涛';
+    case L'澀': return L'渋';
+    case L'潛': return L'潜';
+    case L'燈': return L'灯';
+    case L'爐': return L'炉';
+    case L'燒': return L'焼';
+    case L'爭': return L'争';
+    case L'狹': return L'狭';
+    case L'獨': return L'独';
+    case L'獵': return L'猟';
+    case L'貓': return L'猫';
+    case L'獸': return L'獣';
+    case L'獻': return L'献';
+    case L'瑤': return L'瑶';
+    case L'畫': return L'画';
+    case L'當': return L'当';
+    case L'癡': return L'痴';
+    case L'發': return L'発';
+    case L'盜': return L'盗';
+    case L'盡': return L'尽';
+    case L'眞': return L'真';
+    case L'碎': return L'砕';
+    case L'禮': return L'礼';
+    case L'禪': return L'禅';
+    case L'稱': return L'称';
+    case L'穩': return L'穏';
+    case L'竊': return L'窃';
+    case L'窗': return L'窓';
+    case L'萬': return L'万';
+    case L'與': return L'与';
+    case L'舊': return L'旧';
+    case L'臺': return L'台';
+    case L'舉': return L'挙';
+    case L'莊': return L'荘';
+    case L'藏': return L'蔵';
+    case L'藝': return L'芸';
+    case L'藥': return L'薬';
+    case L'虛': return L'虚';
+    case L'處': return L'処';
+    case L'號': return L'号';
+    case L'蟲': return L'虫';
+    case L'螢': return L'蛍';
+    case L'蟬': return L'蝉';
+    case L'裝': return L'装';
+    case L'覽': return L'覧';
+    case L'觸': return L'触';
+    case L'說': return L'説';
+    case L'證': return L'証';
+    case L'謠': return L'謡';
+    case L'譯': return L'訳';
+    case L'譽': return L'誉';
+    case L'讀': return L'読';
+    case L'讓': return L'譲';
+    case L'讚': return L'賛';
+    case L'豐': return L'豊';
+    case L'豫': return L'予';
+    case L'賴': return L'頼';
+    case L'踐': return L'践';
+    case L'蹤': return L'踪';
+    case L'軀': return L'躯';
+    case L'辭': return L'辞';
+    case L'辯': return L'弁';
+    case L'遞': return L'逓';
+    case L'鄰': return L'隣';
+    case L'釋': return L'釈';
+    case L'錢': return L'銭';
+    case L'錄': return L'録';
+    case L'鑄': return L'鋳';
+    case L'鋪': return L'舗';
+    case L'閱': return L'閲';
+    case L'隨': return L'随';
+    case L'雞': return L'鶏';
+    case L'顏': return L'顔';
+    case L'顯': return L'顕';
+    case L'餘': return L'余';
+    case L'驅': return L'駆';
+    case L'騷': return L'騒';
+    case L'驗': return L'験';
+    case L'驛': return L'駅';
+    case L'髮': return L'髪';
+    case L'鬥': return L'闘';
+    case L'麥': return L'麦';
+    case L'黃': return L'黄';
+    case L'默': return L'黙';
+    case L'齒': return L'歯';
+    case L'齡': return L'齢';
+    case L'龜': return L'亀';
+    case L'戶': return L'戸';
+    case L'啟': return L'啓';
+    case L'寬': return L'寛';
+    case L'嚴': return L'厳';
+    case L'單': return L'単';
+    case L'彈': return L'弾';
+    case L'臟': return L'臓';
+    case L'狀': return L'状';
+    case L'獎': return L'奨';
+    case L'壯': return L'壮';
+    default: return ch;
+    }
+}
+
+bool isInJapaneseCp932(wchar_t ch) noexcept {
+    char buf[8]{};
+    BOOL usedDefault = FALSE;
+    const int n =
+        WideCharToMultiByte(932, WC_NO_BEST_FIT_CHARS, &ch, 1, buf, sizeof(buf), nullptr, &usedDefault);
+    return n > 0 && !usedDefault;
+}
+
+wchar_t normalizeHanziForJapaneseIme(wchar_t ch) noexcept {
+    wchar_t mapped = ch;
+    wchar_t trad = 0;
+    if (LCMapStringEx(L"zh-TW", LCMAP_TRADITIONAL_CHINESE, &ch, 1, &trad, 1, nullptr, nullptr, 0) == 1 &&
+        trad != 0) {
+        mapped = trad;
+    }
+    return traditionalToJapaneseShinjitai(mapped);
+}
+
 bool isSuffixGlueKana(std::wstring_view seg) noexcept {
     if (seg.size() == 1) {
         const wchar_t c = seg[0];
         return c == L'い' || c == L'る' || c == L'う' || c == L'た' || c == L'て' || c == L'ん' ||
                c == L'っ' || c == L'く' || c == L'す' || c == L'む' || c == L'ぶ' || c == L'ぬ' ||
-               c == L'り' || c == L'だ' || c == L'え';
+               c == L'り' || c == L'れ' || c == L'だ' || c == L'え';
     }
     return seg == L"りて" || seg == L"って" || seg == L"ない" || seg == L"ます" || seg == L"ませ" ||
            seg == L"ましょう" || seg == L"れた" || seg == L"めた" || seg == L"いて" || seg == L"して" ||
-           seg == L"てる" || seg == L"なきゃ" || seg == L"ましょ";
+           seg == L"てる" || seg == L"なきゃ" || seg == L"ましょ" || seg == L"しい" || seg == L"くて" ||
+           seg == L"れぬ" || seg == L"されぬ" || seg == L"せず" || seg == L"ずに" || seg == L"いだ";
 }
 
 bool isCreditHeaderLine(std::string_view text) noexcept {
@@ -692,12 +953,56 @@ public:
             return result;
         }
         const std::wstring_view wInputView(wInput);
+
+        // Crowd-sourced Japanese lyrics (NetEase/QQ/Kugou) frequently contain Simplified Chinese
+        // glyphs (e.g. 纹, 伤, 闭, 饮, 终, 优, 绽, 时, 间, 离, 还, 连, 许, 鸣) that MSIME.Japan
+        // either cannot read (echoing raw Kanji) or misreads as archaic on-yomi (e.g. 离 -> ri
+        // instead of 離 -> hana). Any CJK ideograph absent from Japanese CP932 (JIS X 0208) is
+        // normalized 1:1 to Japanese Shinjitai BEFORE Pass 1, preserving exact wchar_t offsets
+        // into wInputView while leaving genuine Japanese Kanji (干, 残, 体, 里, 台, 面, ...) untouched.
+        std::wstring wNormalized = wInput;
+        for (wchar_t& ch : wNormalized) {
+            if (isCjkIdeographCp(static_cast<char32_t>(ch)) && !isInJapaneseCp932(ch)) {
+                ch = normalizeHanziForJapaneseIme(ch);
+            }
+        }
+
         OpusMorrslt* res = nullptr;
         const HRESULT hr =
-            m_lang->GetJMorphResult(kFelangReqRev, kFelangCmodeHiraganaOut, static_cast<INT>(wInput.size()),
-                                    wInput.c_str(), nullptr, &res);
+            m_lang->GetJMorphResult(kFelangReqRev, kFelangCmodeHiraganaOut,
+                                    static_cast<INT>(wNormalized.size()), wNormalized.c_str(), nullptr, &res);
         if (FAILED(hr) || res == nullptr) {
             return result;
+        }
+
+        // Pass 2 safety net: if Pass 1 still left any CJK ideographs unconverted (e.g. a Kyujitai
+        // or Simplified variant that happens to exist in CP932 such as 梦/无), normalize those
+        // remaining unconverted characters 1:1 and re-run MSIME once on the full line.
+        if (res->pwchOutput != nullptr && res->cchOutput > 0) {
+            const std::wstring_view pass1Out(res->pwchOutput, res->cchOutput);
+            if (containsCjkIdeograph(pass1Out)) {
+                bool changed = false;
+                for (wchar_t& ch : wNormalized) {
+                    if (isCjkIdeographCp(static_cast<char32_t>(ch)) &&
+                        pass1Out.find(ch) != std::wstring_view::npos) {
+                        const wchar_t mapped = normalizeHanziForJapaneseIme(ch);
+                        if (mapped != ch) {
+                            ch = mapped;
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed) {
+                    OpusMorrslt* res2 = nullptr;
+                    const HRESULT hr2 = m_lang->GetJMorphResult(
+                        kFelangReqRev, kFelangCmodeHiraganaOut, static_cast<INT>(wNormalized.size()),
+                        wNormalized.c_str(), nullptr, &res2);
+                    if (SUCCEEDED(hr2) && res2 != nullptr) {
+                        CoTaskMemFree(res);
+                        res = res2;
+                    }
+                }
+            }
         }
 
         std::string assembled;
@@ -748,6 +1053,10 @@ public:
                     } else {
                         roma = kanaToRomaji(wideToUtf8(readSeg));
                     }
+                    if (containsCjkIdeograph(readSeg)) {
+                        // Never leak unconverted Kanji/Hanzi glyphs into Romaji or Ruby annotations.
+                        roma = normalizeSpaces(stripCjkIdeographs(roma));
+                    }
 
                     const bool glue = isSuffixGlueKana(readSeg);
                     if (!roma.empty()) {
@@ -774,6 +1083,9 @@ public:
                 }
             } else {
                 assembled = kanaToRomaji(wideToUtf8(fullOut));
+                if (containsCjkIdeograph(fullOut)) {
+                    assembled = normalizeSpaces(stripCjkIdeographs(assembled));
+                }
             }
         }
         CoTaskMemFree(res);
@@ -901,7 +1213,7 @@ void populateJapaneseRomaji(Lyrics& lyrics) {
         }
 #endif
         if (line.romaji.empty()) {
-            line.romaji = kanaToRomaji(line.text);
+            line.romaji = normalizeSpaces(stripCjkIdeographs(kanaToRomaji(line.text)));
         }
         if (line.romajiSegments.empty() && !line.romaji.empty()) {
             line.romajiSegments = buildFallbackRubySegments(line.text);
