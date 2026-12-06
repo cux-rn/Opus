@@ -451,6 +451,9 @@ public:
     Q_INVOKABLE void openTrayMenu(int globalX, int globalY);
     /// Reliably raises and activates a frameless popup window on Windows (bypasses taskbar focus bounce).
     Q_INVOKABLE void activatePopupWindow(QObject* window);
+    /// Detaches a floating auxiliary window (Desktop Lyrics, Mini Player, Tray Menu) from the main
+    /// window's Win32 owner chain so minimizing or hiding Opus to tray never hides the floating window.
+    Q_INVOKABLE void detachFloatingWindow(QObject* window);
     /// Cleanly closes auxiliary windows (Desktop Lyrics / Mini Player) and quits the application immediately.
     Q_INVOKABLE void quitApplication();
     /// Returns a compact platform/runtime diagnostics header for troubleshooting & bug reports.

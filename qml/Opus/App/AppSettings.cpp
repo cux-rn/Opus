@@ -2871,6 +2871,39 @@ void AppSettings::activatePopupWindow(QObject* window) {
 #endif
 }
 
+void AppSettings::detachFloatingWindow(QObject* window) {
+    auto* win = qobject_cast<QWindow*>(window);
+    if (win == nullptr) {
+        return;
+    }
+    auto applyDetach = [win]() {
+        win->setTransientParent(nullptr);
+#ifdef _WIN32
+        if (HWND hwnd = reinterpret_cast<HWND>(win->winId())) {
+            if (GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) != 0) {
+                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+            }
+        }
+#endif
+    };
+    applyDetach();
+    if (!win->property("_opusDetachedOwnerHook").toBool()) {
+        win->setProperty("_opusDetachedOwnerHook", true);
+        QObject::connect(win, &QWindow::visibleChanged, win, [win](bool visible) {
+            if (visible) {
+                win->setTransientParent(nullptr);
+#ifdef _WIN32
+                if (HWND hwnd = reinterpret_cast<HWND>(win->winId())) {
+                    if (GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) != 0) {
+                        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+                    }
+                }
+#endif
+            }
+        });
+    }
+}
+
 void AppSettings::quitApplication() {
     setDesktopLyricsOpen(false);
     setMiniPlayerOpen(false);

@@ -21,9 +21,10 @@ Window {
     property bool showVolumeHint: false
     property real idleOpacity: 1.0
 
-    width: 452
-    height: 92
+    width: 468
+    height: 96
     flags: Qt.FramelessWindowHint | (mini.pinned ? Qt.WindowStaysOnTopHint : 0) | Qt.Tool
+    transientParent: null
     color: "transparent"
     visible: AppSettings.miniPlayerOpen
     title: qsTr("Opus Mini Player")
@@ -71,7 +72,9 @@ Window {
     Component.onCompleted: {
         positionInitial();
         AppSettings.registerWindowFramePacer(mini);
+        AppSettings.detachFloatingWindow(mini);
     }
+    onPinnedChanged: Qt.callLater(function() { AppSettings.detachFloatingWindow(mini); })
     onXChanged: posSaveTimer.restart()
     onYChanged: posSaveTimer.restart()
 
@@ -139,23 +142,24 @@ Window {
             onDoubleClicked: AppSettings.requestRestoreMainWindow()
         }
 
-        Row {
+        Item {
+            id: contentBand
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: seekTrack.top
             anchors.leftMargin: Theme.spacing.s12
-            anchors.rightMargin: Theme.spacing.s8
+            anchors.rightMargin: Theme.spacing.s12
             anchors.topMargin: Theme.spacing.s8
-            anchors.bottomMargin: Theme.spacing.s4
-            spacing: Theme.spacing.s12
+            anchors.bottomMargin: Theme.spacing.s2
 
             // Cover art: click raises the main window.
             Item {
                 id: miniCover
-                width: 56
-                height: 56
+                anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: 58
+                height: 58
                 scale: miniCoverScale.value
 
                 Spring {
@@ -167,7 +171,7 @@ Window {
                 Artwork {
                     anchors.fill: parent
                     source: PlaybackController.artwork
-                    radius: Theme.radius.r8
+                    radius: Theme.radius.r10
                     crossfade: true
                 }
 
@@ -182,9 +186,13 @@ Window {
 
             // Title, artist, and elapsed / duration.
             Column {
-                width: parent.width - 56 - controlsRow.width - 2 * Theme.spacing.s12
+                id: metaCol
+                anchors.left: miniCover.right
+                anchors.leftMargin: Theme.spacing.s12
+                anchors.right: rightControlsCol.left
+                anchors.rightMargin: Theme.spacing.s12
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spacing.s2
+                spacing: 3
 
                 Label {
                     width: parent.width
@@ -192,6 +200,7 @@ Window {
                     family: PlaybackController.titleFont
                     textStyle: Theme.typography.calloutStrong
                     color: Theme.color.labelPrimary
+                    elide: Text.ElideRight
                 }
                 Label {
                     width: parent.width
@@ -201,6 +210,7 @@ Window {
                     family: PlaybackController.artistFont
                     textStyle: Theme.typography.caption
                     color: Theme.color.labelSecondary
+                    elide: Text.ElideRight
                 }
                 Label {
                     width: parent.width
@@ -220,6 +230,7 @@ Window {
                     tabularNumbers: true
                     color: mini.showVolumeHint ? mini.accentTint
                         : miniTimeArea.containsMouse ? Theme.color.labelSecondary : Theme.color.labelTertiary
+                    elide: Text.ElideRight
 
                     MouseArea {
                         id: miniTimeArea
@@ -231,123 +242,173 @@ Window {
                 }
             }
 
-            // Compact transport + love + pin + close controls.
-            Row {
-                id: controlsRow
+            // Balanced 2-tier right control stack: top utility strip + bottom playback transport.
+            Column {
+                id: rightControlsCol
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spacing.s2
+                width: Math.max(utilRow.implicitWidth, transportRow.implicitWidth)
+                spacing: 4
 
-                IconButton {
-                    width: 28
-                    height: 28
-                    iconSize: 15
-                    iconName: "previous"
-                    enabled: PlaybackController.hasTrack
-                    accessibleName: qsTr("Previous")
-                    onClicked: PlaybackController.previous()
-                }
-                IconButton {
-                    width: 32
-                    height: 32
-                    iconSize: 18
-                    iconName: PlaybackController.playing ? "pause" : "play"
-                    enabled: PlaybackController.hasTrack
-                    accessibleName: PlaybackController.playing ? qsTr("Pause") : qsTr("Play")
-                    onClicked: PlaybackController.togglePlay()
-                }
-                IconButton {
-                    width: 28
-                    height: 28
-                    iconSize: 15
-                    iconName: "next"
-                    enabled: PlaybackController.hasTrack
-                    accessibleName: qsTr("Next")
-                    onClicked: PlaybackController.next()
-                }
-                LoveButton {
-                    readonly property string cloudPluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
-                    readonly property string cloudTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
-                    readonly property bool useCloudLike: PlaybackController.hasTrack
-                        && cloudPluginId !== "" && cloudTrackId !== ""
-                        && PluginManager.pluginSupportsCloudLike(cloudPluginId)
-                    readonly property bool isEphemeralPath: {
-                        const p = PlaybackController.currentPath.replace(/\\/g, "/").toLowerCase();
-                        return p.startsWith("http://") || p.startsWith("https://") || p.indexOf("/cache/streams/") >= 0;
-                    }
-                    width: 28
-                    height: 28
-                    iconSize: 15
-                    loved: useCloudLike
-                        ? (PluginManager.cloudLikesVersion >= 0 && PluginManager.isCloudTrackLiked(cloudPluginId, cloudTrackId))
-                        : (!isEphemeralPath && mini.isLoved)
-                    iconColor: Theme.color.labelSecondary
-                    enabled: PlaybackController.hasTrack && (useCloudLike || !isEphemeralPath)
-                    onToggled: {
-                        if (useCloudLike) {
-                            PluginManager.toggleCloudTrackLike(PluginManager.activeOnlineTrack);
-                        } else if (!isEphemeralPath) {
-                            UserLibrary.toggleLove(PlaybackController.currentPath);
-                        }
-                    }
-                }
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: opLbl.implicitWidth + Theme.spacing.s8
+                // Top-right utility strip (opacity, pin, close — all 22 px high, strictly centered)
+                Row {
+                    id: utilRow
+                    anchors.right: parent.right
                     height: 22
-                    radius: height / 2
-                    scale: opChipScale.value
-                    color: mini.idleOpacity < 0.99 ? Theme.color.fillSelected
-                        : opArea.containsMouse ? Theme.color.fillHover : "transparent"
+                    spacing: 4
 
-                    Spring {
-                        id: opChipScale
-                        spec: Motion.snappy
-                        target: opArea.pressed ? 0.93 : 1.0
-                    }
-                    Behavior on color {
-                        ColorAnimation {
-                            duration: Motion.reduceMotion ? 0 : Motion.durationMicro
-                            easing.type: Easing.BezierSpline
-                            easing.bezierCurve: Motion.easeStandard
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: opLbl.implicitWidth + 10
+                        height: 20
+                        radius: height / 2
+                        scale: opChipScale.value
+                        color: mini.idleOpacity < 0.99 ? Theme.color.fillSelected
+                            : opArea.containsMouse ? Theme.color.fillHover : "transparent"
+
+                        Spring {
+                            id: opChipScale
+                            spec: Motion.snappy
+                            target: opArea.pressed ? 0.93 : 1.0
+                        }
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: Motion.reduceMotion ? 0 : Motion.durationMicro
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Motion.easeStandard
+                            }
+                        }
+
+                        Label {
+                            id: opLbl
+                            anchors.centerIn: parent
+                            text: Math.round(mini.idleOpacity * 100) + "%"
+                            textStyle: Theme.typography.micro
+                            tabularNumbers: true
+                            color: mini.idleOpacity < 0.99 ? mini.accentTint : Theme.color.labelTertiary
+                        }
+                        MouseArea {
+                            id: opArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                mini.idleOpacity = mini.idleOpacity > 0.9 ? 0.78
+                                    : (mini.idleOpacity > 0.65 ? 0.55 : 1.0);
+                            }
                         }
                     }
 
-                    Label {
-                        id: opLbl
-                        anchors.centerIn: parent
-                        text: Math.round(mini.idleOpacity * 100) + "%"
-                        textStyle: Theme.typography.micro
-                        tabularNumbers: true
-                        color: mini.idleOpacity < 0.99 ? mini.accentTint : Theme.color.labelTertiary
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 22
+                        height: 22
+                        iconSize: 12
+                        iconName: mini.pinned ? "lock" : "unlock"
+                        iconColor: mini.pinned ? mini.accentTint : Theme.color.labelTertiary
+                        accessibleName: mini.pinned ? qsTr("Unpin from top") : qsTr("Keep on top")
+                        onClicked: mini.pinned = !mini.pinned
                     }
-                    MouseArea {
-                        id: opArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            mini.idleOpacity = mini.idleOpacity > 0.9 ? 0.78
-                                : (mini.idleOpacity > 0.65 ? 0.55 : 1.0);
+
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 22
+                        height: 22
+                        iconSize: 12
+                        iconName: "close"
+                        iconColor: Theme.color.labelTertiary
+                        accessibleName: qsTr("Close Mini Player")
+                        onClicked: AppSettings.miniPlayerOpen = false
+                    }
+                }
+
+                // Bottom-right playback transport (Love + Prev + Accent Play/Pause + Next — strictly centered)
+                Row {
+                    id: transportRow
+                    anchors.right: parent.right
+                    height: 32
+                    spacing: 4
+
+                    LoveButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        readonly property string cloudPluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
+                        readonly property string cloudTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
+                        readonly property bool useCloudLike: PlaybackController.hasTrack
+                            && cloudPluginId !== "" && cloudTrackId !== ""
+                            && PluginManager.pluginSupportsCloudLike(cloudPluginId)
+                        readonly property bool isEphemeralPath: {
+                            const p = PlaybackController.currentPath.replace(/\\/g, "/").toLowerCase();
+                            return p.startsWith("http://") || p.startsWith("https://")
+                                || p.startsWith("online://") || p.indexOf("/cache/streams/") >= 0;
+                        }
+                        width: 28
+                        height: 28
+                        iconSize: 15
+                        loved: useCloudLike
+                            ? (PluginManager.cloudLikesVersion >= 0 && PluginManager.isCloudTrackLiked(cloudPluginId, cloudTrackId))
+                            : (!isEphemeralPath && mini.isLoved)
+                        iconColor: Theme.color.labelSecondary
+                        enabled: PlaybackController.hasTrack && (useCloudLike || !isEphemeralPath)
+                        onToggled: {
+                            if (useCloudLike) {
+                                PluginManager.toggleCloudTrackLike(PluginManager.activeOnlineTrack);
+                            } else if (!isEphemeralPath) {
+                                UserLibrary.toggleLove(PlaybackController.currentPath);
+                            }
                         }
                     }
-                }
-                IconButton {
-                    width: 26
-                    height: 26
-                    iconSize: 13
-                    iconName: mini.pinned ? "lock" : "unlock"
-                    iconColor: mini.pinned ? mini.accentTint : Theme.color.labelTertiary
-                    accessibleName: mini.pinned ? qsTr("Unpin from top") : qsTr("Keep on top")
-                    onClicked: mini.pinned = !mini.pinned
-                }
-                IconButton {
-                    width: 26
-                    height: 26
-                    iconSize: 13
-                    iconName: "close"
-                    iconColor: Theme.color.labelTertiary
-                    accessibleName: qsTr("Close Mini Player")
-                    onClicked: AppSettings.miniPlayerOpen = false
+
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        iconSize: 15
+                        iconName: "previous"
+                        enabled: PlaybackController.hasTrack
+                        accessibleName: qsTr("Previous")
+                        onClicked: PlaybackController.previous()
+                    }
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 32
+                        radius: 16
+                        color: !PlaybackController.hasTrack
+                            ? Theme.color.surfaceRaised
+                            : miniPlayArea.pressed
+                                ? Qt.darker(mini.accentTint, 1.12)
+                                : miniPlayArea.containsMouse
+                                    ? Qt.lighter(mini.accentTint, 1.08)
+                                    : mini.accentTint
+
+                        Icon {
+                            anchors.centerIn: parent
+                            name: PlaybackController.playing ? "pause" : "play"
+                            size: 16
+                            color: PlaybackController.hasTrack ? Theme.color.onAccentFill : Theme.color.labelTertiary
+                        }
+
+                        MouseArea {
+                            id: miniPlayArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: PlaybackController.hasTrack
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: PlaybackController.togglePlay()
+                        }
+                    }
+
+                    IconButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        iconSize: 15
+                        iconName: "next"
+                        enabled: PlaybackController.hasTrack
+                        accessibleName: qsTr("Next")
+                        onClicked: PlaybackController.next()
+                    }
                 }
             }
         }

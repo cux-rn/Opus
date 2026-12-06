@@ -140,6 +140,7 @@ Window {
     width: Math.min(1040, Math.max(520, (Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920) - 48))
     height: Math.max(baseWinHeight, lyricStack.implicitHeight + 64)
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+    transientParent: null
     color: "transparent"
     visible: AppSettings.desktopLyricsOpen
     title: qsTr("Desktop Lyrics")
@@ -192,6 +193,7 @@ Window {
     Component.onCompleted: {
         positionInitial();
         AppSettings.registerWindowFramePacer(win);
+        AppSettings.detachFloatingWindow(win);
         AppSettings.setWindowClickThrough(win, AppSettings.desktopLyricsLocked);
     }
 

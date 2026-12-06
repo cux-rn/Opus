@@ -26,10 +26,14 @@ Window {
     width: cardWidth + 2 * shadowPad
     height: cardCol.implicitHeight + 2 * Theme.spacing.s12 + 2 * shadowPad
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+    transientParent: null
     color: "transparent"
     visible: false
 
-    Component.onCompleted: AppSettings.registerWindowFramePacer(win)
+    Component.onCompleted: {
+        AppSettings.registerWindowFramePacer(win);
+        AppSettings.detachFloatingWindow(win);
+    }
 
     Timer {
         id: reassertFocusTimer
