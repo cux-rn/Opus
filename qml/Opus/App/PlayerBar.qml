@@ -258,6 +258,8 @@ Item {
                 Label {
                     id: format
                     anchors.right: parent.right
+                    width: Math.min(implicitWidth, Math.max(0, Math.floor(parent.width * 0.56)))
+                    elide: Text.ElideRight
                     visible: bar.active || PluginManager.onlineTrackResolving
                     readonly property string sourceTag: {
                         const src = PlaybackController.sourcePlatform;
@@ -272,9 +274,7 @@ Item {
                             return qsTr("Resolving…");
                         if (PlaybackController.buffering)
                             return qsTr("Buffering…");
-                        if (sourceTag !== "" && PlaybackController.formatText !== "")
-                            return sourceTag + " · " + PlaybackController.formatText;
-                        return sourceTag !== "" ? sourceTag : PlaybackController.formatText;
+                        return PlaybackController.formatText;
                     }
                     textStyle: Theme.typography.caption
                     color: (PluginManager.onlineTrackResolving || PlaybackController.buffering)
@@ -292,7 +292,9 @@ Item {
 
                     Tooltip {
                         target: format
-                        text: qsTr("Signal Path")
+                        text: format.sourceTag !== ""
+                            ? (format.sourceTag + " · " + qsTr("Signal Path"))
+                            : qsTr("Signal Path")
                         hovered: formatArea.containsMouse
                         suppressed: formatArea.pressed
                     }
