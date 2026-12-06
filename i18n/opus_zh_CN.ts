@@ -4759,6 +4759,26 @@ Title - Artist
         <source>Changes take effect right away without restarting.</source>
         <translation>切换后立即生效，无需重启。</translation>
     </message>
+    <message>
+        <source>When closing main window</source>
+        <translation>关闭主窗口时</translation>
+    </message>
+    <message>
+        <source>Choose whether closing the window asks every time, minimizes to the system tray, or quits Opus.</source>
+        <translation>选择点击窗口关闭按钮时每次询问、最小化到系统托盘还是直接退出。</translation>
+    </message>
+    <message>
+        <source>Ask every time</source>
+        <translation>每次询问</translation>
+    </message>
+    <message>
+        <source>Minimize to tray</source>
+        <translation>最小化到托盘</translation>
+    </message>
+    <message>
+        <source>Quit</source>
+        <translation>直接退出</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutsOverlay</name>
@@ -5040,26 +5060,6 @@ Title - Artist
     <message>
         <source>RMS · Peak</source>
         <translation>有效值 · 峰值</translation>
-    </message>
-    <message>
-        <source>When closing main window</source>
-        <translation>关闭主窗口时</translation>
-    </message>
-    <message>
-        <source>Choose whether closing the window asks every time, minimizes to the system tray, or quits Opus.</source>
-        <translation>选择点击窗口关闭按钮时每次询问、最小化到系统托盘还是直接退出。</translation>
-    </message>
-    <message>
-        <source>Ask every time</source>
-        <translation>每次询问</translation>
-    </message>
-    <message>
-        <source>Minimize to tray</source>
-        <translation>最小化到托盘</translation>
-    </message>
-    <message>
-        <source>Quit</source>
-        <translation>直接退出</translation>
     </message>
 </context>
 <context>

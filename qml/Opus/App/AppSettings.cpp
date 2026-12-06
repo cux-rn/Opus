@@ -2871,6 +2871,17 @@ void AppSettings::activatePopupWindow(QObject* window) {
 #endif
 }
 
+void AppSettings::quitApplication() {
+    setDesktopLyricsOpen(false);
+    setMiniPlayerOpen(false);
+    for (QWindow* w : QGuiApplication::allWindows()) {
+        if (w != nullptr) {
+            w->setProperty("_opusForceQuit", true);
+        }
+    }
+    QCoreApplication::quit();
+}
+
 QString AppSettings::systemDiagnostics() const {
     return QStringLiteral("Opus Diagnostics\n"
                           "OS: %1 (%2)\n"

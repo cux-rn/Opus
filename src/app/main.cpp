@@ -220,6 +220,8 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("cover"), new opus::ui::CoverImageProvider); // engine owns it
+    QObject::connect(&engine, &QQmlEngine::quit, &app, &QCoreApplication::quit);
+    QObject::connect(&engine, &QQmlEngine::exit, &app, &QCoreApplication::exit);
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); },
         Qt::QueuedConnection);

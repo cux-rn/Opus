@@ -123,6 +123,10 @@ Window {
                 root.hide();
             } else {
                 close.accepted = true;
+                PluginManager.saveOnlineSession();
+                root._opusForceQuit = true;
+                root.closeDialogForceExit = true;
+                AppSettings.quitApplication();
             }
             return;
         }
@@ -1466,8 +1470,7 @@ Window {
                 PluginManager.saveOnlineSession();
                 root._opusForceQuit = true;
                 root.closeDialogForceExit = true;
-                AppSettings.desktopLyricsOpen = false;
-                Qt.quit();
+                AppSettings.quitApplication();
             }
         }
     }
@@ -2342,9 +2345,9 @@ Window {
                                     root.hide();
                                 } else {
                                     PluginManager.saveOnlineSession();
+                                    root._opusForceQuit = true;
                                     root.closeDialogForceExit = true;
-                                    AppSettings.desktopLyricsOpen = false;
-                                    Qt.quit();
+                                    AppSettings.quitApplication();
                                 }
                             }
                         }

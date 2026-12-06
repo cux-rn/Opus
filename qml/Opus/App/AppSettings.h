@@ -451,6 +451,8 @@ public:
     Q_INVOKABLE void openTrayMenu(int globalX, int globalY);
     /// Reliably raises and activates a frameless popup window on Windows (bypasses taskbar focus bounce).
     Q_INVOKABLE void activatePopupWindow(QObject* window);
+    /// Cleanly closes auxiliary windows (Desktop Lyrics / Mini Player) and quits the application immediately.
+    Q_INVOKABLE void quitApplication();
     /// Returns a compact platform/runtime diagnostics header for troubleshooting & bug reports.
     Q_INVOKABLE [[nodiscard]] QString systemDiagnostics() const;
     /// Exports a portable snapshot of all saved settings.ini keys to `fileUrl`.
