@@ -500,5 +500,37 @@ TEST_F(AppSettingsFixture, LrclibPluginInstallsDisabledWithNetworkPermission) {
     PluginManager::setPluginsDirForTests({});
 }
 
+TEST_F(AppSettingsFixture, TargetFpsNormalizesPersistsAndComputesPacerInterval) {
+    AppSettings settings;
+    EXPECT_EQ(settings.targetFps(), 0); // Default: Follow Screen (Native VSync)
+    EXPECT_EQ(settings.shortcutFor(QStringLiteral("locateTrack")), QStringLiteral("Ctrl+G"));
+
+    EXPECT_EQ(AppSettings::normalizeTargetFps(-10), 0);
+    EXPECT_EQ(AppSettings::normalizeTargetFps(0), 0);
+    EXPECT_EQ(AppSettings::normalizeTargetFps(30), 30);
+    EXPECT_EQ(AppSettings::normalizeTargetFps(45), 30);
+    EXPECT_EQ(AppSettings::normalizeTargetFps(60), 60);
+    EXPECT_EQ(AppSettings::normalizeTargetFps(75), 60);
+    EXPECT_EQ(AppSettings::normalizeTargetFps(120), 120);
+    EXPECT_EQ(AppSettings::normalizeTargetFps(240), 120);
+
+    EXPECT_EQ(AppSettings::framePacerIntervalUs(0), 0);
+    EXPECT_EQ(AppSettings::framePacerIntervalUs(30), 33333);
+    EXPECT_EQ(AppSettings::framePacerIntervalUs(60), 16666);
+    EXPECT_EQ(AppSettings::framePacerIntervalUs(120), 8333);
+
+    settings.setTargetFps(60);
+    EXPECT_EQ(settings.targetFps(), 60);
+
+    AppSettings::setFilePathForTests(m_path);
+    const auto lang = AppSettings::initStartup({}, {});
+    (void)lang;
+    AppSettings reloaded;
+    EXPECT_EQ(reloaded.targetFps(), 60);
+
+    reloaded.setTargetFps(0);
+    EXPECT_EQ(reloaded.targetFps(), 0);
+}
+
 } // namespace
 } // namespace opus::ui

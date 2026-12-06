@@ -226,6 +226,18 @@
         <translation>歌曲</translation>
     </message>
     <message>
+        <source>Locate</source>
+        <translation>定位当前</translation>
+    </message>
+    <message>
+        <source>Jump to currently playing song</source>
+        <translation>跳转到当前播放歌曲的位置</translation>
+    </message>
+    <message>
+        <source>Locate #%1</source>
+        <translation>定位当前 #%1</translation>
+    </message>
+    <message>
         <source>Albums</source>
         <translation>专辑</translation>
     </message>
@@ -296,6 +308,18 @@
     <message>
         <source>Settings</source>
         <translation>设置</translation>
+    </message>
+    <message>
+        <source>Display frame rate limit</source>
+        <translation>显示帧率上限</translation>
+    </message>
+    <message>
+        <source>Follows your monitor&apos;s native VSync refresh rate by default (60–240 Hz). Capping FPS reduces GPU and battery usage on high-refresh displays.</source>
+        <translation>默认跟随显示器原生垂直同步刷新率（60–240 Hz）。限制帧率可降低高刷屏与笔记本的 GPU 占用和功耗，立即生效。</translation>
+    </message>
+    <message>
+        <source>Follow Screen</source>
+        <translation>跟随屏幕</translation>
     </message>
 </context>
 <context>
@@ -368,6 +392,10 @@
     <message>
         <source>Toggle Now Playing &amp; Lyrics</source>
         <translation>切换正在播放与歌词</translation>
+    </message>
+    <message>
+        <source>Locate Currently Playing Song in Playlist</source>
+        <translation>在歌单中定位当前播放歌曲</translation>
     </message>
     <message>
         <source>Cinema Mode (Pure Video / Storyboard)</source>
@@ -1378,6 +1406,18 @@
     <message>
         <source>Songs</source>
         <translation>歌曲</translation>
+    </message>
+    <message>
+        <source>Locate</source>
+        <translation>定位当前</translation>
+    </message>
+    <message>
+        <source>Jump to currently playing song</source>
+        <translation>跳转到当前播放歌曲的位置</translation>
+    </message>
+    <message>
+        <source>Locate #%1</source>
+        <translation>定位当前 #%1</translation>
     </message>
     <message>
         <source>Click the heart on any song to keep it here.</source>
@@ -2579,6 +2619,18 @@ Title - Artist
         <translation>在线搜歌</translation>
     </message>
     <message>
+        <source>Locate</source>
+        <translation>定位当前</translation>
+    </message>
+    <message>
+        <source>Jump to currently playing song</source>
+        <translation>跳转到当前播放歌曲的位置</translation>
+    </message>
+    <message>
+        <source>Locate #%1</source>
+        <translation>定位当前 #%1</translation>
+    </message>
+    <message>
         <source>Radio</source>
         <translation>电台</translation>
     </message>
@@ -2852,6 +2904,18 @@ Title - Artist
     <message>
         <source>Settings</source>
         <translation>设置</translation>
+    </message>
+    <message>
+        <source>Display frame rate limit</source>
+        <translation>显示帧率上限</translation>
+    </message>
+    <message>
+        <source>Follows your monitor&apos;s native VSync refresh rate by default (60–240 Hz). Capping FPS reduces GPU and battery usage on high-refresh displays.</source>
+        <translation>默认跟随显示器原生垂直同步刷新率（60–240 Hz）。限制帧率可降低高刷屏与笔记本的 GPU 占用和功耗，立即生效。</translation>
+    </message>
+    <message>
+        <source>Follow Screen</source>
+        <translation>跟随屏幕</translation>
     </message>
     <message>
         <source>Close</source>
@@ -4295,6 +4359,10 @@ Title - Artist
         <translation>播放控制</translation>
     </message>
     <message>
+        <source>Locate Currently Playing Song</source>
+        <translation>定位当前播放歌曲</translation>
+    </message>
+    <message>
         <source>Play / Pause</source>
         <translation>播放 / 暂停</translation>
     </message>
@@ -4353,6 +4421,10 @@ Title - Artist
     <message>
         <source>Toggle Now Playing &amp; Lyrics</source>
         <translation>切换正在播放与歌词</translation>
+    </message>
+    <message>
+        <source>Locate Currently Playing Song in Playlist</source>
+        <translation>在歌单中定位当前播放歌曲</translation>
     </message>
     <message>
         <source>Immersive Full Screen</source>
@@ -4567,6 +4639,18 @@ Title - Artist
     <message>
         <source>Songs</source>
         <translation>歌曲</translation>
+    </message>
+    <message>
+        <source>Locate</source>
+        <translation>定位当前</translation>
+    </message>
+    <message>
+        <source>Jump to currently playing song</source>
+        <translation>跳转到当前播放歌曲的位置</translation>
+    </message>
+    <message>
+        <source>Locate #%1</source>
+        <translation>定位当前 #%1</translation>
     </message>
     <message>
         <source>%1h %2m</source>

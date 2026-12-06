@@ -24,6 +24,10 @@ Item {
         return Math.max(scroller.minContentY, Math.min(scroller.maxContentY, y));
     }
 
+    function snapToCurrent(): void {
+        spring.snap(scroller.flickable.contentY);
+    }
+
     Spring {
         id: spring
         spec: Motion.interactive

@@ -21,6 +21,81 @@ Item {
     property string cloudTrackFilterText: ""
     readonly property bool showingOpenCloudPlaylist: page.activeTab === 3 && PluginManager.activeCloudPlaylistName !== ""
     property var filteredCloudTrackEntries: []
+    property int cloudLocatedFlashIndex: -1
+
+    function isCloudTrackCurrentlyPlaying(t): bool {
+        if (!t || !PlaybackController.hasTrack)
+            return false;
+        const rowPluginId = String(t.pluginId ?? "");
+        const rowTrackId = String(t.id ?? "");
+        const activeTrack = PluginManager.activeOnlineTrack;
+        if (rowPluginId !== "" && rowTrackId !== ""
+            && String(activeTrack.pluginId ?? "") === rowPluginId
+            && String(activeTrack.id ?? "") === rowTrackId)
+            return true;
+        const rowUrl = String(t.streamUrl ?? "");
+        if (rowUrl !== "" && PlaybackController.currentPath === rowUrl)
+            return true;
+        const rowLocalPath = String(t.localPath ?? "");
+        if (rowLocalPath !== "" && PlaybackController.currentPath === rowLocalPath)
+            return true;
+        return false;
+    }
+
+    readonly property int cloudPlayingRawIndex: {
+        void PlaybackController.hasTrack;
+        void PlaybackController.currentPath;
+        void PluginManager.activeOnlineTrack;
+        if (!page.showingOpenCloudPlaylist || !PlaybackController.hasTrack)
+            return -1;
+        const all = PluginManager.accountPlaylistTracks;
+        for (let i = 0; i < all.length; ++i) {
+            if (page.isCloudTrackCurrentlyPlaying(all[i]))
+                return i;
+        }
+        return -1;
+    }
+
+    readonly property int cloudPlayingFilteredIndex: {
+        void PlaybackController.hasTrack;
+        void PlaybackController.currentPath;
+        void PluginManager.activeOnlineTrack;
+        if (!page.showingOpenCloudPlaylist || !PlaybackController.hasTrack)
+            return -1;
+        const entries = page.filteredCloudTrackEntries;
+        for (let i = 0; i < entries.length; ++i) {
+            if (page.isCloudTrackCurrentlyPlaying(entries[i].track))
+                return i;
+        }
+        return -1;
+    }
+
+    Timer {
+        id: cloudLocatedFlashReset
+        interval: 1600
+        repeat: false
+        onTriggered: page.cloudLocatedFlashIndex = -1
+    }
+
+    function locateCurrentTrack(): bool {
+        if (!page.showingOpenCloudPlaylist || !PlaybackController.hasTrack)
+            return false;
+        let targetIdx = page.cloudPlayingFilteredIndex;
+        if (targetIdx < 0 && page.cloudPlayingRawIndex >= 0 && page.cloudTrackFilterText.trim() !== "") {
+            cloudFilterDebounce.stop();
+            page.cloudTrackFilterText = "";
+            page.rebuildFilteredCloudTracks();
+            targetIdx = page.cloudPlayingRawIndex;
+        }
+        if (targetIdx < 0 || targetIdx >= page.filteredCloudTrackEntries.length)
+            return false;
+        cloudPlaylistScroller.snapToCurrent();
+        cloudPlaylistView.positionViewAtIndex(targetIdx, ListView.Center);
+        cloudPlaylistScroller.snapToCurrent();
+        page.cloudLocatedFlashIndex = targetIdx;
+        cloudLocatedFlashReset.restart();
+        return true;
+    }
 
     function rebuildFilteredCloudTracks(): void {
         const all = PluginManager.accountPlaylistTracks;
@@ -2213,6 +2288,7 @@ Item {
         model: page.showingOpenCloudPlaylist ? page.filteredCloudTrackEntries : []
 
         WheelScroller {
+            id: cloudPlaylistScroller
             flickable: cloudPlaylistView
         }
 
@@ -2287,7 +2363,7 @@ Item {
                     Column {
                         anchors.left: activePlCov.right
                         anchors.leftMargin: Theme.spacing.s12
-                        anchors.right: playAllCloudBtn.left
+                        anchors.right: cloudHeaderActions.left
                         anchors.rightMargin: Theme.spacing.s12
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
@@ -2317,19 +2393,34 @@ Item {
                         }
                     }
 
-                    Button {
-                        id: playAllCloudBtn
+                    Row {
+                        id: cloudHeaderActions
                         anchors.right: parent.right
                         anchors.rightMargin: Theme.spacing.s12
                         anchors.verticalCenter: parent.verticalCenter
-                        height: 32
-                        variant: "primary"
-                        iconName: "play"
-                        enabled: PluginManager.accountPlaylistTracks.length > 0 && !PluginManager.accountPlaylistTracksLoading
-                        text: qsTr("Play All")
-                        onClicked: PluginManager.playOnlineTrackList(
-                            PluginManager.accountPlaylistTracks, 0,
-                            PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                        spacing: Theme.spacing.s8
+
+                        Button {
+                            visible: page.cloudPlayingRawIndex >= 0
+                            height: 32
+                            variant: "secondary"
+                            iconName: "locate"
+                            text: qsTr("Locate")
+                            Accessible.name: qsTr("Jump to currently playing song")
+                            onClicked: page.locateCurrentTrack()
+                        }
+
+                        Button {
+                            id: playAllCloudBtn
+                            height: 32
+                            variant: "primary"
+                            iconName: "play"
+                            enabled: PluginManager.accountPlaylistTracks.length > 0 && !PluginManager.accountPlaylistTracksLoading
+                            text: qsTr("Play All")
+                            onClicked: PluginManager.playOnlineTrackList(
+                                PluginManager.accountPlaylistTracks, 0,
+                                PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                        }
                     }
                 }
 
@@ -2426,11 +2517,24 @@ Item {
                 readonly property bool cloudLiked: canCloudLike
                     && PluginManager.cloudLikesVersion >= 0
                     && PluginManager.isCloudTrackLiked(rowPluginId, rowTrackId)
-                color: plTrackRow.playing
+                readonly property bool locatedFlash: plTrackWrap.index === page.cloudLocatedFlashIndex
+                color: plTrackRow.locatedFlash
+                    ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.24)
+                    : plTrackRow.playing
                     ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
                     : plTrackArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
-                border.width: plTrackRow.playing ? 1 : 0
-                border.color: Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.45)
+                border.width: plTrackRow.locatedFlash ? 1.5 : (plTrackRow.playing ? 1 : 0)
+                border.color: plTrackRow.locatedFlash
+                    ? Theme.color.accent
+                    : Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.45)
+
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Motion.easeStandard
+                    }
+                }
 
                 MouseArea {
                     id: plTrackArea
@@ -2583,6 +2687,77 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    // Floating quick-jump pill for 1,000+ track cloud playlists: appears automatically whenever
+    // the currently playing song is scrolled out of view (or hidden by a filter).
+    Rectangle {
+        id: cloudLocateFab
+        readonly property real rowStride: 58 + Theme.spacing.s8
+        readonly property bool playingOffscreen: {
+            if (!page.showingOpenCloudPlaylist || page.cloudPlayingRawIndex < 0)
+                return false;
+            const visIdx = page.cloudPlayingFilteredIndex;
+            if (visIdx < 0)
+                return true;
+            const topY = visIdx * rowStride;
+            const botY = topY + 58;
+            const viewTop = cloudPlaylistView.contentY;
+            const viewBot = cloudPlaylistView.contentY + Math.max(0, cloudPlaylistView.height - page.bottomInset);
+            return botY < viewTop + 8 || topY > viewBot - 8;
+        }
+        anchors.right: parent.right
+        anchors.rightMargin: Theme.spacing.s24
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: page.bottomInset + Theme.spacing.s16
+        z: 25
+        height: 36
+        width: cloudLocateRow.implicitWidth + 2 * Theme.spacing.s12
+        radius: height / 2
+        color: cloudLocateArea.pressed
+            ? Theme.color.fillPressed
+            : cloudLocateArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+        border.width: 1
+        border.color: cloudLocateArea.containsMouse ? Theme.color.accent : Theme.color.glassEdge
+        opacity: playingOffscreen ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: playingOffscreen
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
+        }
+
+        Row {
+            id: cloudLocateRow
+            anchors.centerIn: parent
+            spacing: Theme.spacing.s8
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "locate"
+                size: 15
+                color: Theme.color.accent
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Locate #%1").arg(page.cloudPlayingRawIndex + 1)
+                textStyle: Theme.typography.captionStrong
+                tabularNumbers: true
+                color: Theme.color.labelPrimary
+            }
+        }
+
+        MouseArea {
+            id: cloudLocateArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: page.locateCurrentTrack()
         }
     }
 

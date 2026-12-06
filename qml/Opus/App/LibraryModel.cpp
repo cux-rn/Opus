@@ -3430,6 +3430,24 @@ QVariantMap LibraryModel::groupInfoForPath(const QString& path, const QString& k
     return {};
 }
 
+int LibraryModel::rowOfPath(const QString& path) const {
+    if (path.isEmpty() || m_visible.empty()) {
+        return -1;
+    }
+    for (std::size_t row = 0; row < m_visible.size(); ++row) {
+        if (m_entries[m_visible[row]].path == path) {
+            return static_cast<int>(row);
+        }
+    }
+    const QString target = QDir::cleanPath(path);
+    for (std::size_t row = 0; row < m_visible.size(); ++row) {
+        if (QDir::cleanPath(m_entries[m_visible[row]].path).compare(target, Qt::CaseInsensitive) == 0) {
+            return static_cast<int>(row);
+        }
+    }
+    return -1;
+}
+
 namespace {
 
 QString normalizeCompanionMeta(QString text, bool stripParenFeat) {

@@ -22,6 +22,7 @@ Item {
     signal toggleNowPlayingRequested()
     signal toggleCinemaRequested()
     signal toggleQueueRequested()
+    signal locateTrackRequested()
     signal toggleSignalPathRequested()
     signal toggleSpeedRequested()
     signal toggleEqRequested()
@@ -67,6 +68,8 @@ Item {
               title: qsTr("Previous Song"), subtitle: "Ctrl+←", keywords: "previous back track" },
             { kind: "cmd", id: "nowPlaying", icon: "lyrics",
               title: qsTr("Toggle Now Playing & Lyrics"), subtitle: "Ctrl+L", keywords: "now playing lyrics fullscreen" },
+            { kind: "cmd", id: "locateTrack", icon: "locate",
+              title: qsTr("Locate Currently Playing Song in Playlist"), subtitle: "Ctrl+G", keywords: "locate jump scroll find current playing song track playlist position" },
             { kind: "cmd", id: "cinema", icon: "video",
               title: qsTr("Cinema Mode (Pure Video / Storyboard)"), subtitle: "C", keywords: "cinema theater video storyboard immersive mv clean" },
             { kind: "cmd", id: "desktopLyrics", icon: "desktopLyrics",
@@ -406,6 +409,8 @@ Item {
             if (PlaybackController.hasTrack) PlaybackController.previous();
         } else if (id === "nowPlaying") {
             palette.toggleNowPlayingRequested();
+        } else if (id === "locateTrack") {
+            palette.locateTrackRequested();
         } else if (id === "cinema") {
             palette.toggleCinemaRequested();
         } else if (id === "desktopLyrics") {

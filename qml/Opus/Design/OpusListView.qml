@@ -14,7 +14,12 @@ ListView {
     keyNavigationEnabled: true // (it would follow `interactive` otherwise)
     reuseItems: true
 
+    function stopWheelSpring(): void {
+        wheelScroller.snapToCurrent();
+    }
+
     WheelScroller {
+        id: wheelScroller
         flickable: list
     }
 }

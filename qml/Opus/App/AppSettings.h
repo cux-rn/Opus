@@ -35,6 +35,8 @@ class AppSettings : public QObject {
                    showRemainingTimeChanged)
     Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY closeToTrayChanged)
     Q_PROPERTY(bool reducedEffects READ reducedEffects WRITE setReducedEffects NOTIFY reducedEffectsChanged)
+    /// Display render frame rate cap in FPS: 0 = Native VSync (follow monitor), 120, 60, or 30.
+    Q_PROPERTY(int targetFps READ targetFps WRITE setTargetFps NOTIFY targetFpsChanged)
     Q_PROPERTY(bool micaBackdrop READ micaBackdrop WRITE setMicaBackdrop NOTIFY micaBackdropChanged)
     Q_PROPERTY(bool globalHotkeys READ globalHotkeys WRITE setGlobalHotkeys NOTIFY globalHotkeysChanged)
     Q_PROPERTY(bool gamepadControl READ gamepadControl WRITE setGamepadControl NOTIFY gamepadControlChanged)
@@ -244,6 +246,10 @@ public:
     void setCloseToTray(bool enabled);
     [[nodiscard]] bool reducedEffects() const;
     void setReducedEffects(bool enabled);
+    [[nodiscard]] int targetFps() const;
+    void setTargetFps(int fps);
+    [[nodiscard]] static int normalizeTargetFps(int fps);
+    [[nodiscard]] static int framePacerIntervalUs(int fps);
     [[nodiscard]] bool micaBackdrop() const;
     void setMicaBackdrop(bool enabled);
     [[nodiscard]] bool globalHotkeys() const;
@@ -420,6 +426,8 @@ public:
     Q_INVOKABLE void copyToClipboard(const QString& text) const;
     /// Enables or disables OS-level mouse click-through (Win32 WS_EX_TRANSPARENT) on `window`.
     Q_INVOKABLE void setWindowClickThrough(QObject* window, bool enabled);
+    /// Attaches a render-thread frame pacer to a QQuickWindow so `targetFps` caps GPU/display FPS live.
+    Q_INVOKABLE void registerWindowFramePacer(QObject* window);
 
 signals:
     void themeChanged();
@@ -430,6 +438,7 @@ signals:
     void showRemainingTimeChanged();
     void closeToTrayChanged();
     void reducedEffectsChanged();
+    void targetFpsChanged();
     void micaBackdropChanged();
     void globalHotkeysChanged();
     void gamepadControlChanged();

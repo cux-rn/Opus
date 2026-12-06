@@ -225,6 +225,8 @@ public:
                                                              bool descending = false) const;
     /// Resolves the exact group scope `{ key, name }` for a track's `"album"` or `"artist"` detail page.
     Q_INVOKABLE [[nodiscard]] QVariantMap groupInfoForPath(const QString& path, const QString& kind) const;
+    /// Returns the visible row index of `path` in the current list/scope, or -1 if not present.
+    Q_INVOKABLE [[nodiscard]] int rowOfPath(const QString& path) const;
 
     [[nodiscard]] QString scopeKind() const { return m_scopeKind; }
     [[nodiscard]] QString scopeKey() const { return m_scopeKey; }

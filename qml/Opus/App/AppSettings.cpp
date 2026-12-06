@@ -20,12 +20,26 @@
 #include <QtGui/QWindow>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QNetworkInterface>
+#include <QtQuick/QQuickWindow>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 #endif
 
 namespace opus::ui {
@@ -48,6 +62,7 @@ struct SettingsState {
     bool showRemainingTime = true;
     bool closeToTray = false;
     bool reducedEffects = false;
+    int targetFps = 0; // 0 = Native VSync (follow monitor), 120, 60, or 30
     bool micaBackdrop = true;
     bool globalHotkeys = true;
     bool gamepadControl = true;
@@ -224,6 +239,137 @@ QString normalizeLanguage(const QString& code) {
     return QStringLiteral("system");
 }
 
+std::atomic<int> g_targetFps{0};
+
+class WindowFramePacer final : public QObject {
+public:
+    explicit WindowFramePacer(QQuickWindow* window)
+        : QObject(window) {
+#ifdef _WIN32
+        m_wakeEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        m_waitTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                             TIMER_ALL_ACCESS);
+#endif
+        QObject::connect(window, &QQuickWindow::frameSwapped, this, [this] { onFrameSwapped(); },
+                         Qt::DirectConnection);
+        QObject::connect(window, &QQuickWindow::sceneGraphInvalidated, this, [this] { stopAndWake(); },
+                         Qt::DirectConnection);
+        QObject::connect(window, &QObject::destroyed, this, [this] { stopAndWake(); },
+                         Qt::DirectConnection);
+    }
+
+    ~WindowFramePacer() override {
+        stopAndWake();
+#ifdef _WIN32
+        if (m_waitTimer != nullptr) {
+            CloseHandle(m_waitTimer);
+            m_waitTimer = nullptr;
+        }
+        if (m_wakeEvent != nullptr) {
+            CloseHandle(m_wakeEvent);
+            m_wakeEvent = nullptr;
+        }
+#endif
+    }
+
+    void wake() {
+        m_resetTiming.store(true, std::memory_order_release);
+#ifdef _WIN32
+        if (m_wakeEvent != nullptr) {
+            SetEvent(m_wakeEvent);
+        }
+#endif
+        {
+            std::lock_guard<std::mutex> lk(m_mutex);
+        }
+        m_cv.notify_all();
+    }
+
+    void stopAndWake() {
+        m_stopping.store(true, std::memory_order_release);
+        wake();
+    }
+
+private:
+    void onFrameSwapped() {
+        const int fps = g_targetFps.load(std::memory_order_acquire);
+        if (fps <= 0 || m_stopping.load(std::memory_order_acquire)) {
+            m_hasLastSwap = false;
+            return;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        const auto period = std::chrono::microseconds(AppSettings::framePacerIntervalUs(fps));
+        if (period.count() <= 0) {
+            m_hasLastSwap = false;
+            return;
+        }
+
+        if (m_resetTiming.exchange(false, std::memory_order_acq_rel) || !m_hasLastSwap ||
+            (now - m_lastSwap) >= period * 2) {
+            // Isolated UI interaction after idle (or mode change): return immediately with 0 ms delay.
+            m_hasLastSwap = true;
+            m_lastSwap = now;
+            m_nextTarget = now;
+            return;
+        }
+
+        m_lastSwap = now;
+        m_nextTarget += period;
+        if (m_nextTarget < now) {
+            m_nextTarget = now;
+        }
+
+        // Wake ~1.5 ms before the target VSync boundary so sync + render finishes on time.
+        constexpr auto kHeadroom = std::chrono::microseconds(1500);
+        const auto wakeAt = m_nextTarget - kHeadroom;
+        if (wakeAt <= now) {
+            return;
+        }
+        const auto waitUs = std::min(std::chrono::duration_cast<std::chrono::microseconds>(wakeAt - now),
+                                     std::chrono::microseconds(35'000));
+        if (waitUs.count() <= 200) {
+            return;
+        }
+
+#ifdef _WIN32
+        if (m_waitTimer != nullptr && m_wakeEvent != nullptr) {
+            ResetEvent(m_wakeEvent);
+            if (m_stopping.load(std::memory_order_acquire) ||
+                g_targetFps.load(std::memory_order_acquire) != fps) {
+                return;
+            }
+            LARGE_INTEGER dueTime{};
+            // Negative value = relative interval in 100-nanosecond units.
+            dueTime.QuadPart = -static_cast<LONGLONG>(waitUs.count()) * 10LL;
+            if (SetWaitableTimerEx(m_waitTimer, &dueTime, 0, nullptr, nullptr, nullptr, 0)) {
+                HANDLE handles[2] = {m_wakeEvent, m_waitTimer};
+                const DWORD timeoutMs = static_cast<DWORD>((waitUs.count() / 1000) + 10);
+                WaitForMultipleObjects(2, handles, FALSE, timeoutMs);
+                return;
+            }
+        }
+#endif
+        std::unique_lock<std::mutex> lk(m_mutex);
+        m_cv.wait_for(lk, waitUs, [this, fps] {
+            return m_stopping.load(std::memory_order_acquire) ||
+                   g_targetFps.load(std::memory_order_acquire) != fps;
+        });
+    }
+
+    std::atomic<bool> m_stopping{false};
+    std::atomic<bool> m_resetTiming{false};
+    bool m_hasLastSwap = false;
+    std::chrono::steady_clock::time_point m_lastSwap{};
+    std::chrono::steady_clock::time_point m_nextTarget{};
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+#ifdef _WIN32
+    HANDLE m_wakeEvent = nullptr;
+    HANDLE m_waitTimer = nullptr;
+#endif
+};
+
 const QHash<QString, QString>& defaultShortcuts() {
     static const QHash<QString, QString> kDefaults = {
         {QStringLiteral("playPause"), QStringLiteral("Space")},
@@ -241,6 +387,7 @@ const QHash<QString, QString>& defaultShortcuts() {
         {QStringLiteral("nowPlaying"), QStringLiteral("Ctrl+L")},
         {QStringLiteral("toggleFullScreen"), QStringLiteral("F11")},
         {QStringLiteral("queue"), QStringLiteral("Ctrl+Q")},
+        {QStringLiteral("locateTrack"), QStringLiteral("Ctrl+G")},
         {QStringLiteral("focusSearch"), QStringLiteral("Ctrl+F")},
         {QStringLiteral("openSettings"), QStringLiteral("Ctrl+,")},
         {QStringLiteral("desktopLyrics"), QStringLiteral("Ctrl+Shift+L")},
@@ -288,6 +435,8 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.showRemainingTime = settings.value(QStringLiteral("ui/showRemainingTime"), true).toBool();
     s.closeToTray = settings.value(QStringLiteral("ui/closeToTray"), false).toBool();
     s.reducedEffects = settings.value(QStringLiteral("ui/reducedEffects"), false).toBool();
+    s.targetFps = normalizeTargetFps(settings.value(QStringLiteral("ui/targetFps"), 0).toInt());
+    g_targetFps.store(s.targetFps, std::memory_order_release);
     s.micaBackdrop = settings.value(QStringLiteral("ui/micaBackdrop"), true).toBool();
     s.globalHotkeys = settings.value(QStringLiteral("ui/globalHotkeys"), true).toBool();
     s.gamepadControl = settings.value(QStringLiteral("ui/gamepadControl"), true).toBool();
@@ -437,6 +586,8 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.compactList = false;
     s.closeToTray = false;
     s.reducedEffects = false;
+    s.targetFps = 0;
+    g_targetFps.store(0, std::memory_order_release);
     s.micaBackdrop = true;
     s.globalHotkeys = true;
     s.gamepadControl = true;
@@ -772,6 +923,41 @@ void AppSettings::setReducedEffects(bool enabled) {
     settings.setValue(QStringLiteral("ui/reducedEffects"), enabled);
     settings.sync();
     emit reducedEffectsChanged();
+}
+
+int AppSettings::normalizeTargetFps(int fps) {
+    if (fps <= 0) {
+        return 0;
+    }
+    if (fps <= 45) {
+        return 30;
+    }
+    if (fps <= 90) {
+        return 60;
+    }
+    return 120;
+}
+
+int AppSettings::framePacerIntervalUs(int fps) {
+    const int normalized = normalizeTargetFps(fps);
+    return normalized > 0 ? (1'000'000 / normalized) : 0;
+}
+
+int AppSettings::targetFps() const {
+    return state().targetFps;
+}
+
+void AppSettings::setTargetFps(int fps) {
+    const int normalized = normalizeTargetFps(fps);
+    if (normalized == state().targetFps) {
+        return;
+    }
+    state().targetFps = normalized;
+    g_targetFps.store(normalized, std::memory_order_release);
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("ui/targetFps"), normalized);
+    settings.sync();
+    emit targetFpsChanged();
 }
 
 bool AppSettings::micaBackdrop() const {
@@ -2413,11 +2599,12 @@ QString AppSettings::systemDiagnostics() const {
     return QStringLiteral("Opus Diagnostics\n"
                           "OS: %1 (%2)\n"
                           "Qt: %3\n"
-                          "Theme: %4 | Compact: %5 | Low-Spec: %6")
+                          "Theme: %4 | Compact: %5 | Low-Spec: %6 | FPS Cap: %7")
         .arg(QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture(),
              QString::fromLatin1(qVersion()), theme(),
              compactList() ? QStringLiteral("on") : QStringLiteral("off"),
-             reducedEffects() ? QStringLiteral("on") : QStringLiteral("off"));
+             reducedEffects() ? QStringLiteral("on") : QStringLiteral("off"),
+             targetFps() > 0 ? QString::number(targetFps()) : QStringLiteral("native"));
 }
 
 bool AppSettings::exportSettingsIni(const QUrl& fileUrl) const {
@@ -2479,6 +2666,7 @@ bool AppSettings::importSettingsIni(const QUrl& fileUrl) {
     emit showRemainingTimeChanged();
     emit closeToTrayChanged();
     emit reducedEffectsChanged();
+    emit targetFpsChanged();
     emit micaBackdropChanged();
     emit globalHotkeysChanged();
     emit gamepadControlChanged();
@@ -2522,6 +2710,20 @@ void AppSettings::setWindowClickThrough(QObject* window, bool enabled) {
     (void)window;
     (void)enabled;
 #endif
+}
+
+void AppSettings::registerWindowFramePacer(QObject* window) {
+    auto* qwin = qobject_cast<QQuickWindow*>(window);
+    if (qwin == nullptr) {
+        return;
+    }
+    if (qwin->property("_opusFramePacerAttached").toBool()) {
+        return;
+    }
+    qwin->setProperty("_opusFramePacerAttached", true);
+    auto* pacer = new WindowFramePacer(qwin);
+    QObject::connect(this, &AppSettings::targetFpsChanged, pacer, [pacer] { pacer->wake(); },
+                     Qt::DirectConnection);
 }
 
 } // namespace opus::ui

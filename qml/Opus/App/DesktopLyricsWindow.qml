@@ -190,6 +190,7 @@ Window {
 
     Component.onCompleted: {
         positionInitial();
+        AppSettings.registerWindowFramePacer(win);
         AppSettings.setWindowClickThrough(win, AppSettings.desktopLyricsLocked);
     }
 

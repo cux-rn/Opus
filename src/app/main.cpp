@@ -267,6 +267,10 @@ int main(int argc, char* argv[]) {
     }
 
     opus::app::WindowChromeBinder chrome(window);
+    if (auto* appSettings = engine.singletonInstance<opus::ui::AppSettings*>("Opus.App", "AppSettings");
+        appSettings != nullptr) {
+        appSettings->registerWindowFramePacer(window);
+    }
     auto* playback =
         engine.singletonInstance<opus::ui::PlaybackController*>("Opus.App", "PlaybackController");
     if (!parser.isSet(qmlOption)) {

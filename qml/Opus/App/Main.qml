@@ -37,6 +37,48 @@ Window {
     /// Narrow-window breakpoint (DESIGN_SYSTEM §8.1): collapses sidebar into a 64 px icon rail.
     readonly property bool compactWindow: root.width < 960
 
+    function locateCurrentTrack(): void {
+        if (!PlaybackController.hasTrack)
+            return;
+        if (root.nowPlayingOpen)
+            root.nowPlayingOpen = false;
+        if (root.showGallery)
+            root.showGallery = false;
+        const radioPage = radioLoader.item as RadioPage;
+        if (radioLoader.shown && radioPage && radioPage.showingOpenCloudPlaylist) {
+            if (radioPage.locateCurrentTrack())
+                return;
+        }
+        const songsPage = songsLoader.item as SongsPage;
+        if (songsLoader.listActive && songsPage) {
+            if (songsPage.locateCurrentTrack())
+                return;
+        }
+        for (let i = 0; i < groupsRepeater.count; ++i) {
+            const loader = groupsRepeater.itemAt(i) as Loader;
+            const grpPage = loader ? (loader.item as GroupsPage) : null;
+            if (loader && loader.visible && grpPage && grpPage.locateCurrentTrack())
+                return;
+        }
+        if (PluginManager.activeCloudPlaylistName !== "" && PluginManager.onlineQueueCount > 0) {
+            sidebar.select("online");
+            Qt.callLater(function() {
+                const rp = radioLoader.item as RadioPage;
+                if (rp)
+                    rp.locateCurrentTrack();
+            });
+            return;
+        }
+        if (LibraryModel.totalCount > 0) {
+            sidebar.select("songs");
+            Qt.callLater(function() {
+                const sp = songsLoader.item as SongsPage;
+                if (sp)
+                    sp.locateCurrentTrack();
+            });
+        }
+    }
+
     width: 1280
     height: 820
     minimumWidth: 720
@@ -608,6 +650,7 @@ Window {
             // Albums, Artists, and Folders are loaded by URL on first visit (zero startup parse cost),
             // then kept alive so switching back preserves scroll position.
             Repeater {
+                id: groupsRepeater
                 model: [
                     { page: "albums", kind: "album" },
                     { page: "artists", kind: "artist" },
@@ -1379,6 +1422,7 @@ Window {
                     root.toggleCinemaMode();
             }
             function onToggleQueueRequested() { root.toggleQueue(); }
+            function onLocateTrackRequested() { root.locateCurrentTrack(); }
             function onToggleSignalPathRequested() { root.toggleSignalPath(); }
             function onToggleSpeedRequested() { root.toggleSpeed(); }
             function onToggleEqRequested() { root.toggleEq(); }
@@ -1845,6 +1889,12 @@ Window {
         autoRepeat: false
         enabled: !root.shortcutsOpen
         onActivated: root.toggleQueue()
+    }
+    Shortcut {
+        sequence: String(AppSettings.shortcuts.locateTrack ?? "Ctrl+G")
+        autoRepeat: false
+        enabled: !root.shortcutsOpen && PlaybackController.hasTrack
+        onActivated: root.locateCurrentTrack()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.nowPlaying ?? "Ctrl+L")

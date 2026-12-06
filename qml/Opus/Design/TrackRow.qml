@@ -29,6 +29,8 @@ Item {
     property bool reorderable: false
     /// True while this row is actively lifted in a drag-and-drop reorder.
     property bool dragging: false
+    /// Brief accent highlight pulse after "Locate currently playing track" scrolls to this row.
+    property bool locatedFlash: false
     readonly property bool hovered: area.containsMouse || (reorderable && gripArea.containsMouse)
         || (showActions && (loveButton.hovered || moreButton.hovered))
 
@@ -64,12 +66,16 @@ Item {
         anchors.leftMargin: Theme.spacing.s4
         anchors.rightMargin: Theme.spacing.s4
         radius: Theme.radius.r10
-        color: area.pressed ? Theme.color.fillPressed
+        color: row.locatedFlash
+            ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.22)
+            : area.pressed ? Theme.color.fillPressed
             : row.selected ? Theme.color.fillSelected
             : row.hovered ? Theme.color.fillHover : "transparent"
+        border.width: row.locatedFlash ? 1.5 : 0
+        border.color: row.locatedFlash ? Theme.color.accent : "transparent"
 
         Behavior on color {
-            ColorAnimation { duration: Motion.durationMicro; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            ColorAnimation { duration: Motion.durationShort; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
         }
     }
 

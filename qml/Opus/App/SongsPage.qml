@@ -78,6 +78,47 @@ Item {
     property int recapDays: 0 // 0 = All Time, 30 = Monthly, 7 = Weekly
     property string osuExportNotice: ""
     property bool osuExportNoticeError: false
+    property int locatedFlashRow: -1
+    property int listRevision: 0
+
+    readonly property int currentTrackRow: {
+        void page.listRevision;
+        void LibraryModel.count;
+        void LibraryModel.sortBy;
+        void LibraryModel.sortDescending;
+        void LibraryModel.scopeKind;
+        void LibraryModel.scopeKey;
+        void LibraryModel.filter;
+        void LibraryModel.quickFilter;
+        if (!page.listActive || !PlaybackController.hasTrack || PlaybackController.currentPath === "")
+            return -1;
+        return LibraryModel.rowOfPath(PlaybackController.currentPath);
+    }
+
+    function locateCurrentTrack(): bool {
+        if (!PlaybackController.hasTrack || PlaybackController.currentPath === "")
+            return false;
+        let row = LibraryModel.rowOfPath(PlaybackController.currentPath);
+        if (row < 0 && LibraryModel.filter.trim() !== "") {
+            LibraryModel.filter = "";
+            row = LibraryModel.rowOfPath(PlaybackController.currentPath);
+        }
+        if (row < 0)
+            return false;
+        list.stopWheelSpring();
+        list.positionViewAtIndex(row, ListView.Center);
+        list.stopWheelSpring();
+        list.currentIndex = row;
+        page.locatedFlashRow = row;
+        locatedFlashReset.restart();
+        return true;
+    }
+
+    Timer {
+        id: locatedFlashReset
+        interval: 1600
+        onTriggered: page.locatedFlashRow = -1
+    }
 
     Timer {
         id: recapCopyReset
@@ -312,6 +353,14 @@ Item {
                     iconName: "shuffle"
                     text: qsTr("Shuffle")
                     onClicked: PlaybackController.playShuffledFromLibrary(LibraryModel)
+                }
+                Button {
+                    visible: page.currentTrackRow >= 0 && !page.renamingPlaylist
+                    variant: "secondary"
+                    iconName: "locate"
+                    text: qsTr("Locate")
+                    Accessible.name: qsTr("Jump to currently playing song")
+                    onClicked: page.locateCurrentTrack()
                 }
                 LoveButton {
                     visible: LibraryModel.scopeKind === "album" || LibraryModel.scopeKind === "artist"
@@ -1470,6 +1519,10 @@ Item {
             function onModelReset() {
                 list.currentIndex = -1;
                 list.cancelPlaylistDrag();
+                page.listRevision += 1;
+            }
+            function onLayoutChanged() {
+                page.listRevision += 1;
             }
         }
 
@@ -1527,6 +1580,7 @@ Item {
             detailFont: row.album !== "" ? Fonts.familyFor(row.album) : ""
             selected: ListView.isCurrentItem
             current: row.path === PlaybackController.currentPath
+            locatedFlash: row.index === page.locatedFlashRow
             showActions: true
             compact: AppSettings.compactList
             reorderable: list.playlistReorderable
@@ -1565,6 +1619,73 @@ Item {
             : page.emptyMessage
         textStyle: Theme.typography.body
         color: Theme.color.labelSecondary
+    }
+
+    // Floating quick-jump pill for long local playlists / Songs lists: fades in automatically
+    // whenever the currently playing song is scrolled out of view.
+    Rectangle {
+        id: localLocateFab
+        readonly property bool playingOffscreen: {
+            if (!page.listActive || page.currentTrackRow < 0 || LibraryModel.count <= 12)
+                return false;
+            const topY = page.currentTrackRow * list.rowStride;
+            const botY = topY + list.rowStride;
+            const viewTop = list.contentY;
+            const viewBot = list.contentY + Math.max(0, list.height - page.bottomInset);
+            return botY < viewTop + 8 || topY > viewBot - 8;
+        }
+        anchors.right: parent.right
+        anchors.rightMargin: Theme.spacing.s24
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: page.bottomInset + Theme.spacing.s16
+        z: 8
+        height: 36
+        width: localLocateRow.implicitWidth + 2 * Theme.spacing.s12
+        radius: height / 2
+        color: localLocateArea.pressed
+            ? Theme.color.fillPressed
+            : localLocateArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+        border.width: 1
+        border.color: localLocateArea.containsMouse ? Theme.color.accent : Theme.color.glassEdge
+        opacity: playingOffscreen ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: playingOffscreen
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Motion.reduceMotion ? 0 : Motion.durationShort
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
+        }
+
+        Row {
+            id: localLocateRow
+            anchors.centerIn: parent
+            spacing: Theme.spacing.s8
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "locate"
+                size: 15
+                color: Theme.color.accent
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Locate #%1").arg(page.currentTrackRow + 1)
+                textStyle: Theme.typography.captionStrong
+                tabularNumbers: true
+                color: Theme.color.labelPrimary
+            }
+        }
+
+        MouseArea {
+            id: localLocateArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: page.locateCurrentTrack()
+        }
     }
 
     // Track action popover menu (DESIGN_SYSTEM §7.4 / §10: spring unfold from anchor)

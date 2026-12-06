@@ -5178,6 +5178,50 @@ Item {
                     }
                 }
 
+                // Display frame rate limit (default = Native VSync / Follow screen)
+                Rectangle {
+                    width: parent.width
+                    height: fpsCol.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: fpsCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.margins: Theme.spacing.s16
+                        spacing: Theme.spacing.s8
+
+                        Label {
+                            width: parent.width
+                            text: qsTr("Display frame rate limit")
+                            textStyle: Theme.typography.body
+                        }
+                        Label {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: qsTr("Follows your monitor's native VSync refresh rate by default (60–240 Hz). Capping FPS reduces GPU and battery usage on high-refresh displays.")
+                            textStyle: Theme.typography.callout
+                            color: Theme.color.labelSecondary
+                        }
+                        SegmentedControl {
+                            width: Math.min(parent.width, 380)
+                            segmentWidth: Math.floor((Math.min(parent.width, 380) - 4) / 4)
+                            options: [qsTr("Follow Screen"), "120 FPS", "60 FPS", "30 FPS"]
+                            currentIndex: {
+                                const fps = AppSettings.targetFps;
+                                return fps === 120 ? 1 : fps === 60 ? 2 : fps === 30 ? 3 : 0;
+                            }
+                            onActivated: index => {
+                                const caps = [0, 120, 60, 30];
+                                AppSettings.targetFps = caps[index];
+                            }
+                        }
+                    }
+                }
+
                 Rectangle {
                     width: parent.width
                     height: Math.max(perfText.implicitHeight, perfToggle.implicitHeight) + 2 * Theme.spacing.s16

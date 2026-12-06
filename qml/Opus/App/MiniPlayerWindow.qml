@@ -68,7 +68,10 @@ Window {
         return m + ":" + (r < 10 ? "0" : "") + r;
     }
 
-    Component.onCompleted: positionInitial()
+    Component.onCompleted: {
+        positionInitial();
+        AppSettings.registerWindowFramePacer(mini);
+    }
     onXChanged: posSaveTimer.restart()
     onYChanged: posSaveTimer.restart()
 

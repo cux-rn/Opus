@@ -227,6 +227,10 @@ Item {
         }
     }
 
+    function locateCurrentTrack(): bool {
+        return page.detailOpen ? detailPage.locateCurrentTrack() : false;
+    }
+
     SongsPage {
         id: detailPage
         anchors.fill: parent

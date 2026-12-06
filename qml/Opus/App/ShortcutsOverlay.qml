@@ -88,6 +88,7 @@ Item {
                 { action: "nowPlaying", desc: qsTr("Toggle Now Playing & Lyrics") },
                 { action: "toggleFullScreen", desc: qsTr("Immersive Full Screen") },
                 { action: "queue", desc: qsTr("Toggle Up Next Queue") },
+                { action: "locateTrack", desc: qsTr("Locate Currently Playing Song") },
                 { action: "focusSearch", desc: qsTr("Focus Library Search") },
                 { action: "openSettings", desc: qsTr("Open Settings") },
                 { action: "shortcuts", desc: qsTr("Show Keyboard Shortcuts") }
