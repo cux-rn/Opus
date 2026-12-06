@@ -555,7 +555,7 @@ public:
                                      const QString& proxyUrl = {}, double hintBpm = 0.0,
                                      const QString& album = {}, const QVariantMap& streamHeaders = {},
                                      const QString& sourcePlatform = {}, bool isLiveHint = false,
-                                     bool isPluginManaged = false);
+                                     bool isPluginManaged = false, double startPosition = 0.0);
     /// Plays a matched local library/downloaded/cached file while keeping an active cloud playlist
     /// queue (Next/Prev and end-of-track advance continue through PluginManager's cloud queue).
     /// Falls back to `fallbackCoverUrl` / metadata if the local file lacks embedded artwork or tags.
@@ -566,7 +566,14 @@ public:
                                     double fallbackDuration = 0.0,
                                     const QString& fallbackAlbum = {},
                                     const QString& sourcePlatform = {},
-                                    bool fromStreamCache = false);
+                                    bool fromStreamCache = false,
+                                    double startPosition = 0.0,
+                                    bool startPaused = false);
+    /// Restores an uncached online track in paused UI state (artwork, title, artist, duration,
+    /// saved position) with zero startup network traffic; hitting Play triggers `deferredOnlinePlayRequested`.
+    void prepareDeferredOnlineTrack(const QString& trackKey, const QString& title, const QString& artist,
+                                    const QString& coverUrl, double durationSec, double positionSec,
+                                    const QString& album, const QString& sourcePlatform);
     /// Called when the background stream cache commits a verified SSD file for the currently playing
     /// online track: extracts waveform and beat grid locally with zero extra HTTP requests.
     Q_INVOKABLE void onOnlineStreamCached(const QString& localPath);
@@ -718,6 +725,7 @@ signals:
     /// Emitted whenever playback starts from a non-plugin source (Radio/Podcast/Network/Local)
     /// so PluginManager clears any stale online queue and cancels in-flight stream resolves.
     void externalPlaybackStarted(bool isPluginOnlineTrack);
+    void deferredOnlinePlayRequested(double startPositionSeconds);
 
 private:
     friend class PlaybackEngine;
@@ -811,6 +819,10 @@ private:
     QVariantList m_beatTimingPoints;
     bool m_hasManualBeatOverride = false;
     bool m_onlineQueueActive = false;
+    bool m_deferredOnlineTrack = false;
+    double m_deferredOnlinePosition = 0.0;
+    double m_pendingSeekOnStreamReady = -1.0;
+    int m_pendingSeekGeneration = -1;
     bool m_buffering = false;
     QString m_sourcePlatform;
     bool m_isOnlineStreamCached = false;

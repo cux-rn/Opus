@@ -3885,7 +3885,7 @@ Item {
 
                 Rectangle {
                     width: parent.width
-                    height: Math.max(trayText.implicitHeight, trayToggle.implicitHeight) + 2 * Theme.spacing.s16
+                    height: Math.max(trayText.implicitHeight, closeBehaviorControl.implicitHeight) + 2 * Theme.spacing.s16
                     radius: Theme.radius.r12
                     color: Theme.color.surfaceSunken
 
@@ -3893,34 +3893,45 @@ Item {
                         id: trayText
                         anchors.left: parent.left
                         anchors.leftMargin: Theme.spacing.s16
-                        anchors.right: trayToggle.left
+                        anchors.right: closeBehaviorControl.left
                         anchors.rightMargin: Theme.spacing.s16
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: Theme.spacing.s2
 
                         Label {
                             width: parent.width
-                            text: qsTr("Minimize to system tray on close")
+                            text: qsTr("When closing main window")
                             textStyle: Theme.typography.body
                         }
                         Label {
                             width: parent.width
                             wrapMode: Text.WordWrap
                             elide: Text.ElideNone
-                            text: qsTr("Keep music playing in the Windows notification area when closing the main window.")
+                            text: qsTr("Choose whether closing the window asks every time, minimizes to the system tray, or quits Opus.")
                             textStyle: Theme.typography.callout
                             color: Theme.color.labelSecondary
                         }
                     }
 
-                    Toggle {
-                        id: trayToggle
+                    SegmentedControl {
+                        id: closeBehaviorControl
                         anchors.right: parent.right
                         anchors.rightMargin: Theme.spacing.s16
                         anchors.verticalCenter: parent.verticalCenter
-                        checked: AppSettings.closeToTray
-                        accessibleName: qsTr("Minimize to system tray on close")
-                        onToggled: checked => AppSettings.closeToTray = checked
+                        segmentWidth: 92
+                        options: [qsTr("Ask every time"), qsTr("Minimize to tray"), qsTr("Quit")]
+                        currentIndex: AppSettings.askOnClose ? 0 : (AppSettings.closeToTray ? 1 : 2)
+                        onActivated: index => {
+                            if (index === 0) {
+                                AppSettings.askOnClose = true;
+                            } else if (index === 1) {
+                                AppSettings.closeToTray = true;
+                                AppSettings.askOnClose = false;
+                            } else {
+                                AppSettings.closeToTray = false;
+                                AppSettings.askOnClose = false;
+                            }
+                        }
                     }
                 }
 

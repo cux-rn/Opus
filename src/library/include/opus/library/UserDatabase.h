@@ -58,6 +58,18 @@ struct ArtistInfoRecord {
     std::int64_t updatedAtMs = 0;
 };
 
+struct OnlineTrackRecord {
+    std::string pluginId;
+    std::string trackId;
+    std::string title;
+    std::string artist;
+    std::string album;
+    std::string coverUrl;
+    std::string source;
+    double duration = 0.0;
+    std::string metaJson;
+};
+
 struct PlayEvent {
     std::string trackKey;
     std::int64_t playedAtMs = 0;
@@ -120,13 +132,15 @@ struct UserSnapshot {
         customArtwork; ///< Track key -> cached local cover image path (never modifies audio files).
     std::unordered_map<std::string, ArtistInfoRecord>
         artistInfo; ///< Lowercased artist key -> cached biography, tags, origin & local portrait path.
+    std::unordered_map<std::string, OnlineTrackRecord>
+        onlineTracks; ///< Canonical `online://<pluginId>/<trackId>` key -> metadata for play history & replay.
 };
 
 /// SQLite 3 (WAL) backing store for precious user data (`user.db`, ADR-0003).
 /// Pure C++, no Qt (domain layer). Kept separate from the rebuildable `library.db` cache.
 class UserDatabase {
 public:
-    static constexpr int kSchemaVersion = 14;
+    static constexpr int kSchemaVersion = 15;
 
     ~UserDatabase();
     UserDatabase(UserDatabase&& other) noexcept;

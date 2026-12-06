@@ -830,11 +830,19 @@ int LibraryModel::rowCount(const QModelIndex& parent) const {
     return parent.isValid() ? 0 : count();
 }
 
+const LibraryModel::Entry& LibraryModel::visibleEntryAt(int idx) const {
+    const auto u = static_cast<std::size_t>(idx);
+    if (u < m_entries.size()) {
+        return m_entries[u];
+    }
+    return m_syntheticOnlineEntries[u - m_entries.size()];
+}
+
 QVariant LibraryModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid() || index.row() >= count()) {
         return {};
     }
-    const Entry& e = m_entries[static_cast<std::size_t>(m_visible[static_cast<std::size_t>(index.row())])];
+    const Entry& e = visibleEntryAt(m_visible[static_cast<std::size_t>(index.row())]);
     switch (role) {
     case TitleRole:
         return e.title;
@@ -1429,7 +1437,7 @@ std::vector<LibraryModel::Entry> LibraryModel::visibleEntries() const {
     std::vector<Entry> out;
     out.reserve(m_visible.size());
     for (const int i : m_visible) {
-        out.push_back(m_entries[static_cast<std::size_t>(i)]);
+        out.push_back(visibleEntryAt(i));
     }
     return out;
 }
@@ -1437,6 +1445,10 @@ std::vector<LibraryModel::Entry> LibraryModel::visibleEntries() const {
 QUrl LibraryModel::artworkUrl(const Entry& entry) {
     if (entry.artwork.isEmpty()) {
         return {};
+    }
+    if (entry.artwork.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+        entry.artwork.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+        return QUrl(entry.artwork);
     }
     // The path travels base64url-encoded, so no character in it can confuse URL parsing.
     const QByteArray id =
@@ -2529,6 +2541,25 @@ void LibraryModel::refreshPlayCountScope() {
 void LibraryModel::refilter() {
     beginResetModel();
     m_visible.clear();
+    m_syntheticOnlineEntries.clear();
+    auto buildOnlineEntry = [](const UserLibrary::OnlineTrackData& rec) {
+        Entry e;
+        e.path = rec.key;
+        e.title = !rec.title.isEmpty() ? rec.title : rec.key;
+        e.artist = rec.artist;
+        e.album = rec.album;
+        e.rawTitle = e.title;
+        e.rawArtist = e.artist;
+        e.rawAlbum = e.album;
+        e.source = rec.source.isEmpty() ? QStringLiteral("online") : (QStringLiteral("online:") + rec.source);
+        e.originSource = rec.source;
+        e.artwork = rec.coverUrl;
+        e.rawArtwork = rec.coverUrl;
+        e.duration = rec.duration;
+        e.searchKey = fromUtf8(
+            library::buildSearchKey(toUtf8(e.title), toUtf8(e.artist), toUtf8(e.album), toUtf8(rec.source)));
+        return e;
+    };
     m_totalDurationSeconds = 0.0;
     m_visibleLosslessPercent = 0;
     m_visibleAverageBpm = 0;
@@ -2569,9 +2600,19 @@ void LibraryModel::refilter() {
                                      : UserLibrary::recentHistoryPaths();
         for (const QString& key : keys) {
             const auto it = byKey.constFind(key);
-            if (it != byKey.constEnd() && matchesFilter(m_entries[static_cast<std::size_t>(*it)])) {
-                m_visible.push_back(*it);
-                accumulateStats(m_entries[static_cast<std::size_t>(*it)]);
+            if (it != byKey.constEnd()) {
+                if (matchesFilter(m_entries[static_cast<std::size_t>(*it)])) {
+                    m_visible.push_back(*it);
+                    accumulateStats(m_entries[static_cast<std::size_t>(*it)]);
+                }
+            } else if (key.startsWith(QLatin1String("online://")) && UserLibrary::hasOnlineTrackData(key)) {
+                Entry oe = buildOnlineEntry(UserLibrary::onlineTrackData(key));
+                if (matchesFilter(oe)) {
+                    const int synIdx = static_cast<int>(m_entries.size() + m_syntheticOnlineEntries.size());
+                    m_syntheticOnlineEntries.push_back(std::move(oe));
+                    m_visible.push_back(synIdx);
+                    accumulateStats(m_syntheticOnlineEntries.back());
+                }
             }
         }
         finalizeStats();
@@ -2622,21 +2663,38 @@ void LibraryModel::refilter() {
             accumulateStats(entry);
         }
     }
+    if (lovedOnly || mostPlayedOnly) {
+        const QStringList onlineKeys = UserLibrary::onlineTrackKeys();
+        for (const QString& key : onlineKeys) {
+            if (lovedOnly && !UserLibrary::pathIsLoved(key)) {
+                continue;
+            }
+            if (mostPlayedOnly && UserLibrary::trackPlayCount(key) <= 0) {
+                continue;
+            }
+            Entry oe = buildOnlineEntry(UserLibrary::onlineTrackData(key));
+            if (matchesFilter(oe)) {
+                const int synIdx = static_cast<int>(m_entries.size() + m_syntheticOnlineEntries.size());
+                m_syntheticOnlineEntries.push_back(std::move(oe));
+                m_visible.push_back(synIdx);
+                accumulateStats(m_syntheticOnlineEntries.back());
+            }
+        }
+    }
     if (m_scopeKind == QLatin1String("recent")) {
         std::stable_sort(m_visible.begin(), m_visible.end(), [this](int a, int b) {
-            return m_entries[static_cast<std::size_t>(a)].addedAt >
-                   m_entries[static_cast<std::size_t>(b)].addedAt;
+            return visibleEntryAt(a).addedAt > visibleEntryAt(b).addedAt;
         });
     } else if (m_scopeKind == QLatin1String("mostPlayed")) {
         std::stable_sort(m_visible.begin(), m_visible.end(), [this](int a, int b) {
-            const int ca = UserLibrary::trackPlayCount(m_entries[static_cast<std::size_t>(a)].path);
-            const int cb = UserLibrary::trackPlayCount(m_entries[static_cast<std::size_t>(b)].path);
+            const int ca = UserLibrary::trackPlayCount(visibleEntryAt(a).path);
+            const int cb = UserLibrary::trackPlayCount(visibleEntryAt(b).path);
             return ca > cb;
         });
     } else if (m_scopeKind == QLatin1String("album")) {
         std::stable_sort(m_visible.begin(), m_visible.end(), [this](int a, int b) {
-            const Entry& ea = m_entries[static_cast<std::size_t>(a)];
-            const Entry& eb = m_entries[static_cast<std::size_t>(b)];
+            const Entry& ea = visibleEntryAt(a);
+            const Entry& eb = visibleEntryAt(b);
             const int da = ea.discNumber > 0 ? ea.discNumber : 1;
             const int db = eb.discNumber > 0 ? eb.discNumber : 1;
             if (da != db) {
@@ -2650,8 +2708,8 @@ void LibraryModel::refilter() {
         const bool desc = m_sortDescending;
         const QString by = m_sortBy;
         std::stable_sort(m_visible.begin(), m_visible.end(), [this, desc, &by](int a, int b) {
-            const Entry& ea = m_entries[static_cast<std::size_t>(a)];
-            const Entry& eb = m_entries[static_cast<std::size_t>(b)];
+            const Entry& ea = visibleEntryAt(a);
+            const Entry& eb = visibleEntryAt(b);
             int cmp = 0;
             if (by == QLatin1String("artist")) {
                 cmp = QString::compare(ea.artist, eb.artist, Qt::CaseInsensitive);
@@ -2704,11 +2762,12 @@ void LibraryModel::refilter() {
 QVariantList LibraryModel::visibleTrackMetadata() const {
     QVariantList out;
     out.reserve(static_cast<qsizetype>(m_visible.size()));
+    const std::size_t totalValid = m_entries.size() + m_syntheticOnlineEntries.size();
     for (int idx : m_visible) {
-        if (idx < 0 || static_cast<std::size_t>(idx) >= m_entries.size()) {
+        if (idx < 0 || static_cast<std::size_t>(idx) >= totalValid) {
             continue;
         }
-        const Entry& e = m_entries[static_cast<std::size_t>(idx)];
+        const Entry& e = visibleEntryAt(idx);
         out.append(QVariantMap{
             {QStringLiteral("path"), e.path},
             {QStringLiteral("title"), e.title},
@@ -2724,8 +2783,8 @@ QVariantList LibraryModel::visibleTrackMetadata() const {
 QStringList LibraryModel::sortedVisiblePaths(const QString& field, bool descending) const {
     std::vector<int> order = m_visible;
     std::stable_sort(order.begin(), order.end(), [this, &field, descending](int a, int b) {
-        const Entry& ea = m_entries[static_cast<std::size_t>(a)];
-        const Entry& eb = m_entries[static_cast<std::size_t>(b)];
+        const Entry& ea = visibleEntryAt(a);
+        const Entry& eb = visibleEntryAt(b);
         int cmp = 0;
         if (field == QLatin1String("bpm")) {
             const bool aHas = ea.bpm > 0.5;
@@ -2756,9 +2815,10 @@ QStringList LibraryModel::sortedVisiblePaths(const QString& field, bool descendi
     });
     QStringList out;
     out.reserve(static_cast<qsizetype>(order.size()));
+    const std::size_t totalValid = m_entries.size() + m_syntheticOnlineEntries.size();
     for (int idx : order) {
-        if (idx >= 0 && static_cast<std::size_t>(idx) < m_entries.size()) {
-            out.append(m_entries[static_cast<std::size_t>(idx)].path);
+        if (idx >= 0 && static_cast<std::size_t>(idx) < totalValid) {
+            out.append(visibleEntryAt(idx).path);
         }
     }
     return out;
@@ -3506,17 +3566,24 @@ int LibraryModel::rowOfPath(const QString& path) const {
         return -1;
     }
     for (std::size_t row = 0; row < m_visible.size(); ++row) {
-        if (m_entries[m_visible[row]].path == path) {
+        if (visibleEntryAt(m_visible[row]).path == path) {
             return static_cast<int>(row);
         }
     }
     const QString target = QDir::cleanPath(path);
     for (std::size_t row = 0; row < m_visible.size(); ++row) {
-        if (QDir::cleanPath(m_entries[m_visible[row]].path).compare(target, Qt::CaseInsensitive) == 0) {
+        if (QDir::cleanPath(visibleEntryAt(m_visible[row]).path).compare(target, Qt::CaseInsensitive) == 0) {
             return static_cast<int>(row);
         }
     }
     return -1;
+}
+
+QString LibraryModel::pathAt(int row) const {
+    if (row < 0 || static_cast<std::size_t>(row) >= m_visible.size()) {
+        return {};
+    }
+    return visibleEntryAt(m_visible[static_cast<std::size_t>(row)]).path;
 }
 
 namespace {

@@ -35,6 +35,7 @@ qt_add_qml_module(opus_ui
         PrismShaderCover.qml
         DesktopLyricsWindow.qml
         MiniPlayerWindow.qml
+        TrayMenuWindow.qml
         CommandPalette.qml
         ShortcutsOverlay.qml
         SongsPage.qml

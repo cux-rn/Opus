@@ -1460,6 +1460,46 @@
         <translation>歌曲</translation>
     </message>
     <message>
+        <source>Close Opus</source>
+        <translation>关闭 Opus</translation>
+    </message>
+    <message>
+        <source>Choose what should happen when closing the main window:</source>
+        <translation>请选择关闭主窗口时的操作：</translation>
+    </message>
+    <message>
+        <source>Minimize to system tray</source>
+        <translation>最小化到系统托盘</translation>
+    </message>
+    <message>
+        <source>Keep music playing in the background; click the tray icon to restore.</source>
+        <translation>继续在后台播放音乐，点击系统托盘图标可随时恢复窗口。</translation>
+    </message>
+    <message>
+        <source>Quit Opus completely</source>
+        <translation>彻底退出程序</translation>
+    </message>
+    <message>
+        <source>Stop playback and exit the application.</source>
+        <translation>停止播放并完全退出 Opus。</translation>
+    </message>
+    <message>
+        <source>Don&apos;t ask again</source>
+        <translation>以后不再询问</translation>
+    </message>
+    <message>
+        <source>You can change this anytime in Settings.</source>
+        <translation>可在「设置 → 外观」中随时修改。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>确定</translation>
+    </message>
+    <message>
         <source>Locate</source>
         <translation>定位当前</translation>
     </message>
@@ -3085,6 +3125,138 @@ Title - Artist
     <message>
         <source>Play All</source>
         <translation>全部播放</translation>
+    </message>
+    <message>
+        <source>Per page:</source>
+        <translation>每页显示：</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>不限</translation>
+    </message>
+    <message>
+        <source>Prev</source>
+        <translation>上一页</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>下一页</translation>
+    </message>
+    <message>
+        <source>Page %1 / %2</source>
+        <translation>第 %1 / %2 页</translation>
+    </message>
+    <message>
+        <source>Page</source>
+        <translation>页码</translation>
+    </message>
+    <message>
+        <source>Go</source>
+        <translation>跳转</translation>
+    </message>
+    <message>
+        <source>Previous Page</source>
+        <translation>上一页</translation>
+    </message>
+    <message>
+        <source>Next Page</source>
+        <translation>下一页</translation>
+    </message>
+    <message>
+        <source>Page %1 / %2 (%3 tracks)</source>
+        <translation>第 %1 / %2 页（共 %3 首）</translation>
+    </message>
+    <message>
+        <source>Remove from Cloud Playlist?</source>
+        <translation>从云端歌单中移除？</translation>
+    </message>
+    <message>
+        <source>Remove &quot;%1&quot; from &quot;%2&quot;?</source>
+        <translation>确定将「%1」从歌单「%2」中移除吗？</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>%1 MVs</source>
+        <translation>%1 个 MV</translation>
+    </message>
+    <message>
+        <source>Play Songs</source>
+        <translation>播放歌曲</translation>
+    </message>
+    <message>
+        <source>Full Profile</source>
+        <translation>完整资料</translation>
+    </message>
+    <message>
+        <source>All Songs (%1 / %2)</source>
+        <translation>全部歌曲（%1 / %2）</translation>
+    </message>
+    <message>
+        <source>All Songs (%1)</source>
+        <translation>全部歌曲（%1）</translation>
+    </message>
+    <message>
+        <source>Albums (%1 / %2)</source>
+        <translation>专辑（%1 / %2）</translation>
+    </message>
+    <message>
+        <source>About Artist</source>
+        <translation>艺人详情</translation>
+    </message>
+    <message>
+        <source>Popular</source>
+        <translation>按热门</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>按最新</translation>
+    </message>
+    <message>
+        <source>Search songs by %1…</source>
+        <translation>搜索 %1 的歌曲…</translation>
+    </message>
+    <message>
+        <source>Searching %1&apos;s catalog for &quot;%2&quot;… (%3 matches so far)</source>
+        <translation>正在搜索 %1 的曲库「%2」…（已找到 %3 首）</translation>
+    </message>
+    <message>
+        <source>Found %1 songs by %2 matching &quot;%3&quot;</source>
+        <translation>在 %2 的作品中找到 %1 首与「%3」相关的歌曲</translation>
+    </message>
+    <message>
+        <source>Biography</source>
+        <translation>艺人简介</translation>
+    </message>
+    <message>
+        <source>No additional biography details provided by this platform.</source>
+        <translation>该平台未提供更多艺人文字资料。</translation>
+    </message>
+    <message>
+        <source>Loading more songs…</source>
+        <translation>正在加载更多歌曲…</translation>
+    </message>
+    <message>
+        <source>Load More Songs (%1 / %2)</source>
+        <translation>加载更多歌曲（已加载 %1 / %2）</translation>
+    </message>
+    <message>
+        <source>Load More Songs</source>
+        <translation>加载更多歌曲</translation>
+    </message>
+    <message>
+        <source>Loading more albums…</source>
+        <translation>正在加载更多专辑…</translation>
+    </message>
+    <message>
+        <source>Load More Albums (%1 / %2)</source>
+        <translation>加载更多专辑（已加载 %1 / %2）</translation>
     </message>
 </context>
 <context>
@@ -4869,12 +5041,36 @@ Title - Artist
         <source>RMS · Peak</source>
         <translation>有效值 · 峰值</translation>
     </message>
+    <message>
+        <source>When closing main window</source>
+        <translation>关闭主窗口时</translation>
+    </message>
+    <message>
+        <source>Choose whether closing the window asks every time, minimizes to the system tray, or quits Opus.</source>
+        <translation>选择点击窗口关闭按钮时每次询问、最小化到系统托盘还是直接退出。</translation>
+    </message>
+    <message>
+        <source>Ask every time</source>
+        <translation>每次询问</translation>
+    </message>
+    <message>
+        <source>Minimize to tray</source>
+        <translation>最小化到托盘</translation>
+    </message>
+    <message>
+        <source>Quit</source>
+        <translation>直接退出</translation>
+    </message>
 </context>
 <context>
     <name>SongsPage</name>
     <message>
         <source>Songs</source>
         <translation>歌曲</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>在线</translation>
     </message>
     <message>
         <source>Locate</source>
@@ -6245,6 +6441,57 @@ Title - Artist
     <message>
         <source>Failed to load podcast feed: %1</source>
         <translation>加载播客订阅源失败：%1</translation>
+    </message>
+</context>
+<context>
+    <name>TrayMenuWindow</name>
+    <message>
+        <source>Opus</source>
+        <translation>Opus</translation>
+    </message>
+    <message>
+        <source>Ready to play</source>
+        <translation>等待播放</translation>
+    </message>
+    <message>
+        <source>Playing</source>
+        <translation>正在播放</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>上一首</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>下一首</translation>
+    </message>
+    <message>
+        <source>Toggle Mute</source>
+        <translation>静音切换</translation>
+    </message>
+    <message>
+        <source>Hide to Tray</source>
+        <translation>隐藏到系统托盘</translation>
+    </message>
+    <message>
+        <source>Show Opus</source>
+        <translation>显示 Opus 主窗口</translation>
+    </message>
+    <message>
+        <source>Desktop Lyrics</source>
+        <translation>桌面歌词</translation>
+    </message>
+    <message>
+        <source>Mini Player</source>
+        <translation>迷你播放器</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>偏好设置</translation>
+    </message>
+    <message>
+        <source>Quit Opus</source>
+        <translation>彻底退出 Opus</translation>
     </message>
 </context>
 <context>

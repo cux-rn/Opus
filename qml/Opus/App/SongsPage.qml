@@ -90,18 +90,30 @@ Item {
         void LibraryModel.scopeKey;
         void LibraryModel.filter;
         void LibraryModel.quickFilter;
-        if (!page.listActive || !PlaybackController.hasTrack || PlaybackController.currentPath === "")
+        void PluginManager.activeOnlineTrackKey;
+        if (!page.listActive || !PlaybackController.hasTrack)
             return -1;
-        return LibraryModel.rowOfPath(PlaybackController.currentPath);
+        if (PlaybackController.currentPath !== "") {
+            const localRow = LibraryModel.rowOfPath(PlaybackController.currentPath);
+            if (localRow >= 0)
+                return localRow;
+        }
+        if (PluginManager.activeOnlineTrackKey !== "")
+            return LibraryModel.rowOfPath(PluginManager.activeOnlineTrackKey);
+        return -1;
     }
 
     function locateCurrentTrack(): bool {
-        if (!PlaybackController.hasTrack || PlaybackController.currentPath === "")
+        if (!PlaybackController.hasTrack)
             return false;
-        let row = LibraryModel.rowOfPath(PlaybackController.currentPath);
+        let row = PlaybackController.currentPath !== "" ? LibraryModel.rowOfPath(PlaybackController.currentPath) : -1;
+        if (row < 0 && PluginManager.activeOnlineTrackKey !== "")
+            row = LibraryModel.rowOfPath(PluginManager.activeOnlineTrackKey);
         if (row < 0 && LibraryModel.filter.trim() !== "") {
             LibraryModel.filter = "";
-            row = LibraryModel.rowOfPath(PlaybackController.currentPath);
+            row = PlaybackController.currentPath !== "" ? LibraryModel.rowOfPath(PlaybackController.currentPath) : -1;
+            if (row < 0 && PluginManager.activeOnlineTrackKey !== "")
+                row = LibraryModel.rowOfPath(PluginManager.activeOnlineTrackKey);
         }
         if (row < 0)
             return false;
@@ -1647,8 +1659,26 @@ Item {
             }
         }
 
-        Keys.onReturnPressed: if (currentIndex >= 0) PlaybackController.playFromLibrary(LibraryModel, currentIndex)
-        Keys.onEnterPressed: if (currentIndex >= 0) PlaybackController.playFromLibrary(LibraryModel, currentIndex)
+        function playRowAt(rowIdx: int, rowPath: string): void {
+            if (rowPath.startsWith("online://")) {
+                const meta = UserLibrary.onlineTrackMeta(rowPath);
+                if (meta && String(meta.title ?? "") !== "") {
+                    PluginManager.playOnlineTrackList(
+                        [meta], 0, PlaybackController, LyricsModel, AppSettings.networkProxyUrl);
+                }
+                return;
+            }
+            PlaybackController.playFromLibrary(LibraryModel, rowIdx);
+        }
+
+        Keys.onReturnPressed: {
+            if (currentIndex >= 0)
+                playRowAt(currentIndex, LibraryModel.pathAt(currentIndex));
+        }
+        Keys.onEnterPressed: {
+            if (currentIndex >= 0)
+                playRowAt(currentIndex, LibraryModel.pathAt(currentIndex));
+        }
         Keys.onEscapePressed: event => {
             if (list.dragFromIndex >= 0) {
                 list.cancelPlaylistDrag();
@@ -1687,20 +1717,33 @@ Item {
 
             width: ListView.view.width
             versions: row.speedVersions
-            detail: row.album !== "" ? row.album
-                : (row.source === "folder" ? ""
-                    : (row.source === "osu" ? "osu!"
-                        : row.source === "lazer" ? "osu! lazer"
-                        : row.source === "stepmania" ? "StepMania"
-                        : row.source === "quaver" ? "Quaver"
-                        : row.source === "taiko" ? "Taiko"
-                        : row.source === "gd" ? "Geometry Dash"
-                        : "Malody")
-                      + (row.starRating > 0.01 ? " · ★ " + row.starRating.toFixed(2) : "")
-                      + (row.bpm > 0 ? " · " + Math.round(row.bpm) + " BPM" : ""))
+            detail: {
+                if (row.source.startsWith("online:")) {
+                    const plat = row.source.slice(7);
+                    return row.album !== "" ? (row.album + " · " + plat) : plat;
+                }
+                if (row.source === "online")
+                    return row.album !== "" ? (row.album + " · " + qsTr("Online")) : qsTr("Online");
+                if (row.album !== "")
+                    return row.album;
+                if (row.source === "folder")
+                    return "";
+                const srcName = row.source === "osu" ? "osu!"
+                    : row.source === "lazer" ? "osu! lazer"
+                    : row.source === "stepmania" ? "StepMania"
+                    : row.source === "quaver" ? "Quaver"
+                    : row.source === "taiko" ? "Taiko"
+                    : row.source === "gd" ? "Geometry Dash"
+                    : "Malody";
+                return srcName
+                    + (row.starRating > 0.01 ? " · ★ " + row.starRating.toFixed(2) : "")
+                    + (row.bpm > 0 ? " · " + Math.round(row.bpm) + " BPM" : "");
+            }
             detailFont: row.album !== "" ? Fonts.familyFor(row.album) : ""
             selected: ListView.isCurrentItem
-            current: row.path === PlaybackController.currentPath
+            current: PlaybackController.hasTrack && (
+                row.path === PlaybackController.currentPath
+                || (row.path.startsWith("online://") && PluginManager.activeOnlineTrackKey === row.path))
             locatedFlash: row.index === page.locatedFlashRow
             showActions: true
             compact: AppSettings.compactList
@@ -1712,7 +1755,7 @@ Item {
                 list.currentIndex = row.index;
                 list.forceActiveFocus(Qt.MouseFocusReason);
             }
-            onActivated: PlaybackController.playFromLibrary(LibraryModel, row.index)
+            onActivated: list.playRowAt(row.index, row.path)
             onLoveToggled: UserLibrary.toggleLove(row.path)
             onMenuRequested: (mx, my) => {
                 const pt = row.mapToItem(page, mx, my);
@@ -1893,7 +1936,13 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        PlaybackController.playNextFromLibrary(LibraryModel, page.menuRow);
+                        if (page.menuPath.startsWith("online://")) {
+                            const meta = UserLibrary.onlineTrackMeta(page.menuPath);
+                            if (meta && String(meta.title ?? "") !== "")
+                                PluginManager.playNextOnlineTrack(meta);
+                        } else {
+                            PlaybackController.playNextFromLibrary(LibraryModel, page.menuRow);
+                        }
                         page.menuOpen = false;
                     }
                 }

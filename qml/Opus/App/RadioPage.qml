@@ -19,7 +19,8 @@ Item {
     property var cloudCollectTrack: null
     property string onlineSearchPlatformFilter: ""
     property string onlineSearchType: "track"
-    property int onlineArtistSubTab: 0 // 0 = Top Songs, 1 = Albums
+    property int onlineArtistSubTab: 0 // 0 = All Songs, 1 = Albums, 2 = About Artist
+    property string artistSongSearchText: ""
     property bool onlineSuggestionsOpen: false
     property string cloudPlaylistPlatformFilter: ""
     property string cloudTrackFilterText: ""
@@ -29,6 +30,17 @@ Item {
         && !PluginManager.onlineAlbumOpen && !PluginManager.onlineArtistOpen
         && PluginManager.activeCloudPlaylistName !== ""
     property var filteredCloudTrackEntries: []
+    property var pagedCloudTrackEntries: []
+    property int cloudPlaylistPage: 1
+    readonly property int cloudPlaylistTotalPages: AppSettings.playlistPageSize <= 0
+        ? 1
+        : Math.max(1, Math.ceil(page.filteredCloudTrackEntries.length / AppSettings.playlistPageSize))
+    readonly property int cloudPageStartIndex: AppSettings.playlistPageSize <= 0
+        ? 0
+        : (page.cloudPlaylistPage - 1) * AppSettings.playlistPageSize
+    property var pendingCloudRemoveTrack: null
+    property real pendingRemoveScrollY: -1
+    property string lastCloudPlaylistId: ""
     property int cloudLocatedFlashIndex: -1
 
     function formatPlayCount(n: real): string {
@@ -133,12 +145,46 @@ Item {
         }
         if (targetIdx < 0 || targetIdx >= page.filteredCloudTrackEntries.length)
             return false;
+        const pageSize = AppSettings.playlistPageSize;
+        const targetPage = pageSize > 0 ? Math.floor(targetIdx / pageSize) + 1 : 1;
+        if (page.cloudPlaylistPage !== targetPage) {
+            page.cloudPlaylistPage = targetPage;
+            page.rebuildPagedCloudTracks();
+        }
+        const localIdx = Math.max(0, targetIdx - page.cloudPageStartIndex);
         cloudPlaylistScroller.snapToCurrent();
-        cloudPlaylistView.positionViewAtIndex(targetIdx, ListView.Center);
+        cloudPlaylistView.positionViewAtIndex(localIdx, ListView.Center);
         cloudPlaylistScroller.snapToCurrent();
         page.cloudLocatedFlashIndex = targetIdx;
         cloudLocatedFlashReset.restart();
         return true;
+    }
+
+    function rebuildPagedCloudTracks(): void {
+        const filtered = page.filteredCloudTrackEntries;
+        const pageSize = AppSettings.playlistPageSize;
+        if (pageSize <= 0) {
+            if (page.cloudPlaylistPage !== 1)
+                page.cloudPlaylistPage = 1;
+            page.pagedCloudTrackEntries = filtered;
+            return;
+        }
+        const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+        const clamped = Math.max(1, Math.min(totalPages, page.cloudPlaylistPage));
+        if (page.cloudPlaylistPage !== clamped)
+            page.cloudPlaylistPage = clamped;
+        const start = (clamped - 1) * pageSize;
+        page.pagedCloudTrackEntries = filtered.slice(start, start + pageSize);
+    }
+
+    function jumpToCloudPlaylistPage(targetPage: int): void {
+        const clamped = Math.max(1, Math.min(page.cloudPlaylistTotalPages, targetPage));
+        if (clamped === page.cloudPlaylistPage)
+            return;
+        page.cloudPlaylistPage = clamped;
+        page.rebuildPagedCloudTracks();
+        cloudPlaylistView.contentY = 0;
+        cloudPlaylistScroller.snapToCurrent();
     }
 
     function rebuildFilteredCloudTracks(): void {
@@ -161,21 +207,61 @@ Item {
             }
         }
         page.filteredCloudTrackEntries = out;
+        page.rebuildPagedCloudTracks();
     }
 
     Timer {
         id: cloudFilterDebounce
         interval: 120
         repeat: false
-        onTriggered: page.rebuildFilteredCloudTracks()
+        onTriggered: {
+            page.cloudPlaylistPage = 1;
+            page.rebuildFilteredCloudTracks();
+        }
     }
 
     onCloudTrackFilterTextChanged: cloudFilterDebounce.restart()
 
+    Timer {
+        id: artistSongSearchDebounce
+        interval: 280
+        repeat: false
+        onTriggered: PluginManager.searchOnlineArtistSongs(page.artistSongSearchText)
+    }
+
+    Connections {
+        target: AppSettings
+        function onPlaylistPageSizeChanged(): void {
+            page.cloudPlaylistPage = 1;
+            page.rebuildPagedCloudTracks();
+            cloudPlaylistView.contentY = 0;
+            cloudPlaylistScroller.snapToCurrent();
+        }
+    }
+
     Connections {
         target: PluginManager
         function onAccountPlaylistTracksChanged(): void {
+            const curPlId = PluginManager.activeCloudPlaylistId;
+            if (curPlId !== page.lastCloudPlaylistId) {
+                page.lastCloudPlaylistId = curPlId;
+                page.cloudPlaylistPage = 1;
+                page.pendingRemoveScrollY = -1;
+            }
             page.rebuildFilteredCloudTracks();
+            if (page.pendingRemoveScrollY >= 0) {
+                const restoreY = page.pendingRemoveScrollY;
+                page.pendingRemoveScrollY = -1;
+                Qt.callLater(function() {
+                    const maxY = Math.max(0, cloudPlaylistView.contentHeight - cloudPlaylistView.height);
+                    cloudPlaylistView.contentY = Math.min(restoreY, maxY);
+                    cloudPlaylistScroller.snapToCurrent();
+                });
+            }
+        }
+        function onOnlineArtistChanged(): void {
+            if (!PluginManager.onlineArtistOpen && page.artistSongSearchText !== "")
+                page.artistSongSearchText = "";
         }
     }
 
@@ -3061,7 +3147,7 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         cacheBuffer: 420
         spacing: Theme.spacing.s8
-        model: page.showingOpenCloudPlaylist ? page.filteredCloudTrackEntries : []
+        model: page.showingOpenCloudPlaylist ? page.pagedCloudTrackEntries : []
 
         WheelScroller {
             id: cloudPlaylistScroller
@@ -3249,12 +3335,194 @@ Item {
                         onClicked: page.cloudTrackFilterText = ""
                     }
                 }
+
+                // Cloud playlist pagination controls (per-page size, Prev/Next, jump-to-page input)
+                Rectangle {
+                    visible: page.filteredCloudTrackEntries.length > 10
+                    width: parent.width
+                    height: cloudPagerFlow.implicitHeight + 2 * Theme.spacing.s8
+                    radius: Theme.radius.r10
+                    color: Theme.color.surfaceSunken
+
+                    Flow {
+                        id: cloudPagerFlow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Theme.spacing.s12
+                        anchors.rightMargin: Theme.spacing.s12
+                        spacing: Theme.spacing.s8
+
+                        Label {
+                            height: 26
+                            verticalAlignment: Text.AlignVCenter
+                            text: qsTr("Per page:")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelSecondary
+                        }
+
+                        Repeater {
+                            model: [
+                                { size: 10, label: "10" },
+                                { size: 20, label: "20" },
+                                { size: 50, label: "50" },
+                                { size: 100, label: "100" },
+                                { size: 200, label: "200" },
+                                { size: 500, label: "500" },
+                                { size: 0, label: qsTr("All") }
+                            ]
+                            delegate: Rectangle {
+                                id: pageSizeChip
+                                required property var modelData
+                                readonly property bool active: AppSettings.playlistPageSize === Number(pageSizeChip.modelData.size)
+                                height: 26
+                                width: Math.max(34, psLbl.implicitWidth + 14)
+                                radius: 13
+                                color: active ? Theme.color.fillSelected
+                                    : psArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+                                border.width: 1
+                                border.color: active ? Theme.color.accent : Theme.color.separator
+
+                                Label {
+                                    id: psLbl
+                                    anchors.centerIn: parent
+                                    text: String(pageSizeChip.modelData.label)
+                                    textStyle: pageSizeChip.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: pageSizeChip.active ? Theme.color.accent : Theme.color.labelSecondary
+                                }
+                                MouseArea {
+                                    id: psArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: AppSettings.playlistPageSize = Number(pageSizeChip.modelData.size)
+                                }
+                            }
+                        }
+
+                        Row {
+                            visible: page.cloudPlaylistTotalPages > 1
+                            spacing: 6
+
+                            Button {
+                                height: 26
+                                variant: "secondary"
+                                enabled: page.cloudPlaylistPage > 1
+                                text: qsTr("Prev")
+                                onClicked: page.jumpToCloudPlaylistPage(page.cloudPlaylistPage - 1)
+                            }
+
+                            Label {
+                                height: 26
+                                verticalAlignment: Text.AlignVCenter
+                                text: qsTr("Page %1 / %2").arg(page.cloudPlaylistPage).arg(page.cloudPlaylistTotalPages)
+                                textStyle: Theme.typography.captionStrong
+                                tabularNumbers: true
+                                color: Theme.color.labelPrimary
+                            }
+
+                            Button {
+                                height: 26
+                                variant: "secondary"
+                                enabled: page.cloudPlaylistPage < page.cloudPlaylistTotalPages
+                                text: qsTr("Next")
+                                onClicked: page.jumpToCloudPlaylistPage(page.cloudPlaylistPage + 1)
+                            }
+
+                            Rectangle {
+                                width: 54
+                                height: 26
+                                radius: Theme.radius.r6
+                                color: Theme.color.surfaceRaised
+                                border.width: 1
+                                border.color: cloudPageJumpInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: cloudPageJumpInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    horizontalAlignment: TextInput.AlignHCenter
+                                    color: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.caption.size
+                                    inputMethodHints: Qt.ImhDigitsOnly
+                                    selectByMouse: true
+                                    clip: true
+                                    onAccepted: {
+                                        const n = parseInt(text.trim(), 10);
+                                        if (!isNaN(n))
+                                            page.jumpToCloudPlaylistPage(n);
+                                        text = "";
+                                        focus = false;
+                                    }
+
+                                    Label {
+                                        anchors.centerIn: parent
+                                        visible: cloudPageJumpInput.text.length === 0
+                                        text: qsTr("Page")
+                                        textStyle: Theme.typography.micro
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+
+                            Button {
+                                height: 26
+                                variant: "secondary"
+                                text: qsTr("Go")
+                                onClicked: {
+                                    const n = parseInt(cloudPageJumpInput.text.trim(), 10);
+                                    if (!isNaN(n))
+                                        page.jumpToCloudPlaylistPage(n);
+                                    cloudPageJumpInput.text = "";
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
         footer: Item {
-            width: 1
-            height: page.bottomInset + Theme.spacing.s48
+            width: cloudPlaylistView.width
+            height: (page.cloudPlaylistTotalPages > 1 ? 52 : 0) + page.bottomInset + Theme.spacing.s48
+
+            Row {
+                visible: page.cloudPlaylistTotalPages > 1
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Theme.spacing.s12
+                spacing: Theme.spacing.s12
+
+                Button {
+                    height: 32
+                    variant: "secondary"
+                    enabled: page.cloudPlaylistPage > 1
+                    text: qsTr("Previous Page")
+                    onClicked: page.jumpToCloudPlaylistPage(page.cloudPlaylistPage - 1)
+                }
+
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Page %1 / %2 (%3 tracks)")
+                        .arg(page.cloudPlaylistPage)
+                        .arg(page.cloudPlaylistTotalPages)
+                        .arg(page.filteredCloudTrackEntries.length)
+                    textStyle: Theme.typography.caption
+                    tabularNumbers: true
+                    color: Theme.color.labelSecondary
+                }
+
+                Button {
+                    height: 32
+                    variant: "secondary"
+                    enabled: page.cloudPlaylistPage < page.cloudPlaylistTotalPages
+                    text: qsTr("Next Page")
+                    onClicked: page.jumpToCloudPlaylistPage(page.cloudPlaylistPage + 1)
+                }
+            }
         }
 
         delegate: Item {
@@ -3293,7 +3561,7 @@ Item {
                 readonly property bool cloudLiked: canCloudLike
                     && PluginManager.cloudLikesVersion >= 0
                     && PluginManager.isCloudTrackLiked(rowPluginId, rowTrackId)
-                readonly property bool locatedFlash: plTrackWrap.index === page.cloudLocatedFlashIndex
+                readonly property bool locatedFlash: (page.cloudPageStartIndex + plTrackWrap.index) === page.cloudLocatedFlashIndex
                 color: plTrackRow.locatedFlash
                     ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.24)
                     : plTrackRow.playing
@@ -3441,8 +3709,7 @@ Item {
                         iconName: "close"
                         iconColor: Theme.color.labelTertiary
                         accessibleName: qsTr("Remove from Cloud Playlist")
-                        onClicked: PluginManager.removeTrackFromCloudPlaylist(
-                            plTrackWrap.trackObj, PluginManager.activeCloudPlaylistId)
+                        onClicked: page.pendingCloudRemoveTrack = plTrackWrap.trackObj
                     }
 
                     IconButton {
@@ -3503,7 +3770,10 @@ Item {
             const visIdx = page.cloudPlayingFilteredIndex;
             if (visIdx < 0)
                 return true;
-            const topY = visIdx * rowStride;
+            if (visIdx < page.cloudPageStartIndex || visIdx >= page.cloudPageStartIndex + page.pagedCloudTrackEntries.length)
+                return true;
+            const localIdx = visIdx - page.cloudPageStartIndex;
+            const topY = localIdx * rowStride;
             const botY = topY + 58;
             const viewTop = cloudPlaylistView.contentY;
             const viewBot = cloudPlaylistView.contentY + Math.max(0, cloudPlaylistView.height - page.bottomInset);
@@ -3573,11 +3843,17 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         cacheBuffer: 420
         spacing: Theme.spacing.s8
+        readonly property bool artistSearchActive: page.artistSongSearchText.trim() !== ""
+        readonly property var displayedArtistTracks: artistSearchActive
+            ? PluginManager.onlineArtistSearchResults
+            : PluginManager.activeOnlineArtistTracks
         model: !page.showingOpenOnlineArtist
             ? []
             : (page.onlineArtistSubTab === 0
-                ? PluginManager.activeOnlineArtistTracks
-                : PluginManager.activeOnlineArtistAlbums)
+                ? onlineArtistView.displayedArtistTracks
+                : page.onlineArtistSubTab === 1
+                    ? PluginManager.activeOnlineArtistAlbums
+                    : [])
 
         WheelScroller {
             flickable: onlineArtistView
@@ -3609,7 +3885,10 @@ Item {
                             variant: "secondary"
                             iconName: "chevronLeft"
                             text: qsTr("Back")
-                            onClicked: PluginManager.closeOnlineArtist()
+                            onClicked: {
+                                page.artistSongSearchText = "";
+                                PluginManager.closeOnlineArtist();
+                            }
                         }
 
                         Label {
@@ -3628,10 +3907,10 @@ Item {
                     }
                 }
 
-                // Artist hero card (avatar, name, alias, counts, bio, Play All)
+                // Artist hero card (avatar, name, aliases, identities, counts, bio preview, Play All)
                 Rectangle {
                     width: parent.width
-                    height: Math.max(96, artistInfoCol.implicitHeight + 2 * Theme.spacing.s16)
+                    height: Math.max(108, artistInfoCol.implicitHeight + 2 * Theme.spacing.s16)
                     radius: Theme.radius.r16
                     color: Theme.color.surfaceSunken
 
@@ -3640,9 +3919,9 @@ Item {
                         anchors.left: parent.left
                         anchors.leftMargin: Theme.spacing.s16
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 72
-                        height: 72
-                        radius: 36
+                        width: 78
+                        height: 78
+                        radius: 39
                         placeholderIcon: "artist"
                         source: String(PluginManager.activeOnlineArtist.avatarUrl ?? "")
                     }
@@ -3651,7 +3930,7 @@ Item {
                         id: artistInfoCol
                         anchors.left: artistHeroAvatar.right
                         anchors.leftMargin: Theme.spacing.s16
-                        anchors.right: artistPlayAllBtn.left
+                        anchors.right: artistHeroBtns.left
                         anchors.rightMargin: Theme.spacing.s16
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: Theme.spacing.s4
@@ -3668,6 +3947,15 @@ Item {
                         }
 
                         Label {
+                            visible: String(PluginManager.activeOnlineArtist.identities ?? "").trim() !== ""
+                            width: parent.width
+                            text: String(PluginManager.activeOnlineArtist.identities ?? "")
+                            textStyle: Theme.typography.captionStrong
+                            color: Theme.color.accent
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
                             width: parent.width
                             text: {
                                 if (PluginManager.onlineArtistLoading)
@@ -3675,12 +3963,16 @@ Item {
                                 const parts = [];
                                 const sc = Number(PluginManager.activeOnlineArtist.songCount ?? 0);
                                 const ac = Number(PluginManager.activeOnlineArtist.albumCount ?? 0);
+                                const mc = Number(PluginManager.activeOnlineArtist.mvCount ?? 0);
+                                const bd = String(PluginManager.activeOnlineArtist.birthday ?? "").trim();
                                 if (sc > 0) parts.push(qsTr("%1 songs").arg(sc));
                                 else if (PluginManager.activeOnlineArtistTracks.length > 0)
-                                    parts.push(qsTr("%1 top songs").arg(PluginManager.activeOnlineArtistTracks.length));
+                                    parts.push(qsTr("%1 songs").arg(PluginManager.activeOnlineArtistTracks.length));
                                 if (ac > 0) parts.push(qsTr("%1 albums").arg(ac));
                                 else if (PluginManager.activeOnlineArtistAlbums.length > 0)
                                     parts.push(qsTr("%1 albums").arg(PluginManager.activeOnlineArtistAlbums.length));
+                                if (mc > 0) parts.push(qsTr("%1 MVs").arg(mc));
+                                if (bd !== "") parts.push(bd);
                                 return parts.join(" · ");
                             }
                             textStyle: Theme.typography.caption
@@ -3700,30 +3992,58 @@ Item {
                         }
                     }
 
-                    Button {
-                        id: artistPlayAllBtn
+                    Column {
+                        id: artistHeroBtns
                         anchors.right: parent.right
                         anchors.rightMargin: Theme.spacing.s16
                         anchors.verticalCenter: parent.verticalCenter
-                        height: 34
-                        variant: "primary"
-                        iconName: "play"
-                        enabled: PluginManager.activeOnlineArtistTracks.length > 0 && !PluginManager.onlineArtistLoading
-                        text: qsTr("Play Top Songs")
-                        onClicked: PluginManager.playOnlineTrackList(
-                            PluginManager.activeOnlineArtistTracks, 0,
-                            PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                        spacing: Theme.spacing.s8
+
+                        Button {
+                            id: artistPlayAllBtn
+                            height: 34
+                            variant: "primary"
+                            iconName: "play"
+                            enabled: onlineArtistView.displayedArtistTracks.length > 0 && !PluginManager.onlineArtistLoading
+                            text: qsTr("Play Songs")
+                            onClicked: PluginManager.playOnlineTrackList(
+                                onlineArtistView.displayedArtistTracks, 0,
+                                PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                        }
+
+                        Button {
+                            visible: page.onlineArtistSubTab !== 2
+                                && (String(PluginManager.activeOnlineArtist.bio ?? "").trim() !== ""
+                                    || (PluginManager.activeOnlineArtist.basicInfo && PluginManager.activeOnlineArtist.basicInfo.length > 0))
+                            width: artistPlayAllBtn.width
+                            height: 28
+                            variant: "secondary"
+                            text: qsTr("Full Profile")
+                            onClicked: page.onlineArtistSubTab = 2
+                        }
                     }
                 }
 
-                // Sub-tabs: Top Songs | Albums
-                Row {
+                // Sub-tabs (All Songs | Albums | About) + Sort chips (Hot / Latest)
+                Flow {
+                    width: parent.width
                     spacing: Theme.spacing.s8
 
                     Repeater {
                         model: [
-                            { idx: 0, label: qsTr("Top Songs (%1)").arg(PluginManager.activeOnlineArtistTracks.length) },
-                            { idx: 1, label: qsTr("Albums (%1)").arg(PluginManager.activeOnlineArtistAlbums.length) }
+                            {
+                                idx: 0,
+                                label: Number(PluginManager.activeOnlineArtist.songCount ?? 0) > PluginManager.activeOnlineArtistTracks.length
+                                    ? qsTr("All Songs (%1 / %2)").arg(PluginManager.activeOnlineArtistTracks.length).arg(Number(PluginManager.activeOnlineArtist.songCount))
+                                    : qsTr("All Songs (%1)").arg(PluginManager.activeOnlineArtistTracks.length)
+                            },
+                            {
+                                idx: 1,
+                                label: Number(PluginManager.activeOnlineArtist.albumCount ?? 0) > PluginManager.activeOnlineArtistAlbums.length
+                                    ? qsTr("Albums (%1 / %2)").arg(PluginManager.activeOnlineArtistAlbums.length).arg(Number(PluginManager.activeOnlineArtist.albumCount))
+                                    : qsTr("Albums (%1)").arg(PluginManager.activeOnlineArtistAlbums.length)
+                            },
+                            { idx: 2, label: qsTr("About Artist") }
                         ]
                         delegate: Rectangle {
                             id: artTabChip
@@ -3753,6 +4073,252 @@ Item {
                             }
                         }
                     }
+
+                    // Sort order toggle (Hot vs Latest) when viewing All Songs without active search
+                    Row {
+                        visible: page.onlineArtistSubTab === 0 && !onlineArtistView.artistSearchActive
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { id: "hot", label: qsTr("Popular") },
+                                { id: "time", label: qsTr("Latest") }
+                            ]
+                            delegate: Rectangle {
+                                id: sortOrderChip
+                                required property var modelData
+                                readonly property bool active: PluginManager.onlineArtistSongsOrder === String(sortOrderChip.modelData.id)
+                                height: 30
+                                width: sortOrderLbl.implicitWidth + 20
+                                radius: height / 2
+                                color: active ? Theme.color.surfaceSunken
+                                    : sortOrderArea.containsMouse ? Theme.color.fillHover : "transparent"
+                                border.width: 1
+                                border.color: active ? Theme.color.accent : Theme.color.separator
+
+                                Label {
+                                    id: sortOrderLbl
+                                    anchors.centerIn: parent
+                                    text: String(sortOrderChip.modelData.label)
+                                    textStyle: sortOrderChip.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                    color: sortOrderChip.active ? Theme.color.accent : Theme.color.labelSecondary
+                                }
+                                MouseArea {
+                                    id: sortOrderArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: PluginManager.setOnlineArtistSongsOrder(String(sortOrderChip.modelData.id))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // In-page search bar: search this artist's songs (instant local + remote catalog search)
+                Rectangle {
+                    visible: page.onlineArtistSubTab === 0 && !PluginManager.onlineArtistLoading
+                    width: parent.width
+                    height: 36
+                    radius: Theme.radius.r8
+                    color: Theme.color.surfaceRaised
+                    border.width: 1
+                    border.color: artistSongSearchInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                    TextInput {
+                        id: artistSongSearchInput
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.spacing.s12
+                        anchors.rightMargin: 36
+                        verticalAlignment: TextInput.AlignVCenter
+                        color: Theme.color.labelPrimary
+                        selectionColor: Theme.color.fillSelected
+                        selectedTextColor: Theme.color.labelPrimary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.typography.callout.size
+                        selectByMouse: true
+                        clip: true
+                        text: page.artistSongSearchText
+                        onTextChanged: {
+                            page.artistSongSearchText = text;
+                            if (text.trim() === "") {
+                                artistSongSearchDebounce.stop();
+                                PluginManager.clearOnlineArtistSearch();
+                            } else {
+                                artistSongSearchDebounce.restart();
+                            }
+                        }
+                        onAccepted: {
+                            artistSongSearchDebounce.stop();
+                            PluginManager.searchOnlineArtistSongs(text);
+                        }
+
+                        Label {
+                            anchors.fill: parent
+                            verticalAlignment: Text.AlignVCenter
+                            visible: artistSongSearchInput.text.length === 0
+                            text: qsTr("Search songs by %1…").arg(String(PluginManager.activeOnlineArtist.name ?? ""))
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelTertiary
+                        }
+                    }
+
+                    IconButton {
+                        visible: page.artistSongSearchText !== ""
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.s4
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 24
+                        height: 24
+                        iconSize: 13
+                        iconName: "close"
+                        iconColor: Theme.color.labelSecondary
+                        accessibleName: qsTr("Clear search")
+                        onClicked: {
+                            artistSongSearchDebounce.stop();
+                            page.artistSongSearchText = "";
+                            PluginManager.clearOnlineArtistSearch();
+                        }
+                    }
+                }
+
+                Label {
+                    visible: page.onlineArtistSubTab === 0 && onlineArtistView.artistSearchActive
+                    width: parent.width
+                    text: PluginManager.onlineArtistSearchLoading
+                        ? qsTr("Searching %1's catalog for \"%2\"… (%3 matches so far)")
+                            .arg(String(PluginManager.activeOnlineArtist.name ?? ""))
+                            .arg(page.artistSongSearchText.trim())
+                            .arg(PluginManager.onlineArtistSearchResults.length)
+                        : qsTr("Found %1 songs by %2 matching \"%3\"")
+                            .arg(PluginManager.onlineArtistSearchResults.length)
+                            .arg(String(PluginManager.activeOnlineArtist.name ?? ""))
+                            .arg(page.artistSongSearchText.trim())
+                    textStyle: Theme.typography.caption
+                    color: Theme.color.labelSecondary
+                }
+
+                // Full Artist Profile view when sub-tab === 2 ("About Artist")
+                Column {
+                    visible: page.onlineArtistSubTab === 2
+                    width: parent.width
+                    spacing: Theme.spacing.s12
+
+                    // Structured Basic Info cards (别名 / 身份 / 生日 / 国籍 / 风格 / 作品数等)
+                    Flow {
+                        visible: PluginManager.activeOnlineArtist.basicInfo && PluginManager.activeOnlineArtist.basicInfo.length > 0
+                        width: parent.width
+                        spacing: Theme.spacing.s8
+
+                        Repeater {
+                            model: PluginManager.activeOnlineArtist.basicInfo ?? []
+                            delegate: Rectangle {
+                                id: infoBadgeCard
+                                required property var modelData
+                                width: Math.min(artistHeaderCol.width, Math.max(150, infoBadgeCol.implicitWidth + 24))
+                                height: infoBadgeCol.implicitHeight + 16
+                                radius: Theme.radius.r10
+                                color: Theme.color.surfaceSunken
+
+                                Column {
+                                    id: infoBadgeCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 2
+
+                                    Label {
+                                        text: String(infoBadgeCard.modelData.key ?? "")
+                                        textStyle: Theme.typography.micro
+                                        color: Theme.color.labelTertiary
+                                    }
+                                    Label {
+                                        width: parent.width
+                                        wrapMode: Text.WordWrap
+                                        text: String(infoBadgeCard.modelData.value ?? "")
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelPrimary
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Complete biography card
+                    Rectangle {
+                        visible: String(PluginManager.activeOnlineArtist.bio ?? "").trim() !== ""
+                        width: parent.width
+                        height: fullBioCol.implicitHeight + 2 * Theme.spacing.s16
+                        radius: Theme.radius.r12
+                        color: Theme.color.surfaceSunken
+
+                        Column {
+                            id: fullBioCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: Theme.spacing.s16
+                            spacing: Theme.spacing.s8
+
+                            Label {
+                                text: qsTr("Biography")
+                                textStyle: Theme.typography.headline
+                            }
+                            Label {
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: String(PluginManager.activeOnlineArtist.bio ?? "")
+                                textStyle: Theme.typography.callout
+                                color: Theme.color.labelSecondary
+                            }
+                        }
+                    }
+
+                    // Detailed wiki/career sections (e.g. 演艺经历 / 获奖记录 / 早年经历)
+                    Repeater {
+                        model: PluginManager.activeOnlineArtist.introduction ?? []
+                        delegate: Rectangle {
+                            id: introSecCard
+                            required property var modelData
+                            width: parent.width
+                            height: introSecCol.implicitHeight + 2 * Theme.spacing.s16
+                            radius: Theme.radius.r12
+                            color: Theme.color.surfaceSunken
+
+                            Column {
+                                id: introSecCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: Theme.spacing.s16
+                                spacing: Theme.spacing.s8
+
+                                Label {
+                                    text: String(introSecCard.modelData.title ?? "")
+                                    textStyle: Theme.typography.headline
+                                }
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.Wrap
+                                    text: String(introSecCard.modelData.content ?? "")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelSecondary
+                                }
+                            }
+                        }
+                    }
+
+                    Label {
+                        visible: String(PluginManager.activeOnlineArtist.bio ?? "").trim() === ""
+                            && !(PluginManager.activeOnlineArtist.basicInfo && PluginManager.activeOnlineArtist.basicInfo.length > 0)
+                            && !(PluginManager.activeOnlineArtist.introduction && PluginManager.activeOnlineArtist.introduction.length > 0)
+                        width: parent.width
+                        text: qsTr("No additional biography details provided by this platform.")
+                        textStyle: Theme.typography.callout
+                        color: Theme.color.labelTertiary
+                    }
                 }
 
                 Label {
@@ -3767,8 +4333,45 @@ Item {
         }
 
         footer: Item {
-            width: 1
-            height: page.bottomInset + Theme.spacing.s48
+            width: onlineArtistView.width
+            readonly property bool showSongsMore: page.onlineArtistSubTab === 0
+                && !onlineArtistView.artistSearchActive
+                && (PluginManager.onlineArtistSongsCanLoadMore || PluginManager.onlineArtistSongsLoadingMore)
+            readonly property bool showAlbumsMore: page.onlineArtistSubTab === 1
+                && (PluginManager.onlineArtistAlbumsCanLoadMore || PluginManager.onlineArtistAlbumsLoadingMore)
+            height: ((showSongsMore || showAlbumsMore) ? 56 : 0) + page.bottomInset + Theme.spacing.s48
+
+            Button {
+                visible: parent.showSongsMore
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Theme.spacing.s12
+                height: 36
+                variant: "secondary"
+                enabled: !PluginManager.onlineArtistSongsLoadingMore
+                text: PluginManager.onlineArtistSongsLoadingMore
+                    ? qsTr("Loading more songs…")
+                    : (Number(PluginManager.activeOnlineArtist.songCount ?? 0) > PluginManager.activeOnlineArtistTracks.length
+                        ? qsTr("Load More Songs (%1 / %2)")
+                            .arg(PluginManager.activeOnlineArtistTracks.length)
+                            .arg(Number(PluginManager.activeOnlineArtist.songCount))
+                        : qsTr("Load More Songs"))
+                onClicked: PluginManager.loadMoreOnlineArtistSongs()
+            }
+
+            Button {
+                visible: parent.showAlbumsMore
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Theme.spacing.s12
+                height: 36
+                variant: "secondary"
+                enabled: !PluginManager.onlineArtistAlbumsLoadingMore
+                text: PluginManager.onlineArtistAlbumsLoadingMore
+                    ? qsTr("Loading more albums…")
+                    : qsTr("Load More Albums (%1 / %2)")
+                        .arg(PluginManager.activeOnlineArtistAlbums.length)
+                        .arg(Math.max(PluginManager.activeOnlineArtistAlbums.length, Number(PluginManager.activeOnlineArtist.albumCount ?? 0)))
+                onClicked: PluginManager.loadMoreOnlineArtistAlbums()
+            }
         }
 
         delegate: Item {
@@ -3811,7 +4414,7 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onDoubleClicked: PluginManager.playOnlineTrackList(
-                        PluginManager.activeOnlineArtistTracks, artItemWrap.index,
+                        onlineArtistView.displayedArtistTracks, artItemWrap.index,
                         PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
                 }
 
@@ -3944,7 +4547,7 @@ Item {
                             ? qsTr("Resolving…")
                             : (artSongRow.playing ? qsTr("Playing") : qsTr("Play"))
                         onClicked: PluginManager.playOnlineTrackList(
-                            PluginManager.activeOnlineArtistTracks, artItemWrap.index,
+                            onlineArtistView.displayedArtistTracks, artItemWrap.index,
                             PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
                     }
                 }
@@ -4561,6 +5164,98 @@ Item {
                                             PluginManager.addTrackToCloudPlaylist(trk, collectPlRow.modelData);
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirmation dialog before removing a track from a cloud playlist (keeps scroll position & page)
+    Item {
+        id: cloudRemoveConfirmOverlay
+        anchors.fill: parent
+        z: 45
+        visible: page.pendingCloudRemoveTrack !== null
+
+        Rectangle {
+            anchors.fill: parent
+            color: Qt.rgba(0, 0, 0, 0.52)
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: page.pendingCloudRemoveTrack = null
+            }
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 48, 396)
+            height: rmConfirmCol.implicitHeight + 2 * Theme.spacing.s20
+            radius: Theme.radius.r16
+            color: Theme.color.surfaceRaised
+            border.width: 1
+            border.color: Theme.color.glassEdge
+
+            MouseArea {
+                anchors.fill: parent
+            }
+
+            Column {
+                id: rmConfirmCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing.s20
+                spacing: Theme.spacing.s12
+
+                Label {
+                    width: parent.width
+                    text: qsTr("Remove from Cloud Playlist?")
+                    textStyle: Theme.typography.headline
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: page.pendingCloudRemoveTrack !== null
+                        ? qsTr("Remove \"%1\" from \"%2\"?")
+                            .arg(String(page.pendingCloudRemoveTrack.title ?? ""))
+                            .arg(PluginManager.activeCloudPlaylistName)
+                        : ""
+                    textStyle: Theme.typography.callout
+                    color: Theme.color.labelSecondary
+                }
+
+                Item {
+                    width: parent.width
+                    height: 34
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s8
+
+                        Button {
+                            height: 32
+                            variant: "secondary"
+                            text: qsTr("Cancel")
+                            onClicked: page.pendingCloudRemoveTrack = null
+                        }
+
+                        Button {
+                            height: 32
+                            variant: "primary"
+                            text: qsTr("Remove")
+                            onClicked: {
+                                const trk = page.pendingCloudRemoveTrack;
+                                page.pendingCloudRemoveTrack = null;
+                                if (trk) {
+                                    page.pendingRemoveScrollY = cloudPlaylistView.contentY;
+                                    PluginManager.removeTrackFromCloudPlaylist(
+                                        trk, PluginManager.activeCloudPlaylistId);
                                 }
                             }
                         }

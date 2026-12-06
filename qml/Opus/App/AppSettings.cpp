@@ -62,6 +62,8 @@ struct SettingsState {
     bool compactList = false;
     bool showRemainingTime = true;
     bool closeToTray = false;
+    bool askOnClose = true;
+    int playlistPageSize = 100;
     bool reducedEffects = false;
     int targetFps = 0; // 0 = Native VSync (follow monitor), 120, 60, or 30
     bool showFolderCategories = true;
@@ -439,6 +441,8 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.compactList = settings.value(QStringLiteral("ui/compactList"), false).toBool();
     s.showRemainingTime = settings.value(QStringLiteral("ui/showRemainingTime"), true).toBool();
     s.closeToTray = settings.value(QStringLiteral("ui/closeToTray"), false).toBool();
+    s.askOnClose = settings.value(QStringLiteral("ui/askOnClose"), true).toBool();
+    s.playlistPageSize = normalizePlaylistPageSize(settings.value(QStringLiteral("ui/playlistPageSize"), 100).toInt());
     s.reducedEffects = settings.value(QStringLiteral("ui/reducedEffects"), false).toBool();
     s.targetFps = normalizeTargetFps(settings.value(QStringLiteral("ui/targetFps"), 0).toInt());
     g_targetFps.store(s.targetFps, std::memory_order_release);
@@ -632,6 +636,8 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.customBackdropOpacity = 0.18;
     s.compactList = false;
     s.closeToTray = false;
+    s.askOnClose = true;
+    s.playlistPageSize = 100;
     s.reducedEffects = false;
     s.targetFps = 0;
     g_targetFps.store(0, std::memory_order_release);
@@ -959,6 +965,52 @@ void AppSettings::setCloseToTray(bool enabled) {
     settings.setValue(QStringLiteral("ui/closeToTray"), enabled);
     settings.sync();
     emit closeToTrayChanged();
+}
+
+bool AppSettings::askOnClose() const {
+    return state().askOnClose;
+}
+
+void AppSettings::setAskOnClose(bool enabled) {
+    if (enabled == state().askOnClose) {
+        return;
+    }
+    state().askOnClose = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("ui/askOnClose"), enabled);
+    settings.sync();
+    emit askOnCloseChanged();
+}
+
+int AppSettings::normalizePlaylistPageSize(int pageSize) {
+    switch (pageSize) {
+    case 0:
+    case 10:
+    case 20:
+    case 50:
+    case 100:
+    case 200:
+    case 500:
+        return pageSize;
+    default:
+        return 100;
+    }
+}
+
+int AppSettings::playlistPageSize() const {
+    return state().playlistPageSize;
+}
+
+void AppSettings::setPlaylistPageSize(int pageSize) {
+    const int normalized = normalizePlaylistPageSize(pageSize);
+    if (normalized == state().playlistPageSize) {
+        return;
+    }
+    state().playlistPageSize = normalized;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("ui/playlistPageSize"), normalized);
+    settings.sync();
+    emit playlistPageSizeChanged();
 }
 
 bool AppSettings::reducedEffects() const {
@@ -2798,6 +2850,10 @@ void AppSettings::requestRestoreMainWindow() {
     emit restoreMainWindowRequested();
 }
 
+void AppSettings::openTrayMenu(int globalX, int globalY) {
+    emit trayMenuRequested(globalX, globalY);
+}
+
 QString AppSettings::systemDiagnostics() const {
     return QStringLiteral("Opus Diagnostics\n"
                           "OS: %1 (%2)\n"
@@ -2868,6 +2924,8 @@ bool AppSettings::importSettingsIni(const QUrl& fileUrl) {
     emit compactListChanged();
     emit showRemainingTimeChanged();
     emit closeToTrayChanged();
+    emit askOnCloseChanged();
+    emit playlistPageSizeChanged();
     emit reducedEffectsChanged();
     emit targetFpsChanged();
     emit songCategoriesChanged();

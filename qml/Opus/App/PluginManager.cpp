@@ -12,6 +12,7 @@
 #include "opus/audio/Tags.h"
 #include "opus/library/ThirdPartyImport.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -456,6 +457,7 @@ PluginManager::PluginManager(QObject* parent)
 }
 
 PluginManager::~PluginManager() {
+    saveOnlineSession();
     if (m_onlineResolveCancel) {
         m_onlineResolveCancel->store(true, std::memory_order_release);
     }
@@ -546,7 +548,8 @@ void PluginManager::attachHost(PlaybackController* playback, LibraryModel* libra
             }
             const QString path = m_playback->currentPath();
             if (!path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
-                !path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+                !path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive) &&
+                !path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive)) {
                 const bool isActiveCloudLocal =
                     !m_playingCloudQueueLocalPath.isEmpty() &&
                     QDir::fromNativeSeparators(path).compare(
@@ -579,11 +582,183 @@ void PluginManager::attachHost(PlaybackController* playback, LibraryModel* libra
         connect(m_playback, &PlaybackController::onlinePreviousRequested, this, [this] {
             advanceOnlineQueue(-1, /*fromAutoEnd=*/false);
         });
+        connect(m_playback, &PlaybackController::deferredOnlinePlayRequested, this, [this](double startPos) {
+            if (m_activeOnlineTrack.isEmpty() || !m_playback) {
+                return;
+            }
+            QVariantMap resumeTrack = m_activeOnlineTrack;
+            resumeTrack.remove(QStringLiteral("localPath"));
+            playOnlineTrackInternal(resumeTrack, m_playback.data(), m_onlineQueueLyrics.data(),
+                                    m_onlineQueueProxy, startPos, /*recordHistory=*/false);
+        });
+    }
+    if (!m_quitHookConnected && QCoreApplication::instance() != nullptr) {
+        m_quitHookConnected = true;
+        connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
+                [this] { saveOnlineSession(); });
     }
     reloadPlugins();
 }
 
-void PluginManager::resetOnlinePlaybackContext() {
+QString PluginManager::activeOnlineTrackKey() const {
+    return m_activeOnlineTrack.isEmpty() ? QString() : UserLibrary::makeOnlineTrackKey(m_activeOnlineTrack);
+}
+
+QString PluginManager::onlineSessionFilePath() const {
+    if (!testDirOverride().isEmpty()) {
+        return QDir(testDirOverride()).filePath(QStringLiteral("online_session.json"));
+    }
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) +
+           QStringLiteral("/online_session.json");
+}
+
+void PluginManager::saveOnlineSession() {
+    const QString path = onlineSessionFilePath();
+    if (path.isEmpty()) {
+        return;
+    }
+    QJsonObject root;
+    const bool active = !m_activeOnlineTrack.isEmpty();
+    root.insert(QStringLiteral("active"), active);
+    if (active) {
+        QVariantMap cleanTrack = m_activeOnlineTrack;
+        cleanTrack.remove(QStringLiteral("streamHeaders"));
+        const QString lp = cleanTrack.value(QStringLiteral("localPath")).toString();
+        if (QDir::fromNativeSeparators(lp).contains(QLatin1String("/cache/streams/"), Qt::CaseInsensitive)) {
+            cleanTrack.remove(QStringLiteral("localPath"));
+        }
+        root.insert(QStringLiteral("activeTrack"), QJsonObject::fromVariantMap(cleanTrack));
+        double pos = 0.0;
+        if (m_playback && m_playback->hasTrack()) {
+            pos = std::max(0.0, m_playback->position());
+        }
+        root.insert(QStringLiteral("position"), pos);
+        root.insert(QStringLiteral("proxyUrl"), m_onlineQueueProxy);
+
+        // Save up to 200 items centered around m_onlineQueueIndex so Next/Prev & Up Next survive restart.
+        QJsonArray qArr;
+        int savedIdx = 0;
+        if (!m_onlineQueue.isEmpty()) {
+            constexpr int kMaxSavedQueue = 200;
+            const int total = static_cast<int>(m_onlineQueue.size());
+            const int curIdx = std::clamp(m_onlineQueueIndex, 0, total - 1);
+            int start = 0;
+            int end = total;
+            if (total > kMaxSavedQueue) {
+                start = std::max(0, curIdx - kMaxSavedQueue / 2);
+                end = std::min(total, start + kMaxSavedQueue);
+                start = std::max(0, end - kMaxSavedQueue);
+            }
+            savedIdx = curIdx - start;
+            for (int i = start; i < end; ++i) {
+                QVariantMap qt = m_onlineQueue.at(i).toMap();
+                qt.remove(QStringLiteral("streamHeaders"));
+                qArr.append(QJsonObject::fromVariantMap(qt));
+            }
+        } else {
+            qArr.append(QJsonObject::fromVariantMap(cleanTrack));
+            savedIdx = 0;
+        }
+        root.insert(QStringLiteral("queue"), qArr);
+        root.insert(QStringLiteral("queueIndex"), savedIdx);
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly)) {
+        return;
+    }
+    out.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+    (void)out.commit();
+}
+
+void PluginManager::restoreOnlineSession(LyricsModel* lyrics) {
+    if (m_onlineSessionRestored || !m_playback || m_playback->hasTrack()) {
+        return;
+    }
+    m_onlineSessionRestored = true;
+    const QString path = onlineSessionFilePath();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    if (!root.value(QStringLiteral("active")).toBool(false)) {
+        return;
+    }
+    const QVariantMap track = root.value(QStringLiteral("activeTrack")).toObject().toVariantMap();
+    if (track.isEmpty() || track.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+        return;
+    }
+    const double savedPos = std::max(0.0, root.value(QStringLiteral("position")).toDouble(0.0));
+    const QString savedProxy = root.value(QStringLiteral("proxyUrl")).toString().trimmed();
+
+    QVariantList queue;
+    const QJsonArray qArr = root.value(QStringLiteral("queue")).toArray();
+    queue.reserve(qArr.size());
+    for (const QJsonValue& v : qArr) {
+        if (v.isObject()) {
+            queue.append(v.toObject().toVariantMap());
+        }
+    }
+    if (queue.isEmpty()) {
+        queue.append(track);
+    }
+    const int idx = std::clamp(root.value(QStringLiteral("queueIndex")).toInt(0), 0,
+                               static_cast<int>(queue.size()) - 1);
+
+    m_onlineQueue = queue;
+    m_onlineQueueIndex = idx;
+    m_onlineHistory.clear();
+    m_onlineOrder->reset(static_cast<int>(m_onlineQueue.size()));
+    syncOnlineOrderModes();
+    m_onlineQueueLyrics = lyrics;
+    m_onlineQueueProxy = !savedProxy.isEmpty() ? savedProxy
+                                               : (m_settings ? m_settings->networkProxyUrl() : QString());
+    m_activeOnlineTrack = track;
+    emit activeOnlineTrackChanged();
+    m_playback->setOnlineQueueActive(true);
+    emit onlineQueueChanged();
+
+    const QString title = track.value(QStringLiteral("title")).toString().trimmed();
+    const QString artist = track.value(QStringLiteral("artist")).toString().trimmed();
+    const QString album = track.value(QStringLiteral("album")).toString().trimmed();
+    const QString coverUrl = track.value(QStringLiteral("coverUrl")).toString().trimmed();
+    const double durationSec = std::max(0.0, track.value(QStringLiteral("duration"), 0.0).toDouble());
+    const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString trackId = track.value(QStringLiteral("id")).toString().trimmed();
+    const QString sourcePlatform = track.value(QStringLiteral("source")).toString().trimmed();
+
+    // Check if we already have the audio cached on SSD (local library or stream cache) so we can
+    // prepare it paused with zero network latency; otherwise populate deferred UI state and resolve on Play.
+    QString localPath = track.value(QStringLiteral("localPath")).toString().trimmed();
+    if (localPath.isEmpty() || !QFileInfo::exists(localPath)) {
+        localPath = findLocalLibraryTrackPath(title, artist, durationSec);
+    }
+    bool fromStreamCache = false;
+    if (localPath.isEmpty() && !pluginId.isEmpty() && !trackId.isEmpty()) {
+        const QString cachedStream = findCachedStreamPath(pluginId, trackId);
+        if (!cachedStream.isEmpty()) {
+            localPath = cachedStream;
+            fromStreamCache = true;
+        }
+    }
+    if (!localPath.isEmpty() && QFileInfo::exists(localPath)) {
+        m_playingCloudQueueLocalPath = localPath;
+        m_playback->playLocalTrackInCloudQueue(m_library.data(), localPath, title, artist, coverUrl,
+                                               durationSec, album, sourcePlatform, fromStreamCache,
+                                               savedPos, /*startPaused=*/true);
+        if (lyrics != nullptr) {
+            lyrics->setTrackPath(localPath);
+        }
+    } else {
+        m_playingCloudQueueLocalPath.clear();
+        const QString key = UserLibrary::makeOnlineTrackKey(track);
+        m_playback->prepareDeferredOnlineTrack(key, title, artist, coverUrl, durationSec, savedPos, album,
+                                               sourcePlatform);
+    }
+}
+
+void PluginManager::resetOnlinePlaybackContext(bool clearPersistedSession) {
     ++m_onlineResolveGen;
     if (m_onlineResolveCancel) {
         m_onlineResolveCancel->store(true, std::memory_order_release);
@@ -610,6 +785,9 @@ void PluginManager::resetOnlinePlaybackContext() {
     if (!m_activeOnlineTrack.isEmpty()) {
         m_activeOnlineTrack.clear();
         emit activeOnlineTrackChanged();
+    }
+    if (clearPersistedSession) {
+        saveOnlineSession();
     }
 }
 
@@ -1878,6 +2056,19 @@ void PluginManager::openOnlineArtist(const QVariantMap& artist) {
     m_activeOnlineArtistTracks.clear();
     m_activeOnlineArtistAlbums.clear();
     m_onlineArtistError.clear();
+    m_onlineArtistSongsOrder = QStringLiteral("hot");
+    m_onlineArtistSongsOffset = 0;
+    m_onlineArtistSongsCanLoadMore = false;
+    m_onlineArtistSongsLoadingMore = false;
+    ++m_onlineArtistSongsGen;
+    m_onlineArtistAlbumsOffset = 0;
+    m_onlineArtistAlbumsCanLoadMore = false;
+    m_onlineArtistAlbumsLoadingMore = false;
+    ++m_onlineArtistAlbumsGen;
+    m_onlineArtistSearchKeyword.clear();
+    m_onlineArtistSearchLoading = false;
+    m_onlineArtistSearchResults.clear();
+    ++m_onlineArtistSearchGen;
     emit onlineArtistChanged();
 
     const QString id = targetRt->id;
@@ -1895,6 +2086,8 @@ void PluginManager::openOnlineArtist(const QVariantMap& artist) {
             QVariantMap profile = reqArtist;
             QVariantList tracks;
             QVariantList albums;
+            bool songsMore = false;
+            bool albumsMore = false;
             QString err;
             {
                 QJSEngine engine;
@@ -1954,11 +2147,27 @@ void PluginManager::openOnlineArtist(const QVariantMap& artist) {
                             err = obj.value(QStringLiteral("error")).toString().trimmed();
                             const QVariantMap retArtist = obj.value(QStringLiteral("artist")).toMap();
                             for (auto it = retArtist.cbegin(); it != retArtist.cend(); ++it) {
-                                if (it.value().isValid() && !it.value().toString().trimmed().isEmpty()) {
-                                    profile.insert(it.key(), it.value());
-                                } else if (it.value().toInt() > 0) {
-                                    profile.insert(it.key(), it.value());
+                                const QVariant& v = it.value();
+                                if (!v.isValid()) {
+                                    continue;
                                 }
+                                if (v.typeId() == QMetaType::QVariantList) {
+                                    if (!v.toList().isEmpty()) {
+                                        profile.insert(it.key(), v);
+                                    }
+                                } else if (v.typeId() == QMetaType::QVariantMap) {
+                                    if (!v.toMap().isEmpty()) {
+                                        profile.insert(it.key(), v);
+                                    }
+                                } else if (!v.toString().trimmed().isEmpty() || v.toInt() > 0) {
+                                    profile.insert(it.key(), v);
+                                }
+                            }
+                            if (obj.contains(QStringLiteral("songsMore"))) {
+                                songsMore = obj.value(QStringLiteral("songsMore")).toBool();
+                            }
+                            if (obj.contains(QStringLiteral("albumsMore"))) {
+                                albumsMore = obj.value(QStringLiteral("albumsMore")).toBool();
                             }
                             for (const QVariant& tv : obj.value(QStringLiteral("tracks")).toList()) {
                                 QVariantMap tm = tv.toMap();
@@ -2019,7 +2228,7 @@ void PluginManager::openOnlineArtist(const QVariantMap& artist) {
             QMetaObject::invokeMethod(
                 self.data(),
                 [self, gen, profile = std::move(profile), tracks = std::move(tracks),
-                 albums = std::move(albums), err = std::move(err)]() mutable {
+                 albums = std::move(albums), songsMore, albumsMore, err = std::move(err)]() mutable {
                     if (!self || gen != self->m_onlineArtistGen) {
                         return;
                     }
@@ -2039,6 +2248,14 @@ void PluginManager::openOnlineArtist(const QVariantMap& artist) {
                         self->m_activeOnlineArtistTracks.append(tm);
                     }
                     self->m_activeOnlineArtistAlbums = std::move(albums);
+                    self->m_onlineArtistSongsOffset = static_cast<int>(self->m_activeOnlineArtistTracks.size());
+                    const int totalSongs = self->m_activeOnlineArtist.value(QStringLiteral("songCount")).toInt();
+                    self->m_onlineArtistSongsCanLoadMore =
+                        songsMore || (totalSongs > self->m_onlineArtistSongsOffset && self->m_onlineArtistSongsOffset > 0);
+                    self->m_onlineArtistAlbumsOffset = static_cast<int>(self->m_activeOnlineArtistAlbums.size());
+                    const int totalAlbums = self->m_activeOnlineArtist.value(QStringLiteral("albumCount")).toInt();
+                    self->m_onlineArtistAlbumsCanLoadMore =
+                        albumsMore || (totalAlbums > self->m_onlineArtistAlbumsOffset && self->m_onlineArtistAlbumsOffset > 0);
                     self->m_onlineArtistError =
                         (!err.isEmpty() && self->m_activeOnlineArtistTracks.isEmpty()) ? err : QString();
                     emit self->onlineArtistChanged();
@@ -2061,15 +2278,465 @@ void PluginManager::openOnlineArtistByName(const QString& artistName, const QStr
 
 void PluginManager::closeOnlineArtist() {
     ++m_onlineArtistGen;
+    ++m_onlineArtistSongsGen;
+    ++m_onlineArtistAlbumsGen;
+    ++m_onlineArtistSearchGen;
     if (!m_onlineArtistOpen && !m_onlineArtistLoading) {
         return;
     }
     m_onlineArtistOpen = false;
     m_onlineArtistLoading = false;
+    m_onlineArtistSongsLoadingMore = false;
+    m_onlineArtistSongsCanLoadMore = false;
+    m_onlineArtistAlbumsLoadingMore = false;
+    m_onlineArtistAlbumsCanLoadMore = false;
+    m_onlineArtistSearchLoading = false;
+    m_onlineArtistSearchKeyword.clear();
+    m_onlineArtistSearchResults.clear();
     m_activeOnlineArtist.clear();
     m_activeOnlineArtistTracks.clear();
     m_activeOnlineArtistAlbums.clear();
     m_onlineArtistError.clear();
+    emit onlineArtistChanged();
+}
+
+void PluginManager::setOnlineArtistSongsOrder(const QString& order) {
+    const QString norm = (order.trimmed().toLower() == QLatin1String("time"))
+                             ? QStringLiteral("time")
+                             : QStringLiteral("hot");
+    if (!m_onlineArtistOpen || m_activeOnlineArtist.isEmpty() || norm == m_onlineArtistSongsOrder) {
+        return;
+    }
+    m_onlineArtistSongsOrder = norm;
+    m_onlineArtistSongsOffset = 0;
+    fetchOnlineArtistSongsPage(/*append=*/false);
+}
+
+void PluginManager::loadMoreOnlineArtistSongs() {
+    if (!m_onlineArtistOpen || m_onlineArtistLoading || m_onlineArtistSongsLoadingMore ||
+        !m_onlineArtistSongsCanLoadMore) {
+        return;
+    }
+    fetchOnlineArtistSongsPage(/*append=*/true);
+}
+
+void PluginManager::fetchOnlineArtistSongsPage(bool append) {
+    const QString pluginId = m_activeOnlineArtist.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString artistId = m_activeOnlineArtist.value(QStringLiteral("id")).toString().trimmed();
+    const QString artistName = m_activeOnlineArtist.value(QStringLiteral("name")).toString().trimmed();
+    if (pluginId.isEmpty() || artistId.isEmpty()) {
+        return;
+    }
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == pluginId && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr) {
+        return;
+    }
+
+    ++m_onlineArtistSongsGen;
+    const std::uint64_t gen = m_onlineArtistSongsGen;
+    const std::uint64_t artistGen = m_onlineArtistGen;
+    m_onlineArtistSongsLoadingMore = true;
+    if (!append) {
+        m_activeOnlineArtistTracks.clear();
+        m_onlineArtistSongsOffset = 0;
+    }
+    emit onlineArtistChanged();
+
+    const int reqOffset = append ? m_onlineArtistSongsOffset : 0;
+    constexpr int kPageSize = 50;
+    const QString reqOrder = m_onlineArtistSongsOrder;
+    const QString id = targetRt->id;
+    const QString name = targetRt->name;
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QPointer<PluginManager> self(this);
+
+    QThreadPool::globalInstance()->start([self, gen, artistGen, append, id, name, scriptPath, scriptSource,
+                                          perms, storagePath, effProxy, artistId, artistName, reqOrder,
+                                          reqOffset] {
+        QVariantList pageTracks;
+        bool hasMore = false;
+        int totalCount = 0;
+        {
+            QJSEngine engine;
+            auto* bridge = new PluginHostBridge(id, perms, storagePath, nullptr, nullptr, nullptr, &engine,
+                                                effProxy, 12000);
+            engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+            const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+            if (!evalRes.isError()) {
+                QJSValue fn = engine.globalObject().property(QStringLiteral("getArtistSongs"));
+                if (fn.isCallable()) {
+                    const QJSValue res = fn.call({engine.toScriptValue(
+                        QVariantMap{{QStringLiteral("id"), artistId},
+                                    {QStringLiteral("name"), artistName},
+                                    {QStringLiteral("order"), reqOrder},
+                                    {QStringLiteral("offset"), reqOffset},
+                                    {QStringLiteral("limit"), kPageSize}})});
+                    if (!res.isError() && res.isObject()) {
+                        const QVariantMap obj = res.toVariant().toMap();
+                        totalCount = obj.value(QStringLiteral("total")).toInt();
+                        hasMore = obj.value(QStringLiteral("more")).toBool();
+                        for (const QVariant& tv : obj.value(QStringLiteral("tracks")).toList()) {
+                            QVariantMap tm = tv.toMap();
+                            if (tm.value(QStringLiteral("title")).toString().trimmed().isEmpty()) {
+                                continue;
+                            }
+                            tm.insert(QStringLiteral("pluginId"), id);
+                            if (tm.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                tm.insert(QStringLiteral("source"), name);
+                            }
+                            pageTracks.append(tm);
+                        }
+                    }
+                }
+            }
+        }
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, gen, artistGen, append, reqOffset, pageTracks = std::move(pageTracks), hasMore,
+             totalCount]() mutable {
+                if (!self || gen != self->m_onlineArtistSongsGen || artistGen != self->m_onlineArtistGen) {
+                    return;
+                }
+                self->m_onlineArtistSongsLoadingMore = false;
+                QSet<QString> seen;
+                if (append) {
+                    for (const QVariant& existing : self->m_activeOnlineArtistTracks) {
+                        const QVariantMap em = existing.toMap();
+                        const QString tid = em.value(QStringLiteral("id")).toString().trimmed();
+                        seen.insert(!tid.isEmpty() ? tid
+                                                   : (em.value(QStringLiteral("title")).toString().toLower() +
+                                                      QLatin1Char('|') +
+                                                      em.value(QStringLiteral("album")).toString().toLower()));
+                    }
+                } else {
+                    self->m_activeOnlineArtistTracks.clear();
+                }
+                int added = 0;
+                for (const QVariant& tv : pageTracks) {
+                    QVariantMap tm = tv.toMap();
+                    const QString tid = tm.value(QStringLiteral("id")).toString().trimmed();
+                    const QString dedupKey = !tid.isEmpty()
+                                                 ? tid
+                                                 : (tm.value(QStringLiteral("title")).toString().toLower() +
+                                                    QLatin1Char('|') +
+                                                    tm.value(QStringLiteral("album")).toString().toLower());
+                    if (seen.contains(dedupKey)) {
+                        continue;
+                    }
+                    seen.insert(dedupKey);
+                    const QString localMatch = self->findLocalLibraryTrackPathFast(
+                        tm.value(QStringLiteral("title")).toString(),
+                        tm.value(QStringLiteral("artist")).toString(),
+                        tm.value(QStringLiteral("duration"), 0.0).toDouble());
+                    if (!localMatch.isEmpty()) {
+                        tm.insert(QStringLiteral("localPath"), localMatch);
+                    }
+                    self->m_activeOnlineArtistTracks.append(tm);
+                    ++added;
+                }
+                if (totalCount > 0 &&
+                    totalCount > self->m_activeOnlineArtist.value(QStringLiteral("songCount")).toInt()) {
+                    self->m_activeOnlineArtist.insert(QStringLiteral("songCount"), totalCount);
+                }
+                self->m_onlineArtistSongsOffset = reqOffset + static_cast<int>(pageTracks.size());
+                const int knownTotal =
+                    std::max(totalCount, self->m_activeOnlineArtist.value(QStringLiteral("songCount")).toInt());
+                self->m_onlineArtistSongsCanLoadMore =
+                    added > 0 && (hasMore || (knownTotal > 0 && self->m_onlineArtistSongsOffset < knownTotal));
+                emit self->onlineArtistChanged();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void PluginManager::loadMoreOnlineArtistAlbums() {
+    if (!m_onlineArtistOpen || m_onlineArtistLoading || m_onlineArtistAlbumsLoadingMore ||
+        !m_onlineArtistAlbumsCanLoadMore) {
+        return;
+    }
+    fetchOnlineArtistAlbumsPage();
+}
+
+void PluginManager::fetchOnlineArtistAlbumsPage() {
+    const QString pluginId = m_activeOnlineArtist.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString artistId = m_activeOnlineArtist.value(QStringLiteral("id")).toString().trimmed();
+    const QString artistName = m_activeOnlineArtist.value(QStringLiteral("name")).toString().trimmed();
+    if (pluginId.isEmpty() || artistId.isEmpty()) {
+        return;
+    }
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == pluginId && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr) {
+        return;
+    }
+
+    ++m_onlineArtistAlbumsGen;
+    const std::uint64_t gen = m_onlineArtistAlbumsGen;
+    const std::uint64_t artistGen = m_onlineArtistGen;
+    m_onlineArtistAlbumsLoadingMore = true;
+    emit onlineArtistChanged();
+
+    const int reqOffset = m_onlineArtistAlbumsOffset;
+    constexpr int kPageSize = 30;
+    const QString id = targetRt->id;
+    const QString name = targetRt->name;
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QPointer<PluginManager> self(this);
+
+    QThreadPool::globalInstance()->start([self, gen, artistGen, id, name, scriptPath, scriptSource, perms,
+                                          storagePath, effProxy, artistId, artistName, reqOffset] {
+        QVariantList pageAlbums;
+        bool hasMore = false;
+        int totalCount = 0;
+        {
+            QJSEngine engine;
+            auto* bridge = new PluginHostBridge(id, perms, storagePath, nullptr, nullptr, nullptr, &engine,
+                                                effProxy, 12000);
+            engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+            const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+            if (!evalRes.isError()) {
+                QJSValue fn = engine.globalObject().property(QStringLiteral("getArtistAlbums"));
+                if (fn.isCallable()) {
+                    const QJSValue res = fn.call({engine.toScriptValue(
+                        QVariantMap{{QStringLiteral("id"), artistId},
+                                    {QStringLiteral("name"), artistName},
+                                    {QStringLiteral("offset"), reqOffset},
+                                    {QStringLiteral("limit"), kPageSize}})});
+                    if (!res.isError() && res.isObject()) {
+                        const QVariantMap obj = res.toVariant().toMap();
+                        totalCount = obj.value(QStringLiteral("total")).toInt();
+                        hasMore = obj.value(QStringLiteral("more")).toBool();
+                        for (const QVariant& av : obj.value(QStringLiteral("albums")).toList()) {
+                            QVariantMap am = av.toMap();
+                            if (am.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
+                                continue;
+                            }
+                            am.insert(QStringLiteral("pluginId"), id);
+                            if (am.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                am.insert(QStringLiteral("source"), name);
+                            }
+                            pageAlbums.append(am);
+                        }
+                    }
+                }
+            }
+        }
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, gen, artistGen, reqOffset, pageAlbums = std::move(pageAlbums), hasMore,
+             totalCount]() mutable {
+                if (!self || gen != self->m_onlineArtistAlbumsGen || artistGen != self->m_onlineArtistGen) {
+                    return;
+                }
+                self->m_onlineArtistAlbumsLoadingMore = false;
+                QSet<QString> seen;
+                for (const QVariant& existing : self->m_activeOnlineArtistAlbums) {
+                    const QVariantMap em = existing.toMap();
+                    const QString aid = em.value(QStringLiteral("id")).toString().trimmed();
+                    seen.insert(!aid.isEmpty() ? aid : em.value(QStringLiteral("name")).toString().toLower());
+                }
+                int added = 0;
+                for (const QVariant& av : pageAlbums) {
+                    const QVariantMap am = av.toMap();
+                    const QString aid = am.value(QStringLiteral("id")).toString().trimmed();
+                    const QString key = !aid.isEmpty() ? aid : am.value(QStringLiteral("name")).toString().toLower();
+                    if (seen.contains(key)) {
+                        continue;
+                    }
+                    seen.insert(key);
+                    self->m_activeOnlineArtistAlbums.append(am);
+                    ++added;
+                }
+                self->m_onlineArtistAlbumsOffset = reqOffset + static_cast<int>(pageAlbums.size());
+                const int knownTotal =
+                    std::max(totalCount, self->m_activeOnlineArtist.value(QStringLiteral("albumCount")).toInt());
+                self->m_onlineArtistAlbumsCanLoadMore =
+                    added > 0 && (hasMore || (knownTotal > 0 && self->m_onlineArtistAlbumsOffset < knownTotal));
+                emit self->onlineArtistChanged();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void PluginManager::searchOnlineArtistSongs(const QString& keyword) {
+    const QString kw = keyword.trimmed();
+    if (!m_onlineArtistOpen || m_activeOnlineArtist.isEmpty()) {
+        return;
+    }
+    if (kw.isEmpty()) {
+        clearOnlineArtistSearch();
+        return;
+    }
+    m_onlineArtistSearchKeyword = kw;
+    ++m_onlineArtistSearchGen;
+    const std::uint64_t gen = m_onlineArtistSearchGen;
+    const std::uint64_t artistGen = m_onlineArtistGen;
+
+    // Step 1: instant local match across already-loaded artist tracks so UI responds in 0 ms.
+    const QString lowKw = kw.toCaseFolded();
+    QVariantList initialMatches;
+    QSet<QString> seen;
+    for (const QVariant& tv : m_activeOnlineArtistTracks) {
+        const QVariantMap tm = tv.toMap();
+        const QString title = tm.value(QStringLiteral("title")).toString();
+        const QString album = tm.value(QStringLiteral("album")).toString();
+        if (title.toCaseFolded().contains(lowKw) || album.toCaseFolded().contains(lowKw)) {
+            const QString tid = tm.value(QStringLiteral("id")).toString().trimmed();
+            seen.insert(!tid.isEmpty() ? tid : (title.toLower() + QLatin1Char('|') + album.toLower()));
+            initialMatches.append(tm);
+        }
+    }
+    m_onlineArtistSearchResults = initialMatches;
+
+    const QString pluginId = m_activeOnlineArtist.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString artistId = m_activeOnlineArtist.value(QStringLiteral("id")).toString().trimmed();
+    const QString artistName = m_activeOnlineArtist.value(QStringLiteral("name")).toString().trimmed();
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == pluginId && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr || artistName.isEmpty()) {
+        m_onlineArtistSearchLoading = false;
+        emit onlineArtistChanged();
+        return;
+    }
+
+    // Step 2: remote artist-scoped search so songs beyond the loaded pages are also found.
+    m_onlineArtistSearchLoading = true;
+    emit onlineArtistChanged();
+
+    const QString id = targetRt->id;
+    const QString name = targetRt->name;
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QPointer<PluginManager> self(this);
+
+    QThreadPool::globalInstance()->start([self, gen, artistGen, id, name, scriptPath, scriptSource, perms,
+                                          storagePath, effProxy, artistId, artistName, kw, seen] {
+        QVariantList remoteMatches;
+        const QString normArtist = artistName.trimmed().toCaseFolded();
+        const QString normKw = kw.trimmed().toCaseFolded();
+        {
+            QJSEngine engine;
+            auto* bridge = new PluginHostBridge(id, perms, storagePath, nullptr, nullptr, nullptr, &engine,
+                                                effProxy, 10000);
+            engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+            const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+            if (!evalRes.isError()) {
+                QJSValue fn = engine.globalObject().property(QStringLiteral("searchTracks"));
+                if (fn.isCallable()) {
+                    const QString combinedQuery = artistName + QLatin1Char(' ') + kw;
+                    const QJSValue res = fn.call({engine.toScriptValue(
+                        QVariantMap{{QStringLiteral("keyword"), combinedQuery},
+                                    {QStringLiteral("limit"), 40},
+                                    {QStringLiteral("offset"), 0},
+                                    {QStringLiteral("page"), 1}})});
+                    if (!res.isError() && res.isArray()) {
+                        for (const QVariant& tv : res.toVariant().toList()) {
+                            QVariantMap tm = tv.toMap();
+                            const QString tTitle = tm.value(QStringLiteral("title")).toString().trimmed();
+                            const QString tArtist = tm.value(QStringLiteral("artist")).toString().trimmed();
+                            const QString tAlbum = tm.value(QStringLiteral("album")).toString().trimmed();
+                            const QString tArtistId = tm.value(QStringLiteral("artistId")).toString().trimmed();
+                            if (tTitle.isEmpty()) {
+                                continue;
+                            }
+                            const bool artistMatch =
+                                (!artistId.isEmpty() && !tArtistId.isEmpty() && tArtistId == artistId) ||
+                                tArtist.toCaseFolded().contains(normArtist);
+                            const bool kwMatch =
+                                tTitle.toCaseFolded().contains(normKw) || tAlbum.toCaseFolded().contains(normKw);
+                            if (!artistMatch || !kwMatch) {
+                                continue;
+                            }
+                            tm.insert(QStringLiteral("pluginId"), id);
+                            if (tm.value(QStringLiteral("source")).toString().trimmed().isEmpty()) {
+                                tm.insert(QStringLiteral("source"), name);
+                            }
+                            remoteMatches.append(tm);
+                        }
+                    }
+                }
+            }
+        }
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, gen, artistGen, seen, remoteMatches = std::move(remoteMatches)]() mutable {
+                if (!self || gen != self->m_onlineArtistSearchGen || artistGen != self->m_onlineArtistGen) {
+                    return;
+                }
+                self->m_onlineArtistSearchLoading = false;
+                QSet<QString> mergedSeen = seen;
+                for (const QVariant& tv : remoteMatches) {
+                    QVariantMap tm = tv.toMap();
+                    const QString tid = tm.value(QStringLiteral("id")).toString().trimmed();
+                    const QString key = !tid.isEmpty()
+                                            ? tid
+                                            : (tm.value(QStringLiteral("title")).toString().toLower() +
+                                               QLatin1Char('|') +
+                                               tm.value(QStringLiteral("album")).toString().toLower());
+                    if (mergedSeen.contains(key)) {
+                        continue;
+                    }
+                    mergedSeen.insert(key);
+                    const QString localMatch = self->findLocalLibraryTrackPathFast(
+                        tm.value(QStringLiteral("title")).toString(),
+                        tm.value(QStringLiteral("artist")).toString(),
+                        tm.value(QStringLiteral("duration"), 0.0).toDouble());
+                    if (!localMatch.isEmpty()) {
+                        tm.insert(QStringLiteral("localPath"), localMatch);
+                    }
+                    self->m_onlineArtistSearchResults.append(tm);
+                }
+                emit self->onlineArtistChanged();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void PluginManager::clearOnlineArtistSearch() {
+    ++m_onlineArtistSearchGen;
+    if (m_onlineArtistSearchKeyword.isEmpty() && !m_onlineArtistSearchLoading &&
+        m_onlineArtistSearchResults.isEmpty()) {
+        return;
+    }
+    m_onlineArtistSearchKeyword.clear();
+    m_onlineArtistSearchLoading = false;
+    m_onlineArtistSearchResults.clear();
     emit onlineArtistChanged();
 }
 
@@ -2227,6 +2894,12 @@ void PluginManager::closeOnlineAlbum() {
 
 void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackController* playback,
                                           LyricsModel* lyrics, const QString& proxyUrl) {
+    playOnlineTrackInternal(track, playback, lyrics, proxyUrl, /*startPosition=*/0.0, /*recordHistory=*/true);
+}
+
+void PluginManager::playOnlineTrackInternal(const QVariantMap& track, PlaybackController* playback,
+                                            LyricsModel* lyrics, const QString& proxyUrl,
+                                            double startPosition, bool recordHistory) {
     if (playback == nullptr || track.isEmpty()) {
         return;
     }
@@ -2301,6 +2974,10 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
         m_playingCloudQueueLocalPath = localPath;
         m_activeOnlineTrack = track;
         emit activeOnlineTrackChanged();
+        if (recordHistory && m_userLibrary != nullptr) {
+            (void)m_userLibrary->recordOnlinePlay(m_activeOnlineTrack);
+        }
+        saveOnlineSession();
         m_onlineTrackResolving = false;
         m_onlineTracksError.clear();
         m_onlineAutoSkipStreak = 0;
@@ -2308,12 +2985,14 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
         emit onlineTracksChanged();
         playback->setOnlineQueueActive(!m_onlineQueue.isEmpty());
         playback->playLocalTrackInCloudQueue(m_library.data(), localPath, title, artist, hdCoverUrl,
-                                             durationSec, album, sourcePlatform, fromStreamCache);
+                                             durationSec, album, sourcePlatform, fromStreamCache,
+                                             startPosition, /*startPaused=*/false);
         return;
     }
     m_playingCloudQueueLocalPath.clear();
 
-    auto startStream = [this, track, pluginId, trackId, sourcePlatform, upgradeCoverForHero](
+    auto startStream = [this, track, pluginId, trackId, sourcePlatform, upgradeCoverForHero, startPosition,
+                        recordHistory](
                            PlaybackController* pb, LyricsModel* lm, const QString& url, const QString& t,
                            const QString& a, const QString& alb, const QString& cov, double dur,
                            const QString& proxy, const QString& lrcText, double bpmHint,
@@ -2332,12 +3011,16 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
         activeCopy.insert(QStringLiteral("isTrial"), isTrial);
         m_activeOnlineTrack = activeCopy;
         emit activeOnlineTrackChanged();
+        if (recordHistory && m_userLibrary != nullptr) {
+            (void)m_userLibrary->recordOnlinePlay(m_activeOnlineTrack);
+        }
+        saveOnlineSession();
         pb->setOnlineQueueActive(!m_onlineQueue.isEmpty());
         const QString platformLabel =
             isTrial ? (sourcePlatform.isEmpty() ? tr("Preview") : (sourcePlatform + QStringLiteral(" · ") + tr("Preview")))
                     : sourcePlatform;
         pb->playOnlineTrack(url, t, a, heroCov, dur, proxy, bpmHint, alb, streamHeaders, platformLabel,
-                            /*isLiveHint=*/false, /*isPluginManaged=*/true);
+                            /*isLiveHint=*/false, /*isPluginManaged=*/true, startPosition);
         if (!pluginId.isEmpty() && !trackId.isEmpty()) {
             cacheOnlineStreamInBackground(pluginId, trackId, url, lrcText, proxy, streamHeaders, formatHint, dur,
                                           isTrial);

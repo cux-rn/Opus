@@ -3895,24 +3895,43 @@ void PlaybackController::playFromLibrary(LibraryModel* library, int row) {
     if (library == nullptr || row < 0 || row >= library->count()) {
         return;
     }
+    const std::vector<LibraryModel::Entry> visible = library->visibleEntries();
+    if (row >= static_cast<int>(visible.size()) ||
+        visible[static_cast<std::size_t>(row)].path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive)) {
+        return;
+    }
     resetStreamOpenCancel();
+    m_deferredOnlineTrack = false;
+    m_deferredOnlinePosition = 0.0;
+    m_pendingSeekOnStreamReady = -1.0;
     m_buffering = false;
     m_sourcePlatform.clear();
     m_isOnlineStreamCached = false;
     emit externalPlaybackStarted(false);
     m_queue.clear();
     std::vector<PlaybackEngine::QueueItem> items;
-    for (const LibraryModel::Entry& e : library->visibleEntries()) {
+    int mappedRow = -1;
+    for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
+        const LibraryModel::Entry& e = visible[static_cast<std::size_t>(i)];
+        if (e.path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive)) {
+            continue;
+        }
+        if (i == row) {
+            mappedRow = static_cast<int>(items.size());
+        }
         m_queue.push_back({e.path, e.title, e.artist, LibraryModel::artworkUrl(e), e.artwork,
                            e.embeddedArtwork, e.cueStart, e.cueEnd, e.videoPath, e.videoOffsetMs,
                            e.storyboardPath, e.duration, e.previewTimeMs});
         items.push_back({e.path, e.cueStart, e.cueEnd, e.album, e.bpm, e.duration});
     }
+    if (items.empty() || mappedRow < 0) {
+        return;
+    }
     const int generation = ++m_generation;
     QMetaObject::invokeMethod(
         m_engine,
-        [e = m_engine, items = std::move(items), row, generation]() mutable {
-            e->playQueue(std::move(items), row, generation);
+        [e = m_engine, items = std::move(items), mappedRow, generation]() mutable {
+            e->playQueue(std::move(items), mappedRow, generation);
         },
         Qt::QueuedConnection);
 }
@@ -3945,12 +3964,14 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
                                          const QString& coverUrl, double durationSec,
                                          const QString& proxyUrl, double hintBpm, const QString& album,
                                          const QVariantMap& streamHeaders, const QString& sourcePlatform,
-                                         bool isLiveHint, bool isPluginManaged) {
+                                         bool isLiveHint, bool isPluginManaged, double startPosition) {
     const QString cleanedUrl = url.trimmed();
     if (!cleanedUrl.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
         !cleanedUrl.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
         return;
     }
+    m_deferredOnlineTrack = false;
+    m_deferredOnlinePosition = 0.0;
     if (!isPluginManaged) {
         emit externalPlaybackStarted(false);
     }
@@ -4003,7 +4024,9 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
     // to UI state so artwork, labels, and Beat Orb stay 100% in lockstep while FFmpeg opens.
     m_state.generation = generation;
     m_state.index = 0;
-    m_state.position = 0.0;
+    m_state.position = (startPosition > 0.5 && !isLiveHint) ? startPosition : 0.0;
+    m_pendingSeekOnStreamReady = (startPosition > 0.5 && !isLiveHint) ? startPosition : -1.0;
+    m_pendingSeekGeneration = (startPosition > 0.5 && !isLiveHint) ? generation : -1;
     m_state.duration = cleanDur;
     m_state.liveStream = isLiveHint;
     m_state.formatText.clear();
@@ -4039,11 +4062,16 @@ void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const
                                                     double fallbackDuration,
                                                     const QString& fallbackAlbum,
                                                     const QString& sourcePlatform,
-                                                    bool fromStreamCache) {
+                                                    bool fromStreamCache,
+                                                    double startPosition,
+                                                    bool startPaused) {
     const QString cleaned = localPath.trimmed();
     if (cleaned.isEmpty()) {
         return;
     }
+    m_deferredOnlineTrack = false;
+    m_deferredOnlinePosition = 0.0;
+    m_pendingSeekOnStreamReady = -1.0;
     const QString normTarget = QDir::fromNativeSeparators(cleaned).toCaseFolded();
     const QString cleanedFallbackCov = fallbackCoverUrl.trimmed();
     const QUrl fallbackArtUrl =
@@ -4089,10 +4117,12 @@ void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const
     const int generation = ++m_generation;
     m_pendingLocalSteps.store(0, std::memory_order_release);
     resetStreamOpenCancel();
+    const double safePos = std::max(0.0, startPosition);
     m_state.generation = generation;
     m_state.index = 0;
-    m_state.position = 0.0;
+    m_state.position = safePos;
     m_state.duration = initialDuration;
+    m_state.playing = false;
     m_state.liveStream = false;
     m_state.formatText.clear();
     m_state.error.clear();
@@ -4100,6 +4130,9 @@ void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const
     m_buffering = false;
     m_sourcePlatform = sourcePlatform.trimmed();
     m_isOnlineStreamCached = fromStreamCache;
+    if (startPaused) {
+        m_sessionRestored = true;
+    }
     m_trackWaveform.clear();
     clearLoop();
     updateCoverAccentAsync();
@@ -4112,10 +4145,64 @@ void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const
 
     QMetaObject::invokeMethod(
         m_engine,
-        [e = m_engine, items = std::move(items), generation]() mutable {
-            e->playQueue(std::move(items), 0, generation);
+        [e = m_engine, items = std::move(items), generation, safePos, startPaused]() mutable {
+            if (startPaused) {
+                e->prepareQueue(std::move(items), 0, safePos, generation);
+            } else {
+                e->playQueue(std::move(items), 0, generation);
+                if (safePos > 0.5) {
+                    e->seek(safePos, generation, 0);
+                }
+            }
         },
         Qt::QueuedConnection);
+}
+
+void PlaybackController::prepareDeferredOnlineTrack(const QString& trackKey, const QString& title,
+                                                    const QString& artist, const QString& coverUrl,
+                                                    double durationSec, double positionSec,
+                                                    const QString& album, const QString& sourcePlatform) {
+    const QString displayTitle = title.trimmed();
+    if (displayTitle.isEmpty()) {
+        return;
+    }
+    const QString cleanedCover = coverUrl.trimmed();
+    const QUrl artUrl = (cleanedCover.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+                         cleanedCover.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))
+                            ? QUrl(cleanedCover)
+                            : QUrl();
+    const double cleanDur = std::max(0.0, durationSec);
+    double safePos = std::max(0.0, positionSec);
+    if (cleanDur > 0.5 && safePos > cleanDur) {
+        safePos = cleanDur;
+    }
+    m_queue.clear();
+    m_queue.push_back({trackKey.trimmed(), displayTitle, artist.trimmed(), artUrl, QString(), false, 0.0, -1.0,
+                       {}, 0, {}, cleanDur, -1, 0.0, album.trimmed()});
+    const int generation = ++m_generation;
+    m_pendingLocalSteps.store(0, std::memory_order_release);
+    resetStreamOpenCancel();
+    m_deferredOnlineTrack = true;
+    m_deferredOnlinePosition = safePos;
+    m_pendingSeekOnStreamReady = -1.0;
+    m_sessionRestored = true;
+    m_state = State{};
+    m_state.generation = generation;
+    m_state.index = 0;
+    m_state.position = safePos;
+    m_state.duration = cleanDur;
+    m_state.playing = false;
+    m_buffering = false;
+    m_sourcePlatform = sourcePlatform.trimmed();
+    m_isOnlineStreamCached = false;
+    m_trackWaveform.clear();
+    clearLoop();
+    updateCoverAccentAsync();
+    emit trackWaveformChanged();
+    emit trackChanged();
+    emit stateChanged();
+    emit positionChanged();
+    emit upNextChanged();
 }
 
 void PlaybackController::onOnlineStreamCached(const QString& localPath) {
@@ -4599,6 +4686,12 @@ void PlaybackController::clearManualBeatGrid() {
 }
 
 void PlaybackController::togglePlay() {
+    if (m_deferredOnlineTrack) {
+        const double resumePos = m_deferredOnlinePosition;
+        m_deferredOnlineTrack = false;
+        emit deferredOnlinePlayRequested(resumePos);
+        return;
+    }
     QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->togglePlay(); }, Qt::QueuedConnection);
 }
 
@@ -4661,6 +4754,12 @@ void PlaybackController::seek(double seconds) {
         clamped = std::min(clamped, m_state.duration);
     }
     const int gen = m_generation;
+    if (m_deferredOnlineTrack) {
+        m_deferredOnlinePosition = clamped;
+        m_state.position = clamped;
+        emit positionChanged();
+        return;
+    }
     const std::uint64_t seq = ++m_pendingSeekSeq;
     m_state.position = clamped; // the bar & lyrics follow immediately without waiting on engine round-trip
     if (m_clock) {
@@ -6061,6 +6160,15 @@ void PlaybackController::apply(const State& state) {
                 emit loopChanged();
                 seek(m_loopA);
             }
+        }
+    }
+    if (m_pendingSeekOnStreamReady > 0.5 && state.generation == m_pendingSeekGeneration && state.playing &&
+        !state.liveStream && state.duration > 1.0) {
+        const double target = std::min(m_pendingSeekOnStreamReady, std::max(0.0, state.duration - 1.0));
+        m_pendingSeekOnStreamReady = -1.0;
+        m_pendingSeekGeneration = -1;
+        if (target > 0.5) {
+            seek(target);
         }
     }
     if ((moved || newState) && !m_kiaiIntervals.empty()) {

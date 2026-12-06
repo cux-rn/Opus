@@ -228,6 +228,7 @@ public:
     Q_INVOKABLE [[nodiscard]] QVariantMap groupInfoForPath(const QString& path, const QString& kind) const;
     /// Returns the visible row index of `path` in the current list/scope, or -1 if not present.
     Q_INVOKABLE [[nodiscard]] int rowOfPath(const QString& path) const;
+    Q_INVOKABLE [[nodiscard]] QString pathAt(int row) const;
 
     [[nodiscard]] QString scopeKind() const { return m_scopeKind; }
     [[nodiscard]] QString scopeKey() const { return m_scopeKey; }
@@ -373,8 +374,10 @@ private:
     void rebuildLibraryHealth();
     void refreshLoudnessCountAsync();
     void refilter();
+    [[nodiscard]] const Entry& visibleEntryAt(int idx) const;
 
     std::vector<Entry> m_entries;
+    std::vector<Entry> m_syntheticOnlineEntries;
     std::vector<int> m_visible;
     double m_totalDurationSeconds = 0.0;
     int m_visibleLosslessPercent = 0;

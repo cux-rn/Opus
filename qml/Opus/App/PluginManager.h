@@ -82,6 +82,14 @@ class PluginManager : public QObject {
     Q_PROPERTY(QVariantList activeOnlineArtistTracks READ activeOnlineArtistTracks NOTIFY onlineArtistChanged)
     Q_PROPERTY(QVariantList activeOnlineArtistAlbums READ activeOnlineArtistAlbums NOTIFY onlineArtistChanged)
     Q_PROPERTY(QString onlineArtistError READ onlineArtistError NOTIFY onlineArtistChanged)
+    Q_PROPERTY(QString onlineArtistSongsOrder READ onlineArtistSongsOrder NOTIFY onlineArtistChanged)
+    Q_PROPERTY(bool onlineArtistSongsCanLoadMore READ onlineArtistSongsCanLoadMore NOTIFY onlineArtistChanged)
+    Q_PROPERTY(bool onlineArtistSongsLoadingMore READ onlineArtistSongsLoadingMore NOTIFY onlineArtistChanged)
+    Q_PROPERTY(bool onlineArtistAlbumsCanLoadMore READ onlineArtistAlbumsCanLoadMore NOTIFY onlineArtistChanged)
+    Q_PROPERTY(bool onlineArtistAlbumsLoadingMore READ onlineArtistAlbumsLoadingMore NOTIFY onlineArtistChanged)
+    Q_PROPERTY(QString onlineArtistSearchKeyword READ onlineArtistSearchKeyword NOTIFY onlineArtistChanged)
+    Q_PROPERTY(bool onlineArtistSearchLoading READ onlineArtistSearchLoading NOTIFY onlineArtistChanged)
+    Q_PROPERTY(QVariantList onlineArtistSearchResults READ onlineArtistSearchResults NOTIFY onlineArtistChanged)
     Q_PROPERTY(bool onlineAlbumOpen READ onlineAlbumOpen NOTIFY onlineAlbumChanged)
     Q_PROPERTY(bool onlineAlbumLoading READ onlineAlbumLoading NOTIFY onlineAlbumChanged)
     Q_PROPERTY(QVariantMap activeOnlineAlbum READ activeOnlineAlbum NOTIFY onlineAlbumChanged)
@@ -117,6 +125,8 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool activeCloudPlaylistEditable READ activeCloudPlaylistEditable NOTIFY accountPlaylistTracksChanged)
     /// Metadata of the currently streaming online plugin track (`{ pluginId, id, title, artist, ... }`), empty for local files.
     Q_PROPERTY(QVariantMap activeOnlineTrack READ activeOnlineTrack NOTIFY activeOnlineTrackChanged)
+    /// Canonical `online://<pluginId>/<trackId>` key of `activeOnlineTrack` (for highlighting in History / Most Played).
+    Q_PROPERTY(QString activeOnlineTrackKey READ activeOnlineTrackKey NOTIFY activeOnlineTrackChanged)
     /// Upcoming tracks in the active cloud/online playback queue (formatted for QueuePanel).
     Q_PROPERTY(QVariantList onlineUpNext READ onlineUpNext NOTIFY onlineQueueChanged)
     Q_PROPERTY(double onlineUpNextDurationSeconds READ onlineUpNextDurationSeconds NOTIFY onlineQueueChanged)
@@ -187,6 +197,14 @@ public:
     [[nodiscard]] QVariantList activeOnlineArtistTracks() const { return m_activeOnlineArtistTracks; }
     [[nodiscard]] QVariantList activeOnlineArtistAlbums() const { return m_activeOnlineArtistAlbums; }
     [[nodiscard]] QString onlineArtistError() const { return m_onlineArtistError; }
+    [[nodiscard]] QString onlineArtistSongsOrder() const { return m_onlineArtistSongsOrder; }
+    [[nodiscard]] bool onlineArtistSongsCanLoadMore() const { return m_onlineArtistSongsCanLoadMore; }
+    [[nodiscard]] bool onlineArtistSongsLoadingMore() const { return m_onlineArtistSongsLoadingMore; }
+    [[nodiscard]] bool onlineArtistAlbumsCanLoadMore() const { return m_onlineArtistAlbumsCanLoadMore; }
+    [[nodiscard]] bool onlineArtistAlbumsLoadingMore() const { return m_onlineArtistAlbumsLoadingMore; }
+    [[nodiscard]] QString onlineArtistSearchKeyword() const { return m_onlineArtistSearchKeyword; }
+    [[nodiscard]] bool onlineArtistSearchLoading() const { return m_onlineArtistSearchLoading; }
+    [[nodiscard]] QVariantList onlineArtistSearchResults() const { return m_onlineArtistSearchResults; }
     [[nodiscard]] bool onlineAlbumOpen() const { return m_onlineAlbumOpen; }
     [[nodiscard]] bool onlineAlbumLoading() const { return m_onlineAlbumLoading; }
     [[nodiscard]] QVariantMap activeOnlineAlbum() const { return m_activeOnlineAlbum; }
@@ -218,6 +236,7 @@ public:
     [[nodiscard]] QString activeCloudPlaylistPluginId() const { return m_activeCloudPlaylistPluginId; }
     [[nodiscard]] bool activeCloudPlaylistEditable() const { return m_activeCloudPlaylistEditable; }
     [[nodiscard]] QVariantMap activeOnlineTrack() const { return m_activeOnlineTrack; }
+    [[nodiscard]] QString activeOnlineTrackKey() const;
     [[nodiscard]] QVariantList onlineUpNext() const;
     [[nodiscard]] double onlineUpNextDurationSeconds() const;
     [[nodiscard]] int onlineQueueCount() const { return static_cast<int>(m_onlineQueue.size()); }
@@ -288,6 +307,13 @@ public:
     Q_INVOKABLE void openOnlineArtist(const QVariantMap& artist);
     Q_INVOKABLE void openOnlineArtistByName(const QString& artistName, const QString& pluginId = {});
     Q_INVOKABLE void closeOnlineArtist();
+    Q_INVOKABLE void setOnlineArtistSongsOrder(const QString& order);
+    Q_INVOKABLE void loadMoreOnlineArtistSongs();
+    Q_INVOKABLE void loadMoreOnlineArtistAlbums();
+    Q_INVOKABLE void searchOnlineArtistSongs(const QString& keyword);
+    Q_INVOKABLE void clearOnlineArtistSearch();
+    Q_INVOKABLE void restoreOnlineSession(opus::ui::LyricsModel* lyrics = nullptr);
+    Q_INVOKABLE void saveOnlineSession();
     Q_INVOKABLE void openOnlineAlbum(const QVariantMap& album);
     Q_INVOKABLE void closeOnlineAlbum();
     /// Clears online track search results and errors.
@@ -453,10 +479,15 @@ private:
     void ensureDownloadedIndex() const;
     [[nodiscard]] QString findLocalLibraryTrackPathFast(const QString& title, const QString& artist,
                                                         double durationSec = 0.0) const;
-    void resetOnlinePlaybackContext();
+    void resetOnlinePlaybackContext(bool clearPersistedSession = true);
     void syncOnlineOrderModes();
     void advanceOnlineQueue(int delta, bool fromAutoEnd);
     void handleOnlineTrackFailure(const QString& reason, bool allowRetry);
+    void playOnlineTrackInternal(const QVariantMap& track, PlaybackController* playback, LyricsModel* lyrics,
+                                 const QString& proxyUrl, double startPosition, bool recordHistory);
+    void fetchOnlineArtistSongsPage(bool append);
+    void fetchOnlineArtistAlbumsPage();
+    [[nodiscard]] QString onlineSessionFilePath() const;
     void loadCloudPlaylistsCache();
     void saveCloudPlaylistsCache() const;
     QVariantList loadCloudPlaylistTracksCache(const QString& pluginId, const QString& playlistId) const;
@@ -505,6 +536,21 @@ private:
     QVariantList m_activeOnlineArtistTracks;
     QVariantList m_activeOnlineArtistAlbums;
     QString m_onlineArtistError;
+    QString m_onlineArtistSongsOrder = QStringLiteral("hot");
+    int m_onlineArtistSongsOffset = 0;
+    bool m_onlineArtistSongsCanLoadMore = false;
+    bool m_onlineArtistSongsLoadingMore = false;
+    std::uint64_t m_onlineArtistSongsGen = 0;
+    int m_onlineArtistAlbumsOffset = 0;
+    bool m_onlineArtistAlbumsCanLoadMore = false;
+    bool m_onlineArtistAlbumsLoadingMore = false;
+    std::uint64_t m_onlineArtistAlbumsGen = 0;
+    QString m_onlineArtistSearchKeyword;
+    bool m_onlineArtistSearchLoading = false;
+    QVariantList m_onlineArtistSearchResults;
+    std::uint64_t m_onlineArtistSearchGen = 0;
+    bool m_onlineSessionRestored = false;
+    bool m_quitHookConnected = false;
     std::uint64_t m_onlineAlbumGen = 0;
     bool m_onlineAlbumOpen = false;
     bool m_onlineAlbumLoading = false;

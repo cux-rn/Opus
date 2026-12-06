@@ -93,6 +93,24 @@ public:
     [[nodiscard]] static QVariantMap artistInfoRecord(const QString& artistName);
     static void setArtistInfoRecord(const QString& artistName, const QVariantMap& info);
 
+    /// Cached metadata for an online track recorded in play history (`online://<pluginId>/<trackId>`).
+    struct OnlineTrackData {
+        QString key;
+        QString pluginId;
+        QString trackId;
+        QString title;
+        QString artist;
+        QString album;
+        QString coverUrl;
+        QString source;
+        double duration = 0.0;
+        QString metaJson;
+    };
+    [[nodiscard]] static QString makeOnlineTrackKey(const QVariantMap& track);
+    [[nodiscard]] static bool hasOnlineTrackData(const QString& key);
+    [[nodiscard]] static OnlineTrackData onlineTrackData(const QString& key);
+    [[nodiscard]] static QStringList onlineTrackKeys();
+
     [[nodiscard]] int lovedCount() const;
     [[nodiscard]] int revision() const { return m_revision; }
     [[nodiscard]] QVariantList playlists() const;
@@ -122,6 +140,8 @@ public:
                                           const QString& album, double bpm);
     Q_INVOKABLE void clearTrackMetaOverride(const QString& path);
     Q_INVOKABLE void recordPlay(const QString& path);
+    Q_INVOKABLE QString recordOnlinePlay(const QVariantMap& track);
+    Q_INVOKABLE [[nodiscard]] QVariantMap onlineTrackMeta(const QString& key) const;
     Q_INVOKABLE [[nodiscard]] int playCount(const QString& path) const;
     Q_INVOKABLE [[nodiscard]] int lyricOffsetMs(const QString& path) const;
     Q_INVOKABLE void setLyricOffsetMs(const QString& path, int offsetMs);

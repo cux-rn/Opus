@@ -137,6 +137,7 @@ struct UserState {
         qint64 updatedAtMs = 0;
     };
     QHash<QString, ArtistInfoData> artistInfo;
+    QHash<QString, UserLibrary::OnlineTrackData> onlineTracks;
 };
 
 UserState& state() {
@@ -273,6 +274,7 @@ void clearStateCollections(UserState& s) {
     s.eqPresets.clear();
     s.customArtwork.clear();
     s.artistInfo.clear();
+    s.onlineTracks.clear();
 }
 
 void applySnapshot(const library::UserSnapshot& snap, UserState& s) {
@@ -315,6 +317,24 @@ void applySnapshot(const library::UserSnapshot& snap, UserState& s) {
         rec.sourceUrl = fromUtf8(v.sourceUrl);
         rec.updatedAtMs = static_cast<qint64>(v.updatedAtMs);
         s.artistInfo.insert(key, std::move(rec));
+    }
+    for (const auto& [k, v] : snap.onlineTracks) {
+        const QString key = fromUtf8(k);
+        if (key.isEmpty()) {
+            continue;
+        }
+        UserLibrary::OnlineTrackData rec;
+        rec.key = key;
+        rec.pluginId = fromUtf8(v.pluginId);
+        rec.trackId = fromUtf8(v.trackId);
+        rec.title = fromUtf8(v.title);
+        rec.artist = fromUtf8(v.artist);
+        rec.album = fromUtf8(v.album);
+        rec.coverUrl = fromUtf8(v.coverUrl);
+        rec.source = fromUtf8(v.source);
+        rec.duration = v.duration;
+        rec.metaJson = fromUtf8(v.metaJson);
+        s.onlineTracks.insert(key, std::move(rec));
     }
     s.playlists.reserve(snap.playlists.size());
     for (const library::UserPlaylist& pl : snap.playlists) {
@@ -505,6 +525,22 @@ library::UserSnapshot buildSnapshot(const UserState& s) {
         rec.sourceUrl = toUtf8(it.value().sourceUrl);
         rec.updatedAtMs = static_cast<std::int64_t>(it.value().updatedAtMs);
         snap.artistInfo.emplace(toUtf8(it.key()), std::move(rec));
+    }
+    for (auto it = s.onlineTracks.begin(); it != s.onlineTracks.end(); ++it) {
+        if (it.key().isEmpty()) {
+            continue;
+        }
+        library::OnlineTrackRecord rec;
+        rec.pluginId = toUtf8(it.value().pluginId);
+        rec.trackId = toUtf8(it.value().trackId);
+        rec.title = toUtf8(it.value().title);
+        rec.artist = toUtf8(it.value().artist);
+        rec.album = toUtf8(it.value().album);
+        rec.coverUrl = toUtf8(it.value().coverUrl);
+        rec.source = toUtf8(it.value().source);
+        rec.duration = it.value().duration;
+        rec.metaJson = toUtf8(it.value().metaJson);
+        snap.onlineTracks.emplace(toUtf8(it.key()), std::move(rec));
     }
     snap.playlists.reserve(s.playlists.size());
     for (const PlaylistRecord& pl : s.playlists) {
@@ -1082,6 +1118,107 @@ void UserLibrary::toggleLove(const QString& path) {
 
 void UserLibrary::recordPlay(const QString& path) {
     recordPlayAtForTests(path, QDateTime::currentMSecsSinceEpoch());
+}
+
+QString UserLibrary::makeOnlineTrackKey(const QVariantMap& track) {
+    const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString trackId = track.value(QStringLiteral("id")).toString().trimmed();
+    const QString title = track.value(QStringLiteral("title")).toString().trimmed();
+    const QString artist = track.value(QStringLiteral("artist")).toString().trimmed();
+    const QString url = track.value(QStringLiteral("url")).toString().trimmed();
+    if (!pluginId.isEmpty() && !trackId.isEmpty()) {
+        return normalizeKey(QStringLiteral("online://%1/%2").arg(pluginId, trackId));
+    }
+    if (!title.isEmpty()) {
+        const QString src = !pluginId.isEmpty() ? pluginId : QStringLiteral("stream");
+        return normalizeKey(QStringLiteral("online://%1/%2|%3").arg(src, title, artist));
+    }
+    if (!url.isEmpty()) {
+        return normalizeKey(QStringLiteral("online://stream/%1").arg(url));
+    }
+    return {};
+}
+
+bool UserLibrary::hasOnlineTrackData(const QString& key) {
+    ensureLoaded();
+    return state().onlineTracks.contains(normalizeKey(key));
+}
+
+UserLibrary::OnlineTrackData UserLibrary::onlineTrackData(const QString& key) {
+    ensureLoaded();
+    return state().onlineTracks.value(normalizeKey(key));
+}
+
+QStringList UserLibrary::onlineTrackKeys() {
+    ensureLoaded();
+    return state().onlineTracks.keys();
+}
+
+QString UserLibrary::recordOnlinePlay(const QVariantMap& track) {
+    const QString key = makeOnlineTrackKey(track);
+    if (key.isEmpty()) {
+        return {};
+    }
+    ensureLoaded();
+    QVariantMap clean = track;
+    // Strip transient signed CDN URLs / local stream cache paths so replaying from history re-resolves cleanly.
+    clean.remove(QStringLiteral("streamHeaders"));
+    const QString localPath = clean.value(QStringLiteral("localPath")).toString();
+    if (QDir::fromNativeSeparators(localPath).contains(QLatin1String("/cache/streams/"), Qt::CaseInsensitive)) {
+        clean.remove(QStringLiteral("localPath"));
+    }
+    OnlineTrackData rec;
+    rec.key = key;
+    rec.pluginId = clean.value(QStringLiteral("pluginId")).toString().trimmed();
+    rec.trackId = clean.value(QStringLiteral("id")).toString().trimmed();
+    rec.title = clean.value(QStringLiteral("title")).toString().trimmed();
+    rec.artist = clean.value(QStringLiteral("artist")).toString().trimmed();
+    rec.album = clean.value(QStringLiteral("album")).toString().trimmed();
+    rec.coverUrl = clean.value(QStringLiteral("coverUrl")).toString().trimmed();
+    rec.source = clean.value(QStringLiteral("source")).toString().trimmed();
+    rec.duration = std::max(0.0, clean.value(QStringLiteral("duration"), 0.0).toDouble());
+    rec.metaJson = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(clean)).toJson(QJsonDocument::Compact));
+
+    UserState& s = state();
+    // Preserve richer existing fields if the new call omitted cover/album/duration.
+    if (s.onlineTracks.contains(key)) {
+        const OnlineTrackData prev = s.onlineTracks.value(key);
+        if (rec.title.isEmpty()) rec.title = prev.title;
+        if (rec.artist.isEmpty()) rec.artist = prev.artist;
+        if (rec.album.isEmpty()) rec.album = prev.album;
+        if (rec.coverUrl.isEmpty()) rec.coverUrl = prev.coverUrl;
+        if (rec.source.isEmpty()) rec.source = prev.source;
+        if (rec.duration <= 0.0) rec.duration = prev.duration;
+    }
+    s.onlineTracks.insert(key, std::move(rec));
+    recordPlayAtForTests(key, QDateTime::currentMSecsSinceEpoch());
+    return key;
+}
+
+QVariantMap UserLibrary::onlineTrackMeta(const QString& key) const {
+    ensureLoaded();
+    const QString norm = normalizeKey(key);
+    const auto it = state().onlineTracks.constFind(norm);
+    if (it == state().onlineTracks.constEnd()) {
+        return {};
+    }
+    const OnlineTrackData& rec = it.value();
+    QVariantMap out;
+    if (!rec.metaJson.isEmpty()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(rec.metaJson.toUtf8());
+        if (doc.isObject()) {
+            out = doc.object().toVariantMap();
+        }
+    }
+    if (!rec.pluginId.isEmpty()) out.insert(QStringLiteral("pluginId"), rec.pluginId);
+    if (!rec.trackId.isEmpty()) out.insert(QStringLiteral("id"), rec.trackId);
+    if (!rec.title.isEmpty()) out.insert(QStringLiteral("title"), rec.title);
+    if (!rec.artist.isEmpty()) out.insert(QStringLiteral("artist"), rec.artist);
+    if (!rec.album.isEmpty()) out.insert(QStringLiteral("album"), rec.album);
+    if (!rec.coverUrl.isEmpty()) out.insert(QStringLiteral("coverUrl"), rec.coverUrl);
+    if (!rec.source.isEmpty()) out.insert(QStringLiteral("source"), rec.source);
+    if (rec.duration > 0.0) out.insert(QStringLiteral("duration"), rec.duration);
+    return out;
 }
 
 void UserLibrary::recordPlayAtForTests(const QString& path, qint64 playedAtMs) {

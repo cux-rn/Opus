@@ -257,6 +257,19 @@ CREATE TABLE IF NOT EXISTS artist_info_cache (
     source_url TEXT NOT NULL DEFAULT '',
     updated_at_ms INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS online_tracks (
+    track_key TEXT PRIMARY KEY,
+    plugin_id TEXT NOT NULL DEFAULT '',
+    track_id TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    artist TEXT NOT NULL DEFAULT '',
+    album TEXT NOT NULL DEFAULT '',
+    cover_url TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    duration REAL NOT NULL DEFAULT 0.0,
+    meta_json TEXT NOT NULL DEFAULT ''
+);
 )sql";
 
     if (auto r = execSql(m_db, kSchemaSql); !r) {
@@ -296,7 +309,8 @@ SELECT (SELECT COUNT(*) FROM loved)
      + (SELECT COUNT(*) FROM track_bookmarks)
      + (SELECT COUNT(*) FROM eq_presets)
      + (SELECT COUNT(*) FROM track_custom_artwork)
-     + (SELECT COUNT(*) FROM artist_info_cache);
+     + (SELECT COUNT(*) FROM artist_info_cache)
+     + (SELECT COUNT(*) FROM online_tracks);
 )sql";
     Stmt stmt;
     if (sqlite3_prepare_v2(m_db, kCheckSql, -1, &stmt.ptr, nullptr) != SQLITE_OK) {
@@ -651,6 +665,33 @@ Result<UserSnapshot> UserDatabase::load() const {
         }
     }
 
+    {
+        Stmt onlineStmt;
+        if (sqlite3_prepare_v2(m_db,
+                               "SELECT track_key, plugin_id, track_id, title, artist, album, cover_url, "
+                               "source, duration, meta_json FROM online_tracks;",
+                               -1, &onlineStmt.ptr, nullptr) != SQLITE_OK) {
+            return tl::unexpected(sqliteError(m_db, "prepare load online_tracks"));
+        }
+        while (sqlite3_step(onlineStmt.ptr) == SQLITE_ROW) {
+            const std::string key = colText(onlineStmt.ptr, 0);
+            if (key.empty()) {
+                continue;
+            }
+            OnlineTrackRecord rec;
+            rec.pluginId = colText(onlineStmt.ptr, 1);
+            rec.trackId = colText(onlineStmt.ptr, 2);
+            rec.title = colText(onlineStmt.ptr, 3);
+            rec.artist = colText(onlineStmt.ptr, 4);
+            rec.album = colText(onlineStmt.ptr, 5);
+            rec.coverUrl = colText(onlineStmt.ptr, 6);
+            rec.source = colText(onlineStmt.ptr, 7);
+            rec.duration = sqlite3_column_double(onlineStmt.ptr, 8);
+            rec.metaJson = colText(onlineStmt.ptr, 9);
+            out.onlineTracks[key] = std::move(rec);
+        }
+    }
+
     return out;
 }
 
@@ -670,7 +711,8 @@ Result<void> UserDatabase::save(const UserSnapshot& s) {
                                "DELETE FROM radio_stations; DELETE FROM podcast_feeds; "
                                "DELETE FROM network_sources; DELETE FROM track_tags; "
                                "DELETE FROM track_bookmarks; DELETE FROM eq_presets; "
-                               "DELETE FROM track_custom_artwork; DELETE FROM artist_info_cache;");
+                               "DELETE FROM track_custom_artwork; DELETE FROM artist_info_cache; "
+                               "DELETE FROM online_tracks;");
         !r) {
         rollback();
         return r;
@@ -1221,6 +1263,42 @@ Result<void> UserDatabase::save(const UserSnapshot& s) {
             sqlite3_bind_int64(artistStmt.ptr, 10, rec.updatedAtMs);
             if (sqlite3_step(artistStmt.ptr) != SQLITE_DONE) {
                 const auto err = sqliteError(m_db, "insert artist_info_cache");
+                rollback();
+                return tl::unexpected(err);
+            }
+        }
+    }
+
+    {
+        Stmt onlineStmt;
+        if (sqlite3_prepare_v2(
+                m_db,
+                "INSERT OR REPLACE INTO online_tracks(track_key, plugin_id, track_id, title, artist, album, "
+                "cover_url, source, duration, meta_json) "
+                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);",
+                -1, &onlineStmt.ptr, nullptr) != SQLITE_OK) {
+            const auto err = sqliteError(m_db, "prepare insert online_tracks");
+            rollback();
+            return tl::unexpected(err);
+        }
+        for (const auto& [key, rec] : s.onlineTracks) {
+            if (key.empty()) {
+                continue;
+            }
+            sqlite3_reset(onlineStmt.ptr);
+            sqlite3_clear_bindings(onlineStmt.ptr);
+            bindText(onlineStmt.ptr, 1, key);
+            bindText(onlineStmt.ptr, 2, rec.pluginId);
+            bindText(onlineStmt.ptr, 3, rec.trackId);
+            bindText(onlineStmt.ptr, 4, rec.title);
+            bindText(onlineStmt.ptr, 5, rec.artist);
+            bindText(onlineStmt.ptr, 6, rec.album);
+            bindText(onlineStmt.ptr, 7, rec.coverUrl);
+            bindText(onlineStmt.ptr, 8, rec.source);
+            sqlite3_bind_double(onlineStmt.ptr, 9, rec.duration);
+            bindText(onlineStmt.ptr, 10, rec.metaJson);
+            if (sqlite3_step(onlineStmt.ptr) != SQLITE_DONE) {
+                const auto err = sqliteError(m_db, "insert online_tracks");
                 rollback();
                 return tl::unexpected(err);
             }

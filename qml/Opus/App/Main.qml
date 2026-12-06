@@ -20,6 +20,11 @@ Window {
     property bool paletteOpen: false
     property bool shortcutsOpen: false
     property bool addToPlaylistOpen: false
+    property bool closeDialogOpen: false
+    property bool closeDialogForceExit: false
+    property bool _opusForceQuit: false
+    property bool closeChoiceTray: true
+    property bool closeDontAskAgain: false
     property real lastMuteVolume: 0.8
     property string osuExportNotice: ""
     property bool osuExportNoticeError: false
@@ -102,6 +107,33 @@ Window {
         Theme.coverAccent = PlaybackController.coverAccent;
         root.applyCustomThemeToTokens();
         Motion.reduceMotion = AppSettings.reducedEffects;
+        Qt.callLater(function() {
+            PluginManager.restoreOnlineSession(LyricsModel);
+        });
+    }
+
+    onClosing: close => {
+        if (root.closeDialogForceExit || Boolean(root._opusForceQuit)) {
+            close.accepted = true;
+            return;
+        }
+        if (!AppSettings.askOnClose) {
+            if (AppSettings.closeToTray) {
+                close.accepted = false;
+                root.hide();
+            } else {
+                close.accepted = true;
+            }
+            return;
+        }
+        close.accepted = false;
+        root.closeChoiceTray = AppSettings.closeToTray ? true : true;
+        root.closeDontAskAgain = false;
+        root.closeDialogOpen = true;
+        if (!root.visible)
+            root.show();
+        root.raise();
+        root.requestActivate();
     }
 
     Connections {
@@ -123,6 +155,13 @@ Window {
             root.raise();
             root.requestActivate();
         }
+        function onTrayMenuRequested(globalX: int, globalY: int) {
+            if (!trayMenuLoader.active)
+                trayMenuLoader.active = true;
+            const win = trayMenuLoader.item as TrayMenuWindow;
+            if (win)
+                win.openAt(globalX, globalY);
+        }
     }
 
     Connections {
@@ -134,6 +173,7 @@ Window {
             const isEphemeral = p === ""
                 || normP.startsWith("http://")
                 || normP.startsWith("https://")
+                || normP.startsWith("online://")
                 || normP.indexOf("/cache/streams/") >= 0;
             if (!isEphemeral)
                 UserLibrary.recordPlay(p);
@@ -503,9 +543,11 @@ Window {
             Loader {
                 id: emptyLoader
 
+                readonly property bool hasOnlineOnlyHistory: (sidebar.current === "history" || sidebar.current === "mostPlayed" || sidebar.current === "loved")
+                    && LibraryModel.count > 0
                 readonly property bool shown: !root.showGallery && sidebar.current !== "settings"
                     && sidebar.current !== "radio" && sidebar.current !== "online"
-                    && LibraryModel.ready && LibraryModel.totalCount === 0
+                    && LibraryModel.ready && LibraryModel.totalCount === 0 && !hasOnlineOnlyHistory
 
                 anchors.fill: parent
                 active: shown || opacity > 0.01
@@ -536,7 +578,11 @@ Window {
             Loader {
                 id: songsLoader
 
-                readonly property bool listActive: !root.showGallery && LibraryModel.totalCount > 0 && root.onSongList
+                readonly property bool listActive: !root.showGallery
+                    && (LibraryModel.totalCount > 0
+                        || ((sidebar.current === "history" || sidebar.current === "mostPlayed" || sidebar.current === "loved")
+                            && LibraryModel.count > 0))
+                    && root.onSongList
                 property bool built: false
 
                 anchors.fill: parent
@@ -1367,6 +1413,48 @@ Window {
         source: "MiniPlayerWindow.qml"
     }
 
+    // Styled Opus system-tray popup menu: lazy-loaded on first right-click on the tray icon.
+    Loader {
+        id: trayMenuLoader
+        active: false
+        source: "TrayMenuWindow.qml"
+
+        Binding {
+            target: trayMenuLoader.item
+            property: "mainWindowVisible"
+            value: root.visible && root.visibility !== Window.Minimized
+            when: trayMenuLoader.item !== null
+        }
+
+        Connections {
+            target: trayMenuLoader.item as TrayMenuWindow
+            ignoreUnknownSignals: true
+            function onShowMainWindowRequested() {
+                root.showNormal();
+                root.raise();
+                root.requestActivate();
+            }
+            function onHideMainWindowRequested() {
+                root.hide();
+            }
+            function onOpenSettingsRequested() {
+                root.showNormal();
+                root.raise();
+                root.requestActivate();
+                root.nowPlayingOpen = false;
+                root.showGallery = false;
+                sidebar.select("settings");
+            }
+            function onQuitAppRequested() {
+                PluginManager.saveOnlineSession();
+                root._opusForceQuit = true;
+                root.closeDialogForceExit = true;
+                AppSettings.desktopLyricsOpen = false;
+                Qt.quit();
+            }
+        }
+    }
+
     // Spotlight Command Palette (Ctrl+K): loaded by URL on first open (zero startup cost).
     Loader {
         id: paletteLoader
@@ -1946,9 +2034,11 @@ Window {
     Shortcut {
         sequence: "Escape"
         autoRepeat: false
-        enabled: root.addToPlaylistOpen || root.immersiveFullScreen || root.cinemaMode || root.orbStageMode || root.shortcutsOpen || root.paletteOpen || root.trackInfoOpen || root.eqOpen || root.speedOpen || root.signalPathOpen || root.queueOpen || root.nowPlayingOpen
+        enabled: root.closeDialogOpen || root.addToPlaylistOpen || root.immersiveFullScreen || root.cinemaMode || root.orbStageMode || root.shortcutsOpen || root.paletteOpen || root.trackInfoOpen || root.eqOpen || root.speedOpen || root.signalPathOpen || root.queueOpen || root.nowPlayingOpen
         onActivated: {
-            if (root.addToPlaylistOpen)
+            if (root.closeDialogOpen)
+                root.closeDialogOpen = false;
+            else if (root.addToPlaylistOpen)
                 root.addToPlaylistOpen = false;
             else if (root.shortcutsOpen)
                 root.shortcutsOpen = false;
@@ -1974,6 +2064,276 @@ Window {
                 root.orbStageMode = false;
             else
                 root.nowPlayingOpen = false;
+        }
+    }
+
+    // Close main window confirmation modal (minimize to system tray vs quit completely + Don't ask again)
+    Item {
+        id: closeConfirmOverlay
+        anchors.fill: parent
+        z: 120
+        visible: root.closeDialogOpen
+
+        Rectangle {
+            anchors.fill: parent
+            color: Qt.rgba(0, 0, 0, 0.56)
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.closeDialogOpen = false
+            }
+        }
+
+        Rectangle {
+            id: closeConfirmCard
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 48, 420)
+            height: closeConfirmCol.implicitHeight + 2 * Theme.spacing.s24
+            radius: Theme.radius.r16
+            color: Theme.color.surfaceRaised
+            border.width: 1
+            border.color: Theme.color.glassEdge
+
+            MouseArea {
+                anchors.fill: parent
+            }
+
+            Column {
+                id: closeConfirmCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing.s24
+                spacing: Theme.spacing.s16
+
+                Column {
+                    width: parent.width
+                    spacing: Theme.spacing.s4
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Close Opus")
+                        textStyle: Theme.typography.title2
+                    }
+                    Label {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Choose what should happen when closing the main window:")
+                        textStyle: Theme.typography.callout
+                        color: Theme.color.labelSecondary
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    // Option 1: Minimize to system tray
+                    Rectangle {
+                        width: parent.width
+                        height: optTrayCol.implicitHeight + 2 * Theme.spacing.s12
+                        radius: Theme.radius.r12
+                        color: root.closeChoiceTray
+                            ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
+                            : optTrayArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+                        border.width: 1
+                        border.color: root.closeChoiceTray ? Theme.color.accent : Theme.color.separator
+
+                        Rectangle {
+                            id: optTrayDot
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.spacing.s12
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 18
+                            height: 18
+                            radius: 9
+                            color: "transparent"
+                            border.width: root.closeChoiceTray ? 5 : 1.5
+                            border.color: root.closeChoiceTray ? Theme.color.accent : Theme.color.labelTertiary
+                        }
+
+                        Column {
+                            id: optTrayCol
+                            anchors.left: optTrayDot.right
+                            anchors.leftMargin: Theme.spacing.s12
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.spacing.s12
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 2
+
+                            Label {
+                                width: parent.width
+                                text: qsTr("Minimize to system tray")
+                                textStyle: Theme.typography.body
+                            }
+                            Label {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: qsTr("Keep music playing in the background; click the tray icon to restore.")
+                                textStyle: Theme.typography.caption
+                                color: Theme.color.labelSecondary
+                            }
+                        }
+
+                        MouseArea {
+                            id: optTrayArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.closeChoiceTray = true
+                        }
+                    }
+
+                    // Option 2: Quit completely
+                    Rectangle {
+                        width: parent.width
+                        height: optQuitCol.implicitHeight + 2 * Theme.spacing.s12
+                        radius: Theme.radius.r12
+                        color: !root.closeChoiceTray
+                            ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
+                            : optQuitArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+                        border.width: 1
+                        border.color: !root.closeChoiceTray ? Theme.color.accent : Theme.color.separator
+
+                        Rectangle {
+                            id: optQuitDot
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.spacing.s12
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 18
+                            height: 18
+                            radius: 9
+                            color: "transparent"
+                            border.width: !root.closeChoiceTray ? 5 : 1.5
+                            border.color: !root.closeChoiceTray ? Theme.color.accent : Theme.color.labelTertiary
+                        }
+
+                        Column {
+                            id: optQuitCol
+                            anchors.left: optQuitDot.right
+                            anchors.leftMargin: Theme.spacing.s12
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.spacing.s12
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 2
+
+                            Label {
+                                width: parent.width
+                                text: qsTr("Quit Opus completely")
+                                textStyle: Theme.typography.body
+                            }
+                            Label {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: qsTr("Stop playback and exit the application.")
+                                textStyle: Theme.typography.caption
+                                color: Theme.color.labelSecondary
+                            }
+                        }
+
+                        MouseArea {
+                            id: optQuitArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.closeChoiceTray = false
+                        }
+                    }
+                }
+
+                // Don't ask again checkbox row
+                Item {
+                    width: parent.width
+                    height: Math.max(24, dontAskCol.implicitHeight)
+
+                    Rectangle {
+                        id: dontAskBox
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 18
+                        height: 18
+                        radius: 5
+                        color: root.closeDontAskAgain ? Theme.color.accent : Theme.color.surfaceSunken
+                        border.width: 1
+                        border.color: root.closeDontAskAgain ? Theme.color.accent : Theme.color.separator
+
+                        Label {
+                            anchors.centerIn: parent
+                            visible: root.closeDontAskAgain
+                            text: "✓"
+                            textStyle: Theme.typography.captionStrong
+                            color: Theme.color.onAccentFill
+                        }
+                    }
+
+                    Column {
+                        id: dontAskCol
+                        anchors.left: dontAskBox.right
+                        anchors.leftMargin: Theme.spacing.s8
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 1
+
+                        Label {
+                            width: parent.width
+                            text: qsTr("Don't ask again")
+                            textStyle: Theme.typography.callout
+                        }
+                        Label {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            text: qsTr("You can change this anytime in Settings.")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelTertiary
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.closeDontAskAgain = !root.closeDontAskAgain
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 36
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s8
+
+                        Button {
+                            height: 34
+                            variant: "secondary"
+                            text: qsTr("Cancel")
+                            onClicked: root.closeDialogOpen = false
+                        }
+
+                        Button {
+                            height: 34
+                            variant: "primary"
+                            text: qsTr("Confirm")
+                            onClicked: {
+                                if (root.closeDontAskAgain) {
+                                    AppSettings.closeToTray = root.closeChoiceTray;
+                                    AppSettings.askOnClose = false;
+                                }
+                                root.closeDialogOpen = false;
+                                if (root.closeChoiceTray) {
+                                    root.hide();
+                                } else {
+                                    PluginManager.saveOnlineSession();
+                                    root.closeDialogForceExit = true;
+                                    AppSettings.desktopLyricsOpen = false;
+                                    Qt.quit();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

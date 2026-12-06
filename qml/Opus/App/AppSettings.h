@@ -34,6 +34,10 @@ class AppSettings : public QObject {
     Q_PROPERTY(bool showRemainingTime READ showRemainingTime WRITE setShowRemainingTime NOTIFY
                    showRemainingTimeChanged)
     Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY closeToTrayChanged)
+    /// When true, closing the main window prompts to minimize to system tray or quit completely.
+    Q_PROPERTY(bool askOnClose READ askOnClose WRITE setAskOnClose NOTIFY askOnCloseChanged)
+    /// Tracks displayed per page on large playlists: 0 = Unlimited, or 10, 20, 50, 100, 200, 500.
+    Q_PROPERTY(int playlistPageSize READ playlistPageSize WRITE setPlaylistPageSize NOTIFY playlistPageSizeChanged)
     Q_PROPERTY(bool reducedEffects READ reducedEffects WRITE setReducedEffects NOTIFY reducedEffectsChanged)
     /// Display render frame rate cap in FPS: 0 = Native VSync (follow monitor), 120, 60, or 30.
     Q_PROPERTY(int targetFps READ targetFps WRITE setTargetFps NOTIFY targetFpsChanged)
@@ -254,6 +258,11 @@ public:
     void setShowRemainingTime(bool remaining);
     [[nodiscard]] bool closeToTray() const;
     void setCloseToTray(bool enabled);
+    [[nodiscard]] bool askOnClose() const;
+    void setAskOnClose(bool enabled);
+    [[nodiscard]] int playlistPageSize() const;
+    void setPlaylistPageSize(int pageSize);
+    [[nodiscard]] static int normalizePlaylistPageSize(int pageSize);
     [[nodiscard]] bool reducedEffects() const;
     void setReducedEffects(bool enabled);
     [[nodiscard]] int targetFps() const;
@@ -438,6 +447,8 @@ public:
     Q_INVOKABLE void saveDesktopLyricsPosition(int x, int y);
     Q_INVOKABLE void saveMiniPlayerPosition(int x, int y);
     Q_INVOKABLE void requestRestoreMainWindow();
+    /// Opens the styled Opus QML system-tray popup menu at logical screen coordinates `(globalX, globalY)`.
+    Q_INVOKABLE void openTrayMenu(int globalX, int globalY);
     /// Returns a compact platform/runtime diagnostics header for troubleshooting & bug reports.
     Q_INVOKABLE [[nodiscard]] QString systemDiagnostics() const;
     /// Exports a portable snapshot of all saved settings.ini keys to `fileUrl`.
@@ -459,6 +470,8 @@ signals:
     void compactListChanged();
     void showRemainingTimeChanged();
     void closeToTrayChanged();
+    void askOnCloseChanged();
+    void playlistPageSizeChanged();
     void reducedEffectsChanged();
     void targetFpsChanged();
     void songCategoriesChanged();
@@ -479,6 +492,7 @@ signals:
     void desktopLyricsChanged();
     void miniPlayerChanged();
     void restoreMainWindowRequested();
+    void trayMenuRequested(int globalX, int globalY);
 };
 
 } // namespace opus::ui

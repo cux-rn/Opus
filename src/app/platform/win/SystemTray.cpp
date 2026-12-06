@@ -135,7 +135,13 @@ private:
                     return 0;
                 }
                 if (event == WM_RBUTTONUP || event == WM_CONTEXTMENU) {
-                    self->showContextMenu();
+                    if (self->m_callbacks.onContextMenuRequested) {
+                        POINT pt{};
+                        GetCursorPos(&pt);
+                        self->m_callbacks.onContextMenuRequested(pt.x, pt.y);
+                    } else {
+                        self->showContextMenu();
+                    }
                     return 0;
                 }
             } else if (msg == WM_COMMAND) {

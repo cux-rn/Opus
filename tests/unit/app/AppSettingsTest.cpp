@@ -146,6 +146,19 @@ TEST_F(AppSettingsFixture, CompactListAndCloseToTrayPersist) {
     EXPECT_TRUE(settings.closeToTray());
     EXPECT_TRUE(settings.reducedEffects());
     EXPECT_FALSE(settings.showLyricsTranslation());
+
+    EXPECT_TRUE(settings.askOnClose());
+    EXPECT_EQ(settings.playlistPageSize(), 100);
+    settings.setAskOnClose(false);
+    settings.setPlaylistPageSize(50);
+    AppSettings::setFilePathForTests(m_path);
+    (void)AppSettings::initStartup({}, {});
+    EXPECT_FALSE(settings.askOnClose());
+    EXPECT_EQ(settings.playlistPageSize(), 50);
+    settings.setPlaylistPageSize(0);
+    EXPECT_EQ(settings.playlistPageSize(), 0);
+    settings.setPlaylistPageSize(999);
+    EXPECT_EQ(settings.playlistPageSize(), 100);
 }
 
 TEST_F(AppSettingsFixture, MiniPlayerPositionPersistsAndStartsClosed) {

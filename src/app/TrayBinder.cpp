@@ -6,6 +6,7 @@
 #include "PlaybackController.h"
 
 #include <QtCore/QEvent>
+#include <QtGui/QCursor>
 #include <QtGui/QGuiApplication>
 #include <QtQuick/QQuickWindow>
 
@@ -57,10 +58,19 @@ TrayBinder::TrayBinder(QQuickWindow* window, ui::PlaybackController* playback, u
     };
     cb.onQuit = [this] {
         m_quitting = true;
+        if (m_window != nullptr) {
+            m_window->setProperty("_opusForceQuit", true);
+        }
         if (m_settings != nullptr) {
             m_settings->setDesktopLyricsOpen(false);
         }
         QGuiApplication::quit();
+    };
+    cb.onContextMenuRequested = [this](int /*physX*/, int /*physY*/) {
+        if (m_settings != nullptr) {
+            const QPoint pos = QCursor::pos();
+            m_settings->openTrayMenu(pos.x(), pos.y());
+        }
     };
 
     m_tray = platform::SystemTray::create(std::move(cb));
@@ -79,7 +89,7 @@ TrayBinder::TrayBinder(QQuickWindow* window, ui::PlaybackController* playback, u
 
 bool TrayBinder::eventFilter(QObject* watched, QEvent* event) {
     if (watched == m_window && event->type() == QEvent::Close && !m_quitting && m_settings != nullptr &&
-        m_settings->closeToTray()) {
+        !m_settings->askOnClose() && m_settings->closeToTray()) {
         event->ignore();
         m_window->hide();
         return true;

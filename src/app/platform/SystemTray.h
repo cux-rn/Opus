@@ -15,6 +15,7 @@ struct SystemTrayCallbacks {
     std::function<void()> onNext;
     std::function<void()> onToggleDesktopLyrics;
     std::function<void()> onQuit;
+    std::function<void(int globalX, int globalY)> onContextMenuRequested;
 };
 
 struct SystemTrayLabels {

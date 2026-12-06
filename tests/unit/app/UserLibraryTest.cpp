@@ -894,5 +894,35 @@ TEST(ChorusPreview, PicksNextKiaiIntervalOrLoudestWaveformDrop) {
     EXPECT_DOUBLE_EQ(PlaybackController::pickChorusPreviewSeconds(200.0, 0.0, {}, {}), 80.0);
 }
 
+TEST_F(UserLibraryFixture, OnlineTrackPlayHistoryPersistsAndReloads) {
+    UserLibrary lib;
+    const QVariantMap onlineTrack{
+        {QStringLiteral("pluginId"), QStringLiteral("netease-music")},
+        {QStringLiteral("id"), QStringLiteral("186119")},
+        {QStringLiteral("title"), QStringLiteral("简单爱")},
+        {QStringLiteral("artist"), QStringLiteral("周杰伦")},
+        {QStringLiteral("album"), QStringLiteral("范特西")},
+        {QStringLiteral("coverUrl"), QStringLiteral("https://p2.music.126.net/test.jpg")},
+        {QStringLiteral("source"), QStringLiteral("网易云音乐")},
+        {QStringLiteral("duration"), 270.0},
+    };
+    const QString key = lib.recordOnlinePlay(onlineTrack);
+    ASSERT_EQ(key, QStringLiteral("online://netease-music/186119"));
+    EXPECT_EQ(lib.playCount(key), 1);
+    EXPECT_TRUE(UserLibrary::recentHistoryPaths().contains(key));
+
+    // Reload from SQLite user.db and verify metadata + history survive restart.
+    UserLibrary::setFilePathForTests(m_path);
+    UserLibrary reloaded;
+    EXPECT_EQ(reloaded.playCount(key), 1);
+    EXPECT_TRUE(UserLibrary::hasOnlineTrackData(key));
+    const QVariantMap meta = reloaded.onlineTrackMeta(key);
+    EXPECT_EQ(meta.value(QStringLiteral("title")).toString(), QStringLiteral("简单爱"));
+    EXPECT_EQ(meta.value(QStringLiteral("artist")).toString(), QStringLiteral("周杰伦"));
+    EXPECT_EQ(meta.value(QStringLiteral("pluginId")).toString(), QStringLiteral("netease-music"));
+    EXPECT_EQ(meta.value(QStringLiteral("id")).toString(), QStringLiteral("186119"));
+    EXPECT_DOUBLE_EQ(meta.value(QStringLiteral("duration")).toDouble(), 270.0);
+}
+
 } // namespace
 } // namespace opus::ui
