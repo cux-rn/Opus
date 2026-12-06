@@ -83,12 +83,14 @@ Item {
             onClicked: PlaybackController.previous()
         }
         Item {
+            id: playBtnWrap
             anchors.verticalCenter: parent.verticalCenter
             width: 42
             height: 42
             readonly property bool loading: PluginManager.onlineTrackResolving || PlaybackController.buffering
 
             Rectangle {
+                id: loadingRing
                 anchors.centerIn: parent
                 width: 38
                 height: 38
@@ -96,11 +98,11 @@ Item {
                 color: "transparent"
                 border.width: 2
                 border.color: Theme.color.accent
-                visible: parent.loading
+                visible: playBtnWrap.loading
                 opacity: 0.75
 
                 SequentialAnimation on opacity {
-                    running: parent.visible && !Motion.reduceMotion
+                    running: loadingRing.visible && !Motion.reduceMotion
                     loops: Animation.Infinite
                     NumberAnimation { from: 0.25; to: 0.9; duration: 650; easing.type: Easing.InOutSine }
                     NumberAnimation { from: 0.9; to: 0.25; duration: 650; easing.type: Easing.InOutSine }
@@ -361,7 +363,8 @@ Item {
                 && PluginManager.pluginSupportsCloudLike(cloudPluginId)
             readonly property bool isEphemeralPath: {
                 const p = PlaybackController.currentPath.replace(/\\/g, "/").toLowerCase();
-                return p.startsWith("http://") || p.startsWith("https://") || p.indexOf("/cache/streams/") >= 0;
+                return p.startsWith("http://") || p.startsWith("https://")
+                    || p.startsWith("online://") || p.indexOf("/cache/streams/") >= 0;
             }
             anchors.verticalCenter: parent.verticalCenter
             enabled: bar.active && (useCloudLike || !isEphemeralPath)
@@ -377,10 +380,17 @@ Item {
             }
         }
         IconButton {
-            readonly property bool inAnyPlaylist: bar.active && UserLibrary.revision >= 0
-                && UserLibrary.trackPlaylistCount(PlaybackController.currentPath) > 0
+            readonly property string canonicalPath: PluginManager.activeOnlineTrackKey !== ""
+                ? PluginManager.activeOnlineTrackKey
+                : PlaybackController.currentPath
+            readonly property bool canAddToPlaylist: bar.active
+                && (PluginManager.activeOnlineTrackKey !== ""
+                    || (!PlaybackController.currentPath.startsWith("http://")
+                        && !PlaybackController.currentPath.startsWith("https://")))
+            readonly property bool inAnyPlaylist: canAddToPlaylist && UserLibrary.revision >= 0
+                && UserLibrary.trackPlaylistCount(canonicalPath) > 0
             anchors.verticalCenter: parent.verticalCenter
-            enabled: bar.active
+            enabled: canAddToPlaylist
             iconName: "playlist"
             iconColor: inAnyPlaylist ? Theme.color.accent : Theme.color.labelSecondary
             highlighted: inAnyPlaylist

@@ -438,8 +438,12 @@ QVariantList buildSignalPath(const QString& formatText, bool hdcdActive, audio::
     }
     if (spatialActive) {
         QStringList parts;
-        if (spatial.vocalRemover) {
-            parts.append(QStringLiteral("Vocal Remover (Karaoke · 140 Hz Bass Keep)"));
+        const double vocalAmt = spatial.effectiveVocalReduction();
+        if (vocalAmt > 0.005) {
+            const int pct = static_cast<int>(std::llround(vocalAmt * 100.0));
+            parts.append(pct >= 99
+                             ? QStringLiteral("Vocal Remover (Karaoke · 140 Hz Bass Keep)")
+                             : QStringLiteral("Vocal Reduction %1% (140 Hz Bass Keep)").arg(pct));
         }
         if (spatial.nightDynamics == audio::NightDynamicsMode::Gentle) {
             parts.append(QStringLiteral("Night Dynamics (Gentle 2.5:1)"));
@@ -702,10 +706,13 @@ public:
 
     /// Loads a queue paused at `position` (used to restore the previous session on startup).
     void prepareQueue(std::vector<QueueItem> items, int start, double position, int generation) {
+        if (m_controller != nullptr && generation < m_controller->latestGeneration()) {
+            return; // Superseded by a newer skip/selection before opening audio.
+        }
         m_items = std::move(items);
         m_generation = generation;
         m_order.reset(static_cast<int>(m_items.size()));
-        m_order.setRepeat(m_repeat);
+        m_order.setRepeat(m_externalOnlineQueue ? audio::RepeatMode::Off : m_repeat);
         if (m_shuffle) {
             m_order.setShuffle(true, start, freshSeed());
         }
@@ -1861,7 +1868,14 @@ PlaybackController::PlaybackController(QObject* parent)
         m_swapChannels = settings.value(QStringLiteral("dsp/swapChannels"), false).toBool();
         m_stereoWidth =
             std::clamp(settings.value(QStringLiteral("dsp/stereoWidth"), 1.0).toDouble(), 0.0, 2.0);
-        m_vocalRemover = settings.value(QStringLiteral("dsp/vocalRemover"), false).toBool();
+        const bool savedVocalBool = settings.value(QStringLiteral("dsp/vocalRemover"), false).toBool();
+        m_vocalReduction = std::clamp(
+            settings.value(QStringLiteral("dsp/vocalReduction"), savedVocalBool ? 1.0 : 0.0).toDouble(),
+            0.0, 1.0);
+        if (m_vocalReduction < 0.02) {
+            m_vocalReduction = 0.0;
+        }
+        m_vocalRemover = m_vocalReduction > 0.0;
         m_nightDynamics = normalizeNightDynamicsName(
             settings.value(QStringLiteral("dsp/nightDynamics"), QStringLiteral("off")).toString());
         m_tubeWarmth = std::clamp(settings.value(QStringLiteral("dsp/tubeWarmth"), 0.0).toDouble(), 0.0, 1.0);
@@ -1987,7 +2001,8 @@ PlaybackController::PlaybackController(QObject* parent)
                                                  m_subsonicFilter,
                                                  m_tiltDb,
                                                  m_channelTrimDb,
-                                                 m_cdDeEmphasis};
+                                                 m_cdDeEmphasis,
+                                                 m_vocalReduction};
     const bool spectrumEnabled = m_spectrumEnabled;
     const bool shuffle = m_state.shuffle;
     const int repeat = m_state.repeat;
@@ -2062,6 +2077,7 @@ PlaybackController::~PlaybackController() {
     settings.setValue(QStringLiteral("dsp/swapChannels"), m_swapChannels);
     settings.setValue(QStringLiteral("dsp/stereoWidth"), m_stereoWidth);
     settings.setValue(QStringLiteral("dsp/vocalRemover"), m_vocalRemover);
+    settings.setValue(QStringLiteral("dsp/vocalReduction"), m_vocalReduction);
     settings.setValue(QStringLiteral("dsp/nightDynamics"), m_nightDynamics);
     settings.setValue(QStringLiteral("dsp/tubeWarmth"), m_tubeWarmth);
     settings.setValue(QStringLiteral("dsp/monoBassHz"), m_monoBassHz);
@@ -2183,7 +2199,38 @@ QString PlaybackController::videoPath() const {
     if (!custom.isEmpty()) {
         return custom;
     }
-    return !t->videoPath.isEmpty() ? t->videoPath : m_companionVideoPath;
+    if (!t->videoPath.isEmpty()) {
+        return t->videoPath;
+    }
+    if (!m_companionVideoPath.isEmpty()) {
+        return m_companionVideoPath;
+    }
+    if (!m_onlineMvPath.isEmpty() && !m_onlineMvTrackPath.isEmpty() && m_onlineMvTrackPath == t->path) {
+        return m_onlineMvPath;
+    }
+    return {};
+}
+
+void PlaybackController::setOnlineMvVideoPath(const QString& trackPath, const QString& videoFilePath) {
+    const QString cleanedTrack = trackPath.trimmed();
+    const QString cleanedVideo = videoFilePath.trimmed();
+    if (cleanedVideo.isEmpty() || cleanedTrack.isEmpty()) {
+        const bool had = !m_onlineMvPath.isEmpty();
+        m_onlineMvTrackPath.clear();
+        m_onlineMvPath.clear();
+        if (had) {
+            emit trackChanged();
+        }
+        return;
+    }
+    const Track* t = current();
+    if (t == nullptr || t->path != cleanedTrack) {
+        return;
+    }
+    m_onlineMvTrackPath = cleanedTrack;
+    m_onlineMvPath = cleanedVideo;
+    setVideoBackdropEnabled(true);
+    emit trackChanged();
 }
 
 int PlaybackController::videoOffsetMs() const {
@@ -3081,6 +3128,7 @@ bool PlaybackController::playTestSignal(const QString& kind) {
         break;
     }
 
+    clearOnlinePlaybackState(/*emitExternal=*/true);
     m_queue.clear();
     m_queue.push_back({filePath, title, tr("Opus Audio Lab"), QUrl(), QString(), false, 0.0, -1.0, QString(),
                        0, QString()});
@@ -3139,6 +3187,7 @@ int PlaybackController::startAutoMix(LibraryModel* library, const QString& curve
     }
 
     // Auto-Mix pairs naturally with beat-aware Smart Crossfade and linear playback of the planned curve.
+    clearOnlinePlaybackState(/*emitExternal=*/true);
     setSmartCrossfade(true);
     if (m_state.shuffle) {
         setShuffle(false);
@@ -3234,6 +3283,7 @@ int PlaybackController::startDiscoveryShuffle(LibraryModel* library, int maxTrac
         return 0;
     }
 
+    clearOnlinePlaybackState(/*emitExternal=*/true);
     setShuffle(false);
     m_queue.clear();
     m_queue.reserve(chosen.size());
@@ -3891,6 +3941,23 @@ void PlaybackController::setRepeatMode(int mode) {
     emit modesChanged();
 }
 
+void PlaybackController::clearOnlinePlaybackState(bool emitExternal) {
+    resetStreamOpenCancel();
+    m_deferredOnlineTrack = false;
+    m_deferredOnlineResolving = false;
+    m_deferredOnlinePosition = 0.0;
+    m_pendingSeekOnStreamReady = -1.0;
+    m_pendingSeekGeneration = -1;
+    m_buffering = false;
+    m_sourcePlatform.clear();
+    m_isOnlineStreamCached = false;
+    m_onlineMvTrackPath.clear();
+    m_onlineMvPath.clear();
+    if (emitExternal) {
+        emit externalPlaybackStarted(false);
+    }
+}
+
 void PlaybackController::playFromLibrary(LibraryModel* library, int row) {
     if (library == nullptr || row < 0 || row >= library->count()) {
         return;
@@ -3900,14 +3967,7 @@ void PlaybackController::playFromLibrary(LibraryModel* library, int row) {
         visible[static_cast<std::size_t>(row)].path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive)) {
         return;
     }
-    resetStreamOpenCancel();
-    m_deferredOnlineTrack = false;
-    m_deferredOnlinePosition = 0.0;
-    m_pendingSeekOnStreamReady = -1.0;
-    m_buffering = false;
-    m_sourcePlatform.clear();
-    m_isOnlineStreamCached = false;
-    emit externalPlaybackStarted(false);
+    clearOnlinePlaybackState(/*emitExternal=*/true);
     m_queue.clear();
     std::vector<PlaybackEngine::QueueItem> items;
     int mappedRow = -1;
@@ -3940,8 +4000,21 @@ void PlaybackController::playShuffledFromLibrary(LibraryModel* library) {
     if (library == nullptr || library->count() <= 0) {
         return;
     }
+    const std::vector<LibraryModel::Entry> visible = library->visibleEntries();
+    std::vector<int> localRows;
+    localRows.reserve(visible.size());
+    for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
+        if (!visible[static_cast<std::size_t>(i)].path.startsWith(QLatin1String("online://"),
+                                                                  Qt::CaseInsensitive)) {
+            localRows.push_back(i);
+        }
+    }
+    if (localRows.empty()) {
+        return;
+    }
     setShuffle(true);
-    const int row = static_cast<int>(QRandomGenerator::global()->bounded(library->count()));
+    const int row =
+        localRows[static_cast<std::size_t>(QRandomGenerator::global()->bounded(static_cast<int>(localRows.size())))];
     playFromLibrary(library, row);
 }
 
@@ -3949,7 +4022,20 @@ void PlaybackController::playRandomTrackFromLibrary(LibraryModel* library) {
     if (library == nullptr || library->count() <= 0) {
         return;
     }
-    const int row = static_cast<int>(QRandomGenerator::global()->bounded(library->count()));
+    const std::vector<LibraryModel::Entry> visible = library->visibleEntries();
+    std::vector<int> localRows;
+    localRows.reserve(visible.size());
+    for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
+        if (!visible[static_cast<std::size_t>(i)].path.startsWith(QLatin1String("online://"),
+                                                                  Qt::CaseInsensitive)) {
+            localRows.push_back(i);
+        }
+    }
+    if (localRows.empty()) {
+        return;
+    }
+    const int row =
+        localRows[static_cast<std::size_t>(QRandomGenerator::global()->bounded(static_cast<int>(localRows.size())))];
     playFromLibrary(library, row);
 }
 
@@ -3971,7 +4057,10 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
         return;
     }
     m_deferredOnlineTrack = false;
+    m_deferredOnlineResolving = false;
     m_deferredOnlinePosition = 0.0;
+    m_onlineMvTrackPath.clear();
+    m_onlineMvPath.clear();
     if (!isPluginManaged) {
         emit externalPlaybackStarted(false);
     }
@@ -4070,6 +4159,9 @@ void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const
         return;
     }
     m_deferredOnlineTrack = false;
+    m_deferredOnlineResolving = false;
+    m_onlineMvTrackPath.clear();
+    m_onlineMvPath.clear();
     m_deferredOnlinePosition = 0.0;
     m_pendingSeekOnStreamReady = -1.0;
     const QString normTarget = QDir::fromNativeSeparators(cleaned).toCaseFolded();
@@ -4182,11 +4274,19 @@ void PlaybackController::prepareDeferredOnlineTrack(const QString& trackKey, con
     const int generation = ++m_generation;
     m_pendingLocalSteps.store(0, std::memory_order_release);
     resetStreamOpenCancel();
+    const bool prevShuffle = m_state.shuffle;
+    const int prevRepeat = m_state.repeat;
     m_deferredOnlineTrack = true;
+    m_deferredOnlineResolving = false;
     m_deferredOnlinePosition = safePos;
     m_pendingSeekOnStreamReady = -1.0;
+    m_pendingSeekGeneration = -1;
+    m_onlineMvTrackPath.clear();
+    m_onlineMvPath.clear();
     m_sessionRestored = true;
     m_state = State{};
+    m_state.shuffle = prevShuffle;
+    m_state.repeat = prevRepeat;
     m_state.generation = generation;
     m_state.index = 0;
     m_state.position = safePos;
@@ -4361,11 +4461,7 @@ int PlaybackController::playDroppedUrls(const QList<QUrl>& urls, LibraryModel* l
         return count;
     }
 
-    resetStreamOpenCancel();
-    m_buffering = false;
-    m_sourcePlatform.clear();
-    m_isOnlineStreamCached = false;
-    emit externalPlaybackStarted(false);
+    clearOnlinePlaybackState(/*emitExternal=*/true);
     m_queue = std::move(tracks);
     const int generation = ++m_generation;
     QMetaObject::invokeMethod(
@@ -4385,6 +4481,7 @@ void PlaybackController::playLibraryEntry(LibraryModel* library, int entryIndex)
     if (entryIndex < 0 || entryIndex >= static_cast<int>(all.size())) {
         return;
     }
+    clearOnlinePlaybackState(/*emitExternal=*/true);
     m_queue.clear();
     std::vector<PlaybackEngine::QueueItem> items;
     items.reserve(all.size());
@@ -4438,6 +4535,7 @@ void PlaybackController::playGroup(LibraryModel* library, const QString& kind, c
             return ta < tb;
         });
     }
+    clearOnlinePlaybackState(/*emitExternal=*/true);
     m_queue.clear();
     std::vector<PlaybackEngine::QueueItem> items;
     items.reserve(matched.size());
@@ -4465,7 +4563,8 @@ void PlaybackController::enqueueFromLibrary(LibraryModel* library, int row) {
         return;
     }
     const std::vector<LibraryModel::Entry> visible = library->visibleEntries();
-    if (row >= static_cast<int>(visible.size())) {
+    if (row >= static_cast<int>(visible.size()) ||
+        visible[static_cast<std::size_t>(row)].path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive)) {
         return;
     }
     const LibraryModel::Entry& entry = visible[static_cast<std::size_t>(row)];
@@ -4485,27 +4584,49 @@ int PlaybackController::enqueueAllFromLibrary(LibraryModel* library) {
     if (visible.empty()) {
         return 0;
     }
+    int firstLocalRow = -1;
+    for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
+        if (!visible[static_cast<std::size_t>(i)].path.startsWith(QLatin1String("online://"),
+                                                                  Qt::CaseInsensitive)) {
+            firstLocalRow = i;
+            break;
+        }
+    }
+    if (firstLocalRow < 0) {
+        return 0;
+    }
     if (!hasTrack()) {
-        playFromLibrary(library, 0);
-        return static_cast<int>(visible.size());
+        playFromLibrary(library, firstLocalRow);
+        int localCount = 0;
+        for (const auto& e : visible) {
+            if (!e.path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive)) {
+                ++localCount;
+            }
+        }
+        return localCount;
     }
     constexpr std::size_t kMaxBatchEnqueue = 500;
-    const std::size_t limit = std::min(visible.size(), kMaxBatchEnqueue);
     std::vector<PlaybackEngine::QueueItem> items;
-    items.reserve(limit);
-    m_queue.reserve(m_queue.size() + limit);
-    for (std::size_t i = 0; i < limit; ++i) {
+    items.reserve(std::min(visible.size(), kMaxBatchEnqueue));
+    for (std::size_t i = 0; i < visible.size() && items.size() < kMaxBatchEnqueue; ++i) {
         const LibraryModel::Entry& entry = visible[i];
+        if (entry.path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive)) {
+            continue;
+        }
         m_queue.push_back({entry.path, entry.title, entry.artist, LibraryModel::artworkUrl(entry),
                            entry.artwork, entry.embeddedArtwork, entry.cueStart, entry.cueEnd,
                            entry.videoPath, entry.videoOffsetMs, entry.storyboardPath, entry.duration,
                            entry.previewTimeMs});
         items.push_back({entry.path, entry.cueStart, entry.cueEnd, entry.album, entry.bpm, entry.duration});
     }
+    if (items.empty()) {
+        return 0;
+    }
+    const int added = static_cast<int>(items.size());
     QMetaObject::invokeMethod(
         m_engine, [e = m_engine, items = std::move(items)]() mutable { e->appendTracks(std::move(items)); },
         Qt::QueuedConnection);
-    return static_cast<int>(limit);
+    return added;
 }
 
 void PlaybackController::playNextFromLibrary(LibraryModel* library, int row) {
@@ -4517,7 +4638,8 @@ void PlaybackController::playNextFromLibrary(LibraryModel* library, int row) {
         return;
     }
     const std::vector<LibraryModel::Entry> visible = library->visibleEntries();
-    if (row >= static_cast<int>(visible.size())) {
+    if (row >= static_cast<int>(visible.size()) ||
+        visible[static_cast<std::size_t>(row)].path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive)) {
         return;
     }
     const LibraryModel::Entry& entry = visible[static_cast<std::size_t>(row)];
@@ -4687,9 +4809,11 @@ void PlaybackController::clearManualBeatGrid() {
 
 void PlaybackController::togglePlay() {
     if (m_deferredOnlineTrack) {
-        const double resumePos = m_deferredOnlinePosition;
-        m_deferredOnlineTrack = false;
-        emit deferredOnlinePlayRequested(resumePos);
+        if (m_deferredOnlineResolving) {
+            return;
+        }
+        m_deferredOnlineResolving = true;
+        emit deferredOnlinePlayRequested(m_deferredOnlinePosition);
         return;
     }
     QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->togglePlay(); }, Qt::QueuedConnection);
@@ -4710,10 +4834,15 @@ void PlaybackController::stopIfPlayingPath(const QString& path) {
     if (!matched) {
         return;
     }
+    const bool prevShuffle = m_state.shuffle;
+    const int prevRepeat = m_state.repeat;
     ++m_generation;
     m_queue.clear();
     m_onlineQueueActive = false;
+    clearOnlinePlaybackState(/*emitExternal=*/true);
     m_state = State{};
+    m_state.shuffle = prevShuffle;
+    m_state.repeat = prevRepeat;
     m_state.generation = m_generation;
     m_trackWaveform.clear();
     QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->stopAndClear(); }, Qt::BlockingQueuedConnection);
@@ -4759,6 +4888,9 @@ void PlaybackController::seek(double seconds) {
         m_state.position = clamped;
         emit positionChanged();
         return;
+    }
+    if (m_pendingSeekOnStreamReady > 0.5 && m_pendingSeekGeneration == m_generation) {
+        m_pendingSeekOnStreamReady = clamped;
     }
     const std::uint64_t seq = ++m_pendingSeekSeq;
     m_state.position = clamped; // the bar & lyrics follow immediately without waiting on engine round-trip
@@ -4837,9 +4969,19 @@ void PlaybackController::setStereoWidth(double width) {
 }
 
 void PlaybackController::setVocalRemover(bool enabled) {
-    if (enabled == m_vocalRemover) {
+    setVocalReduction(enabled ? 1.0 : 0.0);
+}
+
+void PlaybackController::setVocalReduction(double amount) {
+    amount = std::round(std::clamp(amount, 0.0, 1.0) * 100.0) / 100.0;
+    if (amount < 0.02) {
+        amount = 0.0; // clean zero bypass detent
+    }
+    const bool enabled = amount > 0.0;
+    if (amount == m_vocalReduction && enabled == m_vocalRemover) {
         return;
     }
+    m_vocalReduction = amount;
     m_vocalRemover = enabled;
     pushSpatialToEngine();
     emit spatialChanged();
@@ -5056,7 +5198,8 @@ void PlaybackController::pushSpatialToEngine() {
                                           m_subsonicFilter,
                                           m_tiltDb,
                                           m_channelTrimDb,
-                                          m_cdDeEmphasis};
+                                          m_cdDeEmphasis,
+                                          m_vocalReduction};
     QMetaObject::invokeMethod(
         m_engine, [e = m_engine, settings] { e->setSpatial(settings); }, Qt::QueuedConnection);
 }
@@ -5284,7 +5427,8 @@ void PlaybackController::exportCurrentClipToWav(const QUrl& outputUrl) {
                                           m_subsonicFilter,
                                           m_tiltDb,
                                           m_channelTrimDb,
-                                          m_cdDeEmphasis};
+                                          m_cdDeEmphasis,
+                                          m_vocalReduction};
 
     m_exportingClip = true;
     m_clipExportStatus = tr("Rendering 24-bit WAV…");
@@ -6196,7 +6340,8 @@ void PlaybackController::apply(const State& state) {
     if (state.queueEnded) {
         emit queueEnded();
     }
-    if (newErrorArrived && audio::Decoder::isStreamUrl(currentPath().toStdString())) {
+    if (newErrorArrived &&
+        (audio::Decoder::isStreamUrl(currentPath().toStdString()) || m_isOnlineStreamCached)) {
         emit streamOpenFailed(currentPath(), state.error);
     }
     if (m_spectrumEnabled && !state.spectrum.empty()) {
@@ -6381,7 +6526,8 @@ void PlaybackController::restoreAbxAudioState() {
                                              m_subsonicFilter,
                                              m_tiltDb,
                                              m_channelTrimDb,
-                                             m_cdDeEmphasis};
+                                             m_cdDeEmphasis,
+                                             m_vocalReduction};
     const audio::ConvolverSettings convSnap{m_convolverEnabled,
                                             m_convolverIrPath.isEmpty()
                                                 ? std::filesystem::path()

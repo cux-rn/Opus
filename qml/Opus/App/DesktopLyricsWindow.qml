@@ -5,23 +5,45 @@ import QtQuick.Effects
 import Opus.Design
 
 /// Always-on-top, frameless translucent desktop floating lyrics bar synced to LyricsModel &
-/// PlaybackController. Renders razor-crisp typography with soft optical shadow (no jagged 1px
-/// outline), smooth line-switch glide, auto-fitting karaoke word sweep, clean Romaji / translation /
-/// next-line preview hierarchy, and a frosted hover transport capsule. Lock enables native Windows
-/// WS_EX_TRANSPARENT click-through so it never intercepts clicks over games or other apps.
+/// PlaybackController. Features dual-layer outgoing/incoming fluid crossfade transitions,
+/// staggered translation entrance, micro-lift karaoke word sweep with accent glow, breathing
+/// wave interlude dots, and a frosted hover capsule that never jerks the lyric baseline.
 Window {
     id: win
 
     property real smoothPosition: PlaybackController.position
     property bool fontSizeToastVisible: false
-    property real lineReveal: 1.0
-    property real lineSlideY: 0.0
+
+    // Incoming active line motion state
+    property real inOpacity: 1.0
+    property real inSlideY: 0.0
+    property real inScale: 1.0
+    property real subOpacity: 1.0
+    property real subSlideY: 0.0
+
+    // Outgoing ghost line snapshot for smooth crossfade-out while the new line glides in
+    property string outPrimaryText: ""
+    property string outPrimaryFont: Theme.fontFamily
+    property string outSubText: ""
+    property string outSubFont: Theme.fontFamily
+    property bool outSubIsNext: false
+    property string outRomajiText: ""
+    property real outOpacity: 0.0
+    property real outSlideY: 0.0
+    property real outScale: 1.0
+    property int lastCommittedIndex: -999
+    property string lastCommittedPrimary: ""
+    property string lastCommittedPrimaryFont: Theme.fontFamily
+    property string lastCommittedSub: ""
+    property string lastCommittedSubFont: Theme.fontFamily
+    property bool lastCommittedSubIsNext: false
+    property string lastCommittedRomaji: ""
 
     readonly property real lyricPosition: win.smoothPosition + LyricsModel.offsetMs / 1000.0
     readonly property int activeIndex: LyricsModel.hasLyrics && LyricsModel.synced && LyricsModel.count > 0
         ? LyricsModel.lineIndexAt(win.smoothPosition) : -1
 
-    // Drive desktop karaoke sweep and line changes at native display refresh rate (60-240 Hz).
+    // Drive desktop karaoke sweep, interlude breathing, and line changes at native display refresh rate.
     FrameAnimation {
         id: desktopLyricClock
         running: win.visible && PlaybackController.playing && LyricsModel.hasLyrics && LyricsModel.synced
@@ -41,47 +63,9 @@ Window {
         }
         function onTrackChanged(): void {
             win.smoothPosition = PlaybackController.position;
-        }
-    }
-
-    onActiveIndexChanged: {
-        if (!win.visible || Motion.reduceMotion) {
-            win.lineReveal = 1.0;
-            win.lineSlideY = 0.0;
-            return;
-        }
-        lineTransitionAnim.restart();
-    }
-
-    readonly property real activeLineDurSec: {
-        const s0 = activeLine.startSeconds ? Number(activeLine.startSeconds) : 0.0;
-        let s1 = activeLine.endSeconds ? Number(activeLine.endSeconds) : 0.0;
-        if (s1 <= s0 + 0.05 && nextLine.startSeconds)
-            s1 = Number(nextLine.startSeconds);
-        const raw = s1 > s0 + 0.05 ? (s1 - s0) : 3.0;
-        return Math.max(0.2, raw / Math.max(0.25, PlaybackController.speed));
-    }
-    readonly property bool rapidLinePace: activeLineDurSec < 0.65
-
-    ParallelAnimation {
-        id: lineTransitionAnim
-        NumberAnimation {
-            target: win
-            property: "lineReveal"
-            from: win.rapidLinePace ? 0.65 : 0.45
-            to: 1.0
-            duration: win.rapidLinePace ? 100 : Motion.durationShort
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Motion.easeStandard
-        }
-        NumberAnimation {
-            target: win
-            property: "lineSlideY"
-            from: win.rapidLinePace ? 3.5 : 6.0
-            to: 0.0
-            duration: win.rapidLinePace ? 100 : Motion.durationShort
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Motion.easeStandard
+            win.lastCommittedIndex = -999;
+            win.outOpacity = 0.0;
+            win.outPrimaryText = "";
         }
     }
 
@@ -132,13 +116,162 @@ Window {
             return nextLine.textFont;
         return Fonts.familyFor(subText);
     }
+    readonly property real activeLineStartSec: activeLine.startSeconds ? Number(activeLine.startSeconds) : 0.0
+    readonly property real activeLineDurSec: {
+        const s0 = activeLineStartSec;
+        let s1 = activeLine.endSeconds ? Number(activeLine.endSeconds) : 0.0;
+        if (s1 <= s0 + 0.05 && nextLine.startSeconds)
+            s1 = Number(nextLine.startSeconds);
+        const raw = s1 > s0 + 0.05 ? (s1 - s0) : 3.0;
+        return Math.max(0.2, raw / Math.max(0.25, PlaybackController.speed));
+    }
+    readonly property real activeLineProgress: {
+        if (!LyricsModel.hasLyrics || !LyricsModel.synced || activeIndex < 0)
+            return 0.0;
+        const s0 = activeLineStartSec;
+        let s1 = activeLine.endSeconds ? Number(activeLine.endSeconds) : 0.0;
+        if (s1 <= s0 + 0.05 && nextLine.startSeconds)
+            s1 = Number(nextLine.startSeconds);
+        const span = Math.max(0.25, s1 > s0 + 0.05 ? (s1 - s0) : 3.0);
+        return Math.max(0.0, Math.min(1.0, (win.lyricPosition - s0) / span));
+    }
+    readonly property bool rapidLinePace: activeLineDurSec < 0.65
+
+    onActiveIndexChanged: {
+        const prevIdx = win.lastCommittedIndex;
+        const prevPrimary = win.lastCommittedPrimary;
+        const prevPrimaryFont = win.lastCommittedPrimaryFont;
+        const prevSub = win.lastCommittedSub;
+        const prevSubFont = win.lastCommittedSubFont;
+        const prevSubIsNext = win.lastCommittedSubIsNext;
+        const prevRomaji = win.lastCommittedRomaji;
+
+        win.lastCommittedIndex = win.activeIndex;
+        win.lastCommittedPrimary = win.isInterlude ? "" : win.primaryText;
+        win.lastCommittedPrimaryFont = win.primaryFont;
+        win.lastCommittedSub = win.isInterlude ? "" : win.subText;
+        win.lastCommittedSubFont = win.subFont;
+        win.lastCommittedSubIsNext = win.subIsNextPreview;
+        win.lastCommittedRomaji = win.romajiText;
+
+        if (!win.visible || Motion.reduceMotion) {
+            lineTransitionAnim.stop();
+            win.outOpacity = 0.0;
+            win.inOpacity = 1.0;
+            win.inSlideY = 0.0;
+            win.inScale = 1.0;
+            win.subOpacity = 1.0;
+            win.subSlideY = 0.0;
+            return;
+        }
+
+        if (prevIdx !== -999 && prevPrimary !== "") {
+            win.outPrimaryText = prevPrimary;
+            win.outPrimaryFont = prevPrimaryFont;
+            win.outSubText = prevSub;
+            win.outSubFont = prevSubFont;
+            win.outSubIsNext = prevSubIsNext;
+            win.outRomajiText = prevRomaji;
+        } else {
+            win.outPrimaryText = "";
+        }
+        lineTransitionAnim.restart();
+    }
+
+    ParallelAnimation {
+        id: lineTransitionAnim
+
+        // Outgoing ghost floats upward and dissolves smoothly
+        ParallelAnimation {
+            NumberAnimation {
+                target: win
+                property: "outOpacity"
+                from: win.outPrimaryText !== "" ? 0.90 : 0.0
+                to: 0.0
+                duration: win.rapidLinePace ? 120 : 250
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: win
+                property: "outSlideY"
+                from: 0.0
+                to: win.rapidLinePace ? -10.0 : -18.0
+                duration: win.rapidLinePace ? 120 : 260
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: win
+                property: "outScale"
+                from: 1.0
+                to: 0.96
+                duration: win.rapidLinePace ? 120 : 260
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        // Incoming active line rises gracefully with silky cubic deceleration
+        NumberAnimation {
+            target: win
+            property: "inOpacity"
+            from: 0.0
+            to: 1.0
+            duration: win.rapidLinePace ? 140 : 320
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+        }
+        NumberAnimation {
+            target: win
+            property: "inSlideY"
+            from: win.rapidLinePace ? 10.0 : 18.0
+            to: 0.0
+            duration: win.rapidLinePace ? 140 : 360
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+        }
+        NumberAnimation {
+            target: win
+            property: "inScale"
+            from: 0.968
+            to: 1.0
+            duration: win.rapidLinePace ? 140 : 360
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+        }
+
+        // Staggered translation / sub-line glide (arrives 45 ms after primary for layered depth)
+        SequentialAnimation {
+            PropertyAction { target: win; property: "subOpacity"; value: 0.0 }
+            PropertyAction { target: win; property: "subSlideY"; value: win.rapidLinePace ? 6.0 : 12.0 }
+            PauseAnimation { duration: win.rapidLinePace ? 15 : 45 }
+            ParallelAnimation {
+                NumberAnimation {
+                    target: win
+                    property: "subOpacity"
+                    from: 0.0
+                    to: 1.0
+                    duration: win.rapidLinePace ? 120 : 290
+                    easing.type: Easing.OutCubic
+                }
+                NumberAnimation {
+                    target: win
+                    property: "subSlideY"
+                    from: win.rapidLinePace ? 6.0 : 12.0
+                    to: 0.0
+                    duration: win.rapidLinePace ? 120 : 320
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                }
+            }
+        }
+    }
+
     readonly property color accentTint: PlaybackController.hasCoverAccent
-        ? Qt.lighter(PlaybackController.coverAccent, 1.18) : Theme.darkPalette.accent
+        ? Qt.lighter(PlaybackController.coverAccent, 1.20) : Theme.darkPalette.accent
     readonly property bool controlsShown: !AppSettings.desktopLyricsLocked && hoverHandler.hovered
 
-    readonly property int baseWinHeight: Math.max(148, Math.round(AppSettings.desktopLyricsFontSize * 3.85 + (romajiText !== "" ? 28 : 0) + 52))
+    readonly property int baseWinHeight: Math.max(164, Math.round(AppSettings.desktopLyricsFontSize * 3.95 + (romajiText !== "" ? 28 : 0) + 64))
     width: Math.min(1040, Math.max(520, (Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920) - 48))
-    height: Math.max(baseWinHeight, lyricStack.implicitHeight + 64)
+    height: Math.max(baseWinHeight, lyricStack.implicitHeight + 84)
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     transientParent: null
     color: "transparent"
@@ -146,20 +279,7 @@ Window {
     title: qsTr("Desktop Lyrics")
 
     function isPointOnAnyScreen(px: real, py: real): bool {
-        const screens = Qt.application.screens;
-        if (screens && screens.length > 0) {
-            for (let i = 0; i < screens.length; ++i) {
-                const s = screens[i];
-                if (px >= s.virtualX - 240 && px < s.virtualX + s.width - 80
-                    && py >= s.virtualY - 24 && py < s.virtualY + s.height - 40) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        const availW = Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920;
-        const availH = Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 1080;
-        return px >= 0 && py >= 0 && px < availW - 80 && py < availH - 40;
+        return AppSettings.isPointOnAnyScreen(Math.round(px + 120), Math.round(py + 24));
     }
 
     function snapBottomCenter() {
@@ -195,6 +315,13 @@ Window {
         AppSettings.registerWindowFramePacer(win);
         AppSettings.detachFloatingWindow(win);
         AppSettings.setWindowClickThrough(win, AppSettings.desktopLyricsLocked);
+        win.lastCommittedIndex = win.activeIndex;
+        win.lastCommittedPrimary = win.isInterlude ? "" : win.primaryText;
+        win.lastCommittedPrimaryFont = win.primaryFont;
+        win.lastCommittedSub = win.isInterlude ? "" : win.subText;
+        win.lastCommittedSubFont = win.subFont;
+        win.lastCommittedSubIsNext = win.subIsNextPreview;
+        win.lastCommittedRomaji = win.romajiText;
     }
 
     onVisibleChanged: {
@@ -255,15 +382,32 @@ Window {
             anchors.fill: parent
             radius: Theme.radius.r20
             gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(18 / 255, 20 / 255, 28 / 255, 0.88) }
-                GradientStop { position: 1.0; color: Qt.rgba(12 / 255, 13 / 255, 20 / 255, 0.82) }
+                GradientStop { position: 0.0; color: Qt.rgba(16 / 255, 18 / 255, 26 / 255, 0.86) }
+                GradientStop { position: 1.0; color: Qt.rgba(10 / 255, 12 / 255, 18 / 255, 0.80) }
             }
             border.width: 1
-            border.color: Qt.rgba(win.accentTint.r, win.accentTint.g, win.accentTint.b, 0.34)
+            border.color: Qt.rgba(win.accentTint.r, win.accentTint.g, win.accentTint.b, 0.36)
             opacity: win.controlsShown ? 1.0 : 0.0
+            scale: win.controlsShown ? 1.0 : 0.985
 
             Behavior on opacity {
-                NumberAnimation { duration: Motion.durationShort; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+                NumberAnimation { duration: Motion.reduceMotion ? 0 : 200; easing.type: Easing.OutCubic }
+            }
+            Behavior on scale {
+                NumberAnimation { duration: Motion.reduceMotion ? 0 : 220; easing.type: Easing.OutCubic }
+            }
+
+            // Subtle ambient cover tint wash across top edge
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 44
+                radius: Theme.radius.r20
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Qt.rgba(win.accentTint.r, win.accentTint.g, win.accentTint.b, 0.14) }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
             }
 
             // Subtle top specular highlight hairline
@@ -274,7 +418,7 @@ Window {
                 anchors.leftMargin: Theme.radius.r20
                 anchors.rightMargin: Theme.radius.r20
                 height: 1
-                color: Qt.rgba(1, 1, 1, 0.14)
+                color: Qt.rgba(1, 1, 1, 0.16)
             }
         }
 
@@ -286,7 +430,7 @@ Window {
             onPressed: win.startSystemMove()
         }
 
-        // Hover toolbar: mini cover + song caption on left, transport + font + center + lock + close on right.
+        // Hover toolbar: glides gently into the reserved top slot without moving the lyrics below.
         Item {
             id: toolbar
             anchors.top: parent.top
@@ -298,9 +442,15 @@ Window {
             height: 30
             opacity: win.controlsShown ? 1.0 : 0.0
             visible: opacity > 0.01
+            transform: Translate {
+                y: win.controlsShown ? 0 : -6
+                Behavior on y {
+                    NumberAnimation { duration: Motion.reduceMotion ? 0 : 200; easing.type: Easing.OutCubic }
+                }
+            }
 
             Behavior on opacity {
-                NumberAnimation { duration: Motion.durationShort; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+                NumberAnimation { duration: Motion.reduceMotion ? 0 : 180; easing.type: Easing.OutCubic }
             }
 
             Row {
@@ -330,6 +480,7 @@ Window {
                     family: PlaybackController.hasTrack ? PlaybackController.titleFont : ""
                     textStyle: Theme.typography.captionStrong
                     color: Theme.darkPalette.labelSecondary
+                    elide: Text.ElideRight
                 }
             }
 
@@ -340,6 +491,7 @@ Window {
                 spacing: Theme.spacing.s2
 
                 IconButton {
+                    anchors.verticalCenter: parent.verticalCenter
                     width: 28
                     height: 28
                     iconSize: 15
@@ -351,6 +503,7 @@ Window {
                     onClicked: PlaybackController.previous()
                 }
                 IconButton {
+                    anchors.verticalCenter: parent.verticalCenter
                     width: 28
                     height: 28
                     iconSize: 16
@@ -362,6 +515,7 @@ Window {
                     onClicked: PlaybackController.togglePlay()
                 }
                 IconButton {
+                    anchors.verticalCenter: parent.verticalCenter
                     width: 28
                     height: 28
                     iconSize: 15
@@ -440,6 +594,7 @@ Window {
                 }
 
                 IconButton {
+                    anchors.verticalCenter: parent.verticalCenter
                     width: 28
                     height: 28
                     iconSize: 15
@@ -450,6 +605,7 @@ Window {
                     onClicked: AppSettings.desktopLyricsLocked = true
                 }
                 IconButton {
+                    anchors.verticalCenter: parent.verticalCenter
                     width: 28
                     height: 28
                     iconSize: 15
@@ -491,29 +647,108 @@ Window {
             }
         }
 
-        // Centered lyric display with soft optical shadow (clean over both white & dark desktops)
+        // Rock-steady centered lyric stage (reserved top clearance so hovering toolbar never jerks lyrics)
         Item {
             id: lyricStage
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: Theme.spacing.s24
             anchors.rightMargin: Theme.spacing.s24
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: win.controlsShown ? Theme.spacing.s12 : 0
-            height: lyricStack.implicitHeight + 24
+            anchors.top: toolbar.bottom
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 2
+            anchors.bottomMargin: Theme.spacing.s8
 
-            Behavior on anchors.verticalCenterOffset {
-                NumberAnimation { duration: Motion.durationShort; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            // Outgoing ghost lyric layer: floats upward & fades smoothly while the next line arrives
+            Column {
+                id: outgoingStack
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacing.s4
+                visible: win.outOpacity > 0.01 && win.outPrimaryText !== ""
+                opacity: win.outOpacity
+                scale: win.outScale
+                transformOrigin: Item.Center
+                transform: Translate { y: win.outSlideY }
+
+                layer.enabled: visible
+                layer.smooth: true
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    shadowColor: Qt.rgba(0, 0, 0, 0.82)
+                    shadowBlur: 0.45
+                    shadowHorizontalOffset: 0
+                    shadowVerticalOffset: 2
+                    shadowScale: 1.0
+                }
+
+                Text {
+                    width: parent.width
+                    visible: win.outRomajiText.length > 0
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    text: win.outRomajiText
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.max(12, Math.round(AppSettings.desktopLyricsFontSize * 0.46))
+                    font.weight: Font.Medium
+                    font.letterSpacing: 0.4
+                    textFormat: Text.PlainText
+                    color: Qt.rgba(0.92, 0.95, 1.0, 0.78)
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.max(15, Math.round(AppSettings.desktopLyricsFontSize * 0.62))
+                    text: win.outPrimaryText
+                    font.family: win.outPrimaryFont
+                    font.pixelSize: AppSettings.desktopLyricsFontSize
+                    font.weight: Font.Bold
+                    font.letterSpacing: -0.3
+                    lineHeight: 1.18
+                    textFormat: Text.PlainText
+                    color: "#FFFFFF"
+                }
+
+                Text {
+                    width: parent.width
+                    visible: win.outSubText.length > 0
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 12
+                    text: win.outSubText
+                    font.family: win.outSubFont
+                    font.pixelSize: Math.max(13, Math.round(AppSettings.desktopLyricsFontSize * (win.outSubIsNext ? 0.56 : 0.60)))
+                    font.weight: Font.Medium
+                    lineHeight: 1.2
+                    textFormat: Text.PlainText
+                    color: win.outSubIsNext
+                        ? Qt.rgba(0.88, 0.92, 1.0, 0.52)
+                        : Qt.rgba(1.0, 1.0, 1.0, 0.80)
+                }
             }
 
+            // Active incoming lyric layer with soft optical shadow
             Column {
                 id: lyricStack
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.spacing.s4
-                opacity: win.lineReveal
-                transform: Translate { y: win.lineSlideY }
+                opacity: win.inOpacity
+                scale: win.inScale
+                transformOrigin: Item.Center
+                transform: Translate { y: win.inSlideY }
 
                 // Soft multi-pass optical drop shadow instead of jagged 1px Text.Outline
                 layer.enabled: true
@@ -527,7 +762,7 @@ Window {
                     shadowScale: 1.0
                 }
 
-                // Interlude breathing dots
+                // Organic breathing-wave interlude capsules
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: win.isInterlude
@@ -537,18 +772,22 @@ Window {
                         model: 3
 
                         delegate: Rectangle {
+                            id: interludeDot
                             required property int index
                             readonly property real startS: win.activeLine.startSeconds ? win.activeLine.startSeconds : 0
                             readonly property real endS: win.activeLine.endSeconds ? win.activeLine.endSeconds : 1
                             readonly property real progress: Math.max(0.0, Math.min(1.0, (win.lyricPosition - startS) / Math.max(0.1, endS - startS)))
                             readonly property real dotWeight: Math.max(0.0, Math.min(1.0, progress * 3 - index))
+                            readonly property real wave: Motion.reduceMotion ? 0.5
+                                : (0.5 + 0.5 * Math.sin(win.smoothPosition * 3.1 - index * 0.95))
 
-                            width: 10
+                            width: 10 + 4 * wave * (0.4 + 0.6 * dotWeight)
                             height: 10
                             radius: 5
-                            color: dotWeight > 0.5 ? win.accentTint : "#FFFFFF"
-                            opacity: 0.32 + 0.68 * dotWeight
-                            scale: 0.85 + 0.25 * dotWeight
+                            color: Qt.tint("#FFFFFF", Qt.rgba(win.accentTint.r, win.accentTint.g, win.accentTint.b, dotWeight * 0.85))
+                            opacity: 0.34 + 0.48 * dotWeight + 0.18 * wave
+                            scale: 0.88 + 0.20 * dotWeight + 0.08 * wave
+                            transform: Translate { y: Motion.reduceMotion ? 0 : (-2.5 * interludeDot.wave) }
                         }
                     }
                 }
@@ -567,13 +806,13 @@ Window {
                     font.weight: Font.Medium
                     font.letterSpacing: 0.4
                     textFormat: Text.PlainText
-                    color: Qt.rgba(0.92, 0.95, 1.0, 0.84)
+                    color: Qt.rgba(0.92, 0.95, 1.0, 0.86)
                 }
 
-                // Per-word karaoke sweep line (auto-scales down smoothly so long lines never clip!)
+                // Per-word karaoke sweep line with micro-lift + subtle accent glow
                 Item {
                     width: parent.width
-                    height: Math.round(karaokeRow.implicitHeight * karaokeRow.scale)
+                    height: Math.round(karaokeRow.implicitHeight * karaokeRow.scale) + 6
                     visible: win.hasWords
 
                     Row {
@@ -599,9 +838,13 @@ Window {
                                         return Math.min(1.0, (win.lyricPosition - startS) / (endS - startS));
                                     return 1.0;
                                 }
+                                readonly property real activeArc: Motion.reduceMotion ? 0.0 : Math.sin(sweep * Math.PI)
 
                                 width: baseWord.implicitWidth
                                 height: baseWord.implicitHeight
+                                scale: 1.0 + 0.032 * activeArc
+                                transformOrigin: Item.Bottom
+                                transform: Translate { y: -2.2 * kWord.activeArc }
 
                                 Text {
                                     id: baseWord
@@ -611,7 +854,7 @@ Window {
                                     font.weight: Font.Bold
                                     font.letterSpacing: -0.3
                                     textFormat: Text.PlainText
-                                    color: Qt.rgba(1, 1, 1, 0.56)
+                                    color: Qt.rgba(1, 1, 1, 0.50)
                                 }
 
                                 Item {
@@ -626,7 +869,9 @@ Window {
                                         font.weight: Font.Bold
                                         font.letterSpacing: -0.3
                                         textFormat: Text.PlainText
-                                        color: "#FFFFFF"
+                                        color: kWord.activeArc > 0.12
+                                            ? Qt.tint("#FFFFFF", Qt.rgba(win.accentTint.r, win.accentTint.g, win.accentTint.b, 0.28 * kWord.activeArc))
+                                            : "#FFFFFF"
                                     }
                                 }
                             }
@@ -654,10 +899,12 @@ Window {
                     color: "#FFFFFF"
                 }
 
-                // Translation line OR subtle dual-line next-lyric preview
+                // Translation line OR subtle dual-line next-lyric preview (staggered entrance)
                 Text {
                     width: parent.width
                     visible: !win.isInterlude && win.subText.length > 0
+                    opacity: win.subOpacity
+                    transform: Translate { y: win.subSlideY }
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
@@ -671,8 +918,33 @@ Window {
                     lineHeight: 1.2
                     textFormat: Text.PlainText
                     color: win.subIsNextPreview
-                        ? Qt.rgba(0.88, 0.92, 1.0, 0.56)
-                        : Qt.rgba(1.0, 1.0, 1.0, 0.86)
+                        ? Qt.rgba(0.88, 0.92, 1.0, 0.58)
+                        : Qt.rgba(1.0, 1.0, 1.0, 0.88)
+                }
+
+                // Ultra-subtle synced line progress breath bar (gives standard LRC lines a live pulse)
+                Item {
+                    visible: !win.isInterlude && !win.hasWords && LyricsModel.hasLyrics && LyricsModel.synced && win.activeIndex >= 0
+                    width: parent.width
+                    height: 6
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        width: Math.min(parent.width * 0.36, 180)
+                        height: 2.5
+                        radius: 1.25
+                        color: Qt.rgba(1, 1, 1, 0.14)
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: parent.width * win.activeLineProgress
+                            radius: parent.radius
+                            color: Qt.rgba(win.accentTint.r, win.accentTint.g, win.accentTint.b, 0.78)
+                        }
+                    }
                 }
             }
         }

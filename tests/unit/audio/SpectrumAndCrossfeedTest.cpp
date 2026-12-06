@@ -280,6 +280,34 @@ TEST(Crossfeed, StereoWidthAndBassProtectedVocalRemover) {
     cf.process(side1k);
     const double outSideRms = rmsHalf(side1k);
     EXPECT_NEAR(outSideRms / inSideRms, 1.0, 1e-3);
+
+    // (d) Continuous vocalReduction (Apple Music Sing-style): 0.0 bypass, 0.5 intermediate (~0.245),
+    // 1.0 full cancellation (~0.06), strictly monotonic while preserving 70 Hz bass.
+    auto measure1kRatio = [&](double reduction) {
+        SpatialSettings s{};
+        s.vocalReduction = reduction;
+        cf.reset();
+        cf.setSettings(s);
+        std::vector<double> buf(kFrames * 2);
+        for (std::size_t i = 0; i < kFrames; ++i) {
+            const double v = 0.5 * std::sin(2.0 * std::numbers::pi * 1000.0 * static_cast<double>(i) / kRate);
+            buf[i * 2] = v;
+            buf[i * 2 + 1] = v;
+        }
+        const double inR = rmsHalf(buf);
+        cf.process(buf);
+        return rmsHalf(buf) / inR;
+    };
+    const double r0 = measure1kRatio(0.0);
+    const double r25 = measure1kRatio(0.25);
+    const double r50 = measure1kRatio(0.50);
+    const double r100 = measure1kRatio(1.0);
+    EXPECT_NEAR(r0, 1.0, 1e-9);
+    EXPECT_GT(r0, r25);
+    EXPECT_GT(r25, r50);
+    EXPECT_GT(r50, r100);
+    EXPECT_NEAR(r50, std::pow(0.06, 0.50), 0.03);
+    EXPECT_LT(r100, 0.10);
 }
 
 TEST(DynamicCompressor, CompressesDynamicRangeSoftlyAndPreservesStereoBalance) {

@@ -25,6 +25,8 @@ Item {
     property bool menuOpen: false
     property int menuRow: -1
     property string menuPath: ""
+    readonly property bool menuIsOnline: page.menuPath.startsWith("online://")
+        || page.menuPath.startsWith("http://") || page.menuPath.startsWith("https://")
     property string menuTitle: ""
     property string menuArtist: ""
     property string menuAlbum: ""
@@ -452,7 +454,7 @@ Item {
                     variant: "primary"
                     iconName: "play"
                     text: qsTr("Play")
-                    onClicked: PlaybackController.playFromLibrary(LibraryModel, 0)
+                    onClicked: list.playRowAt(0, LibraryModel.pathAt(0))
                 }
                 Button {
                     visible: LibraryModel.count > 1 && !page.renamingPlaylist
@@ -1970,7 +1972,13 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        PlaybackController.enqueueFromLibrary(LibraryModel, page.menuRow);
+                        if (page.menuPath.startsWith("online://")) {
+                            const meta = UserLibrary.onlineTrackMeta(page.menuPath);
+                            if (meta && String(meta.title ?? "") !== "")
+                                PluginManager.enqueueOnlineTrack(meta);
+                        } else {
+                            PlaybackController.enqueueFromLibrary(LibraryModel, page.menuRow);
+                        }
                         page.menuOpen = false;
                     }
                 }
@@ -2038,7 +2046,7 @@ Item {
 
             // Go to Artist detail page (Apple Music-style direct navigation)
             Rectangle {
-                visible: page.menuArtist !== "" && page.menuArtist !== "Various Artists" && LibraryModel.scopeKind !== "artist"
+                visible: !page.menuIsOnline && page.menuArtist !== "" && page.menuArtist !== "Various Artists" && LibraryModel.scopeKind !== "artist"
                 width: parent.width
                 height: 32
                 radius: Theme.radius.r8
@@ -2067,7 +2075,7 @@ Item {
 
             // Go to Album detail page
             Rectangle {
-                visible: page.menuAlbum !== "" && LibraryModel.scopeKind !== "album"
+                visible: !page.menuIsOnline && page.menuAlbum !== "" && LibraryModel.scopeKind !== "album"
                 width: parent.width
                 height: 32
                 radius: Theme.radius.r8
@@ -2186,6 +2194,7 @@ Item {
 
             // File Info
             Rectangle {
+                visible: !page.menuIsOnline
                 width: parent.width
                 height: 32
                 radius: Theme.radius.r8
@@ -2247,7 +2256,7 @@ Item {
 
             // Direct Reveal in Windows Explorer (read-only)
             Rectangle {
-                visible: page.menuPath !== ""
+                visible: page.menuPath !== "" && !page.menuIsOnline
                 width: parent.width
                 height: 32
                 radius: Theme.radius.r8
@@ -2399,14 +2408,14 @@ Item {
 
             // Destructive action: Move local song file to OS Recycle Bin (with explicit confirmation)
             Rectangle {
-                visible: page.menuPath !== "" && !page.menuPath.startsWith("http://") && !page.menuPath.startsWith("https://")
+                visible: page.menuPath !== "" && !page.menuIsOnline
                 width: menuColumn.width
                 height: 1
                 color: Theme.color.separator
             }
 
             Rectangle {
-                visible: page.menuPath !== "" && !page.menuPath.startsWith("http://") && !page.menuPath.startsWith("https://")
+                visible: page.menuPath !== "" && !page.menuIsOnline
                 width: menuColumn.width
                 height: 32
                 radius: Theme.radius.r8

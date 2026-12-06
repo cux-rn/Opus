@@ -136,8 +136,15 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool cloudActionRunning READ cloudActionRunning NOTIFY cloudActionChanged)
     Q_PROPERTY(bool cloudActionOk READ cloudActionOk NOTIFY cloudActionChanged)
     Q_PROPERTY(QString cloudActionMessage READ cloudActionMessage NOTIFY cloudActionChanged)
-    /// Disk usage stats across all Opus caches (`thumbsBytes`, `remoteCoversBytes`, `streamsBytes`, `cloudBytes`, `totalBytes`, ...).
+    /// Disk usage stats across all Opus caches (`thumbsBytes`, `remoteCoversBytes`, `streamsBytes`, `cloudBytes`, `mvBytes`, `totalBytes`, ...).
     Q_PROPERTY(QVariantMap cacheStats READ cacheStats NOTIFY cacheStatsChanged)
+    /// True when at least one enabled plugin exports `resolveTrackMv(query)` for online MV video backdrops.
+    Q_PROPERTY(bool hasOnlineMvPlugins READ hasOnlineMvPlugins NOTIFY pluginsChanged)
+    Q_PROPERTY(bool onlineMvLoading READ onlineMvLoading NOTIFY onlineMvChanged)
+    Q_PROPERTY(double onlineMvProgress READ onlineMvProgress NOTIFY onlineMvChanged)
+    Q_PROPERTY(QString onlineMvStatus READ onlineMvStatus NOTIFY onlineMvChanged)
+    Q_PROPERTY(QString onlineMvError READ onlineMvError NOTIFY onlineMvChanged)
+    Q_PROPERTY(bool onlineMvActive READ onlineMvActive NOTIFY onlineMvChanged)
 
 public:
     struct PluginInfo {
@@ -170,7 +177,7 @@ public:
 
     /// Wires live app singletons for runtime plugin API calls and `onTrackChanged` events.
     void attachHost(PlaybackController* playback, LibraryModel* library, AppSettings* settings,
-                    UserLibrary* userLibrary = nullptr);
+                    UserLibrary* userLibrary = nullptr, QObject* lyrics = nullptr);
 
     [[nodiscard]] QString pluginsDirectory() const;
     [[nodiscard]] QVariantList plugins() const;
@@ -245,6 +252,14 @@ public:
     [[nodiscard]] bool cloudActionOk() const { return m_cloudActionOk; }
     [[nodiscard]] QString cloudActionMessage() const { return m_cloudActionMessage; }
     [[nodiscard]] QVariantMap cacheStats() const { return m_cacheStats; }
+    [[nodiscard]] bool hasOnlineMvPlugins() const;
+    [[nodiscard]] bool onlineMvLoading() const { return m_onlineMvLoading; }
+    [[nodiscard]] double onlineMvProgress() const { return m_onlineMvProgress; }
+    [[nodiscard]] QString onlineMvStatus() const { return m_onlineMvStatus; }
+    [[nodiscard]] QString onlineMvError() const { return m_onlineMvError; }
+    [[nodiscard]] bool onlineMvActive() const { return m_onlineMvActive; }
+    /// True when a valid persisted online session exists on disk waiting to be restored.
+    Q_INVOKABLE [[nodiscard]] bool hasSavedOnlineSession() const;
 
     /// Scans `pluginsDirectory` for `manifest.json` entries and loads enabled plugins.
     Q_INVOKABLE void reloadPlugins();
@@ -357,8 +372,15 @@ public:
     Q_INVOKABLE void clearRemoteCoverCache();
     /// Clears cached cloud playlist metadata & tracklists (`cache/cloud`).
     Q_INVOKABLE void clearCloudCache();
-    /// Clears remote covers, online audio streams, and cloud playlist caches together.
+    /// Clears cached online MV backdrop videos (`cache/mv`).
+    Q_INVOKABLE void clearMvCache();
+    /// Clears remote covers, online audio streams, MV backdrops, and cloud playlist caches together.
     Q_INVOKABLE void clearAllOnlineCaches();
+    /// Fetches (or loads from disk cache) an online MV for the currently playing track and binds it as
+    /// the synchronized video backdrop in `PlaybackController`.
+    Q_INVOKABLE void loadOnlineMvForCurrentTrack();
+    /// Cancels an in-flight online MV download.
+    Q_INVOKABLE void cancelOnlineMvLoad();
     /// Returns the existing downloaded local file path in `Music/Opus Downloads/` if already saved, or "".
     Q_INVOKABLE [[nodiscard]] QString findDownloadedTrackPath(const QString& title,
                                                               const QString& artist) const;
@@ -433,6 +455,7 @@ signals:
     void onlineHotKeywordsChanged();
     void onlineArtistChanged();
     void onlineAlbumChanged();
+    void onlineMvChanged();
 
 private:
     struct LoadedRuntime {
@@ -459,6 +482,7 @@ private:
         bool hasAlbumTracksFn = false;
         bool hasSearchSuggestionsFn = false;
         bool hasHotSearchFn = false;
+        bool hasResolveMvFn = false;
     };
 
     int runPluginHookAsync(
@@ -505,6 +529,9 @@ private:
     QPointer<LibraryModel> m_library;
     QPointer<AppSettings> m_settings;
     QPointer<UserLibrary> m_userLibrary;
+    QPointer<LyricsModel> m_lyricsModel;
+    QPointer<LyricsModel> m_pendingRestoreLyrics;
+    bool m_restoreRequestedBeforeAttach = false;
     QSet<QString> m_enabledIds;
     std::vector<PluginInfo> m_plugins;
     std::vector<LoadedRuntime> m_runtimes;
@@ -611,7 +638,16 @@ private:
     bool m_cloudActionRunning = false;
     bool m_cloudActionOk = false;
     QString m_cloudActionMessage;
+    QHash<QString, std::uint64_t> m_cloudLikeOpGen;
     QVariantMap m_cacheStats;
+    std::uint64_t m_onlineMvGen = 0;
+    std::shared_ptr<std::atomic_bool> m_onlineMvCancel;
+    bool m_onlineMvLoading = false;
+    double m_onlineMvProgress = 0.0;
+    QString m_onlineMvStatus;
+    QString m_onlineMvError;
+    bool m_onlineMvActive = false;
+    QString m_onlineMvForTrackPath;
 };
 
 } // namespace opus::ui

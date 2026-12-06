@@ -373,7 +373,7 @@ Item {
 
             function updateDragTarget(pointerYInList: real): void {
                 dragPointerY = Math.max(0, Math.min(height, pointerYInList));
-                const rowH = AppSettings.compactList ? 40 : 54;
+                const rowH = AppSettings.compactList ? 40 : 52;
                 const rawIdx = Math.floor((contentY + dragPointerY) / rowH);
                 dragTargetIndex = Math.max(0, Math.min(count - 1, rawIdx));
             }
@@ -421,7 +421,7 @@ Item {
                 radius: 1
                 color: Theme.color.accent
                 y: {
-                    const rowH = AppSettings.compactList ? 40 : 54;
+                    const rowH = AppSettings.compactList ? 40 : 52;
                     const slot = list.dragTargetIndex > list.dragSourceIndex ? (list.dragTargetIndex + 1) : list.dragTargetIndex;
                     return Math.max(0, Math.min(list.height - 2, slot * rowH - list.contentY - 1));
                 }
@@ -481,6 +481,7 @@ Item {
                 required property int index
 
                 width: ListView.view.width
+                compact: AppSettings.compactList
                 title: modelData.title
                 titleFont: modelData.titleFont
                 artist: modelData.artist

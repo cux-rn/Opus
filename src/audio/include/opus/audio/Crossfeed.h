@@ -72,6 +72,17 @@ struct SpatialSettings {
     /// 64-bit IEC 60908 Red Book CD 50/15 us De-Emphasis shelving filter (false = bit-perfect bypass).
     /// Restores natural tonal balance on vintage pre-emphasized 1980s CD pressings (-10.46 dB HF shelf).
     bool cdDeEmphasis = false;
+    /// Continuous Apple Music Sing-style vocal reduction intensity in [0.0, 1.0] (0.0 = original vocals
+    /// bit-perfect bypass, 1.0 = maximum center vocal cancellation above 140 Hz). When 0.0 and
+    /// `vocalRemover` is true, behaves as 1.0 for backward compatibility.
+    double vocalReduction = 0.0;
+
+    [[nodiscard]] double effectiveVocalReduction() const noexcept {
+        if (vocalReduction > 1e-4) {
+            return vocalReduction > 1.0 ? 1.0 : vocalReduction;
+        }
+        return vocalRemover ? 1.0 : 0.0;
+    }
 
     [[nodiscard]] bool isActive() const noexcept;
 };

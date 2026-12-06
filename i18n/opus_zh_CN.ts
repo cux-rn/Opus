@@ -817,6 +817,14 @@
         <source>No matching songs or commands</source>
         <translation>没有匹配的歌曲或命令</translation>
     </message>
+    <message>
+        <source>Go to Online Music &amp; Cloud Playlists</source>
+        <translation>前往在线音乐与云端歌单</translation>
+    </message>
+    <message>
+        <source>Go to Internet Radio, Podcasts &amp; Network Libraries</source>
+        <translation>前往网络电台、播客与网络媒体库</translation>
+    </message>
 </context>
 <context>
     <name>DesktopLyricsWindow</name>
@@ -855,6 +863,10 @@
     <message>
         <source>Close Desktop Lyrics</source>
         <translation>关闭桌面歌词</translation>
+    </message>
+    <message>
+        <source>Lock Desktop Lyrics (Ctrl+Shift+L to unlock)</source>
+        <translation>锁定桌面歌词（按 Ctrl+Shift+L 解锁）</translation>
     </message>
 </context>
 <context>
@@ -2297,6 +2309,98 @@
         <source>Close</source>
         <translation>关闭</translation>
     </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Liked</source>
+        <translation>已喜欢</translation>
+    </message>
+    <message>
+        <source>Like</source>
+        <translation>喜欢</translation>
+    </message>
+    <message>
+        <source>Collect</source>
+        <translation>收藏</translation>
+    </message>
+    <message>
+        <source>MV %1%</source>
+        <translation>MV %1%</translation>
+    </message>
+    <message>
+        <source>MV…</source>
+        <translation>MV…</translation>
+    </message>
+    <message>
+        <source>MV</source>
+        <translation>MV</translation>
+    </message>
+    <message>
+        <source>Downloading MV backdrop — click to cancel</source>
+        <translation>正在缓存 MV 背景 — 点击取消</translation>
+    </message>
+    <message>
+        <source>Fetch online MV as synchronized background video</source>
+        <translation>获取在线 MV 作为同步背景视频</translation>
+    </message>
+    <message>
+        <source>Vocal Level</source>
+        <translation>人声音量</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>重置</translation>
+    </message>
+    <message>
+        <source>Original (100%)</source>
+        <translation>原声 (100%)</translation>
+    </message>
+    <message>
+        <source>Vocals %1%</source>
+        <translation>人声 %1%</translation>
+    </message>
+    <message>
+        <source>0%</source>
+        <translation>0%</translation>
+    </message>
+    <message>
+        <source>100%</source>
+        <translation>100%</translation>
+    </message>
+    <message>
+        <source>Guide 35%</source>
+        <translation>轻导唱 35%</translation>
+    </message>
+    <message>
+        <source>Original</source>
+        <translation>原声</translation>
+    </message>
+    <message>
+        <source>64-bit Mid/Side vocal reduction · 140 Hz sub-bass protection</source>
+        <translation>64 位中侧声道人声调节 · 140 Hz 低频鼓点保护</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Add to Cloud Playlist</source>
+        <translation>收藏到云端歌单</translation>
+    </message>
+    <message>
+        <source>Loading your cloud playlists…</source>
+        <translation>正在加载云端歌单…</translation>
+    </message>
+    <message>
+        <source>No editable cloud playlists found. Configure your account Cookie in Settings → Plugins.</source>
+        <translation>未找到可编辑的云端歌单，请在「设置 → 插件」中配置账号 Cookie。</translation>
+    </message>
+    <message>
+        <source>%1 tracks</source>
+        <translation>%1 首曲目</translation>
+    </message>
 </context>
 <context>
     <name>PlayerBar</name>
@@ -2407,6 +2511,18 @@
     <message>
         <source>Up Next</source>
         <translation>接下来播放</translation>
+    </message>
+    <message>
+        <source>Cached</source>
+        <translation>已缓存</translation>
+    </message>
+    <message>
+        <source>Resolving…</source>
+        <translation>解析中…</translation>
+    </message>
+    <message>
+        <source>Buffering…</source>
+        <translation>缓冲中…</translation>
     </message>
 </context>
 <context>
@@ -3257,6 +3373,70 @@ Title - Artist
     <message>
         <source>Load More Albums (%1 / %2)</source>
         <translation>加载更多专辑（已加载 %1 / %2）</translation>
+    </message>
+    <message>
+        <source>All Platforms</source>
+        <translation>全部平台</translation>
+    </message>
+    <message>
+        <source>Local</source>
+        <translation>本地</translation>
+    </message>
+    <message>
+        <source>Unlike on Cloud</source>
+        <translation>取消云端喜欢</translation>
+    </message>
+    <message>
+        <source>Like on Cloud</source>
+        <translation>云端喜欢</translation>
+    </message>
+    <message>
+        <source>Add to Cloud Playlist</source>
+        <translation>收藏到云端歌单</translation>
+    </message>
+    <message>
+        <source>Already in Local Library</source>
+        <translation>已在本地曲库中</translation>
+    </message>
+    <message>
+        <source>Play Next</source>
+        <translation>下一首播放</translation>
+    </message>
+    <message>
+        <source>Resolving…</source>
+        <translation>解析中…</translation>
+    </message>
+    <message>
+        <source>All Accounts</source>
+        <translation>全部账号</translation>
+    </message>
+    <message>
+        <source>%1 · %2 / %3 tracks</source>
+        <translation>%1 · %2 / %3 首曲目</translation>
+    </message>
+    <message>
+        <source>Filter tracks in this playlist…</source>
+        <translation>筛选当前歌单内的曲目…</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>清除筛选</translation>
+    </message>
+    <message>
+        <source>Remove from Cloud Playlist</source>
+        <translation>从云端歌单移除</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Loading your cloud playlists…</source>
+        <translation>正在加载云端歌单…</translation>
+    </message>
+    <message>
+        <source>No editable cloud playlists found. Make sure your account Cookie is configured and click Refresh.</source>
+        <translation>未找到可编辑的云端歌单，请确认已配置账号 Cookie 后点击刷新。</translation>
     </message>
 </context>
 <context>
@@ -4779,6 +4959,62 @@ Title - Artist
         <source>Quit</source>
         <translation>直接退出</translation>
     </message>
+    <message>
+        <source>Vocal Level</source>
+        <translation>人声音量</translation>
+    </message>
+    <message>
+        <source>Instrumental</source>
+        <translation>纯伴奏</translation>
+    </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Cache &amp; Offline Storage</source>
+        <translation>缓存与离线存储</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>Click Again to Clear All</source>
+        <translation>再次点击清空全部</translation>
+    </message>
+    <message>
+        <source>Clear All</source>
+        <translation>清空全部</translation>
+    </message>
+    <message>
+        <source>Local thumbnails: %1  ·  Remote covers: %2  ·  Online streams: %3  ·  MV backdrops: %4  ·  Cloud playlists: %5</source>
+        <translation>本地缩略图：%1  ·  在线封面：%2  ·  在线音频缓存：%3  ·  MV 背景缓存：%4  ·  云端歌单缓存：%5</translation>
+    </message>
+    <message>
+        <source>Online stream cache limit:</source>
+        <translation>在线音频缓存上限：</translation>
+    </message>
+    <message>
+        <source>Clear Streams</source>
+        <translation>清空音频缓存</translation>
+    </message>
+    <message>
+        <source>Clear Remote Covers</source>
+        <translation>清空在线封面</translation>
+    </message>
+    <message>
+        <source>Clear MV Cache</source>
+        <translation>清空 MV 缓存</translation>
+    </message>
+    <message>
+        <source>Clear Cloud Cache</source>
+        <translation>清空歌单缓存</translation>
+    </message>
+    <message>
+        <source>Clear Thumbnails</source>
+        <translation>清空本地缩略图</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutsOverlay</name>
@@ -6281,6 +6517,10 @@ Title - Artist
         <source>Export failed: %1</source>
         <translation>导出失败：%1</translation>
     </message>
+    <message>
+        <source>Radio</source>
+        <translation>电台</translation>
+    </message>
 </context>
 <context>
     <name>opus::ui::LyricsModel</name>
@@ -6414,6 +6654,174 @@ Title - Artist
     <message>
         <source>This plugin cannot load cloud playlist tracks.</source>
         <translation>该插件暂不支持展开歌单曲目列表。</translation>
+    </message>
+    <message>
+        <source>No matching artists found.</source>
+        <translation>未找到匹配的歌手。</translation>
+    </message>
+    <message>
+        <source>No matching albums found.</source>
+        <translation>未找到匹配的专辑。</translation>
+    </message>
+    <message>
+        <source>No matching playlists found.</source>
+        <translation>未找到匹配的歌单。</translation>
+    </message>
+    <message>
+        <source>No enabled online plugin supports this search category yet.</source>
+        <translation>当前已启用的在线插件暂不支持此搜索分类。</translation>
+    </message>
+    <message>
+        <source>No enabled online plugin can load this artist page.</source>
+        <translation>当前已启用的在线插件无法加载该歌手主页。</translation>
+    </message>
+    <message>
+        <source>Unable to load artist songs right now.</source>
+        <translation>暂时无法加载歌手歌曲列表。</translation>
+    </message>
+    <message>
+        <source>This plugin cannot load album tracklists.</source>
+        <translation>该插件不支持加载专辑曲目列表。</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>试听</translation>
+    </message>
+    <message>
+        <source>Skipped unplayable track: %1</source>
+        <translation>已跳过无法播放的曲目：%1</translation>
+    </message>
+    <message>
+        <source>Skipped「%1」: %2</source>
+        <translation>已跳过「%1」：%2</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 consecutive unplayable tracks. Last error: %2</source>
+        <translation>连续跳过 %1 首无法播放的曲目后已停止。最后错误：%2</translation>
+    </message>
+    <message>
+        <source>Added「%1」to queue</source>
+        <translation>已将「%1」加入播放队列</translation>
+    </message>
+    <message>
+        <source>Playing「%1」next</source>
+        <translation>将在下一首播放「%1」</translation>
+    </message>
+    <message>
+        <source>Skipped download: only a short VIP preview clip is available for this track.</source>
+        <translation>已跳过下载：该曲目当前仅返回 VIP 试听片段。</translation>
+    </message>
+    <message>
+        <source>Live radio streams cannot be downloaded.</source>
+        <translation>在线直播电台流不支持下载。</translation>
+    </message>
+    <message>
+        <source>Saving from cache…</source>
+        <translation>正在从缓存保存…</translation>
+    </message>
+    <message>
+        <source>Liking "%1"…</source>
+        <translation>正在喜欢「%1」…</translation>
+    </message>
+    <message>
+        <source>Removing like for "%1"…</source>
+        <translation>正在取消喜欢「%1」…</translation>
+    </message>
+    <message>
+        <source>Liked "%1" on cloud account.</source>
+        <translation>已在云端账号中喜欢「%1」。</translation>
+    </message>
+    <message>
+        <source>Removed like for "%1".</source>
+        <translation>已取消喜欢「%1」。</translation>
+    </message>
+    <message>
+        <source>Failed to update cloud like.</source>
+        <translation>更新云端喜欢状态失败。</translation>
+    </message>
+    <message>
+        <source>Adding "%1" to "%2"…</source>
+        <translation>正在将「%1」添加到「%2」…</translation>
+    </message>
+    <message>
+        <source>"%1" is already in "%2".</source>
+        <translation>「%1」已在「%2」中。</translation>
+    </message>
+    <message>
+        <source>Added "%1" to "%2".</source>
+        <translation>已将「%1」添加到「%2」。</translation>
+    </message>
+    <message>
+        <source>Failed to add track to cloud playlist.</source>
+        <translation>添加到云端歌单失败。</translation>
+    </message>
+    <message>
+        <source>Removing "%1" from playlist…</source>
+        <translation>正在从歌单移除「%1」…</translation>
+    </message>
+    <message>
+        <source>Removed "%1" from cloud playlist.</source>
+        <translation>已从云端歌单移除「%1」。</translation>
+    </message>
+    <message>
+        <source>Failed to remove track from cloud playlist.</source>
+        <translation>从云端歌单移除曲目失败。</translation>
+    </message>
+    <message>
+        <source>Cleared online audio stream cache.</source>
+        <translation>已清空在线音频缓存。</translation>
+    </message>
+    <message>
+        <source>Cleared remote cover art cache.</source>
+        <translation>已清空在线封面缓存。</translation>
+    </message>
+    <message>
+        <source>Cleared cloud playlist metadata cache.</source>
+        <translation>已清空云端歌单缓存。</translation>
+    </message>
+    <message>
+        <source>Cleared online MV backdrop cache.</source>
+        <translation>已清空在线 MV 背景缓存。</translation>
+    </message>
+    <message>
+        <source>Cleared all online caches.</source>
+        <translation>已清空全部在线缓存。</translation>
+    </message>
+    <message>
+        <source>No track metadata available to search for an MV.</source>
+        <translation>当前曲目缺少元数据，无法匹配在线 MV。</translation>
+    </message>
+    <message>
+        <source>Enable a music provider plugin to fetch online MVs.</source>
+        <translation>请先启用支持在线 MV 的音乐源插件。</translation>
+    </message>
+    <message>
+        <source>MV Ready</source>
+        <translation>MV 已就绪</translation>
+    </message>
+    <message>
+        <source>Finding MV…</source>
+        <translation>正在查找 MV…</translation>
+    </message>
+    <message>
+        <source>No online MV found for this track.</source>
+        <translation>未找到该曲目的在线 MV。</translation>
+    </message>
+    <message>
+        <source>Loading MV %1%</source>
+        <translation>正在加载 MV %1%</translation>
+    </message>
+    <message>
+        <source>Loading MV (%1) %2%</source>
+        <translation>正在加载 MV (%1) %2%</translation>
+    </message>
+    <message>
+        <source>MV download failed: %1</source>
+        <translation>MV 下载失败：%1</translation>
+    </message>
+    <message>
+        <source>Failed to download MV video.</source>
+        <translation>MV 视频下载失败。</translation>
     </message>
 </context>
 <context>

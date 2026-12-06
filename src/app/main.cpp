@@ -329,7 +329,8 @@ int main(int argc, char* argv[]) {
                                 playback,
                                 engine.singletonInstance<opus::ui::LibraryModel*>("Opus.App", "LibraryModel"),
                                 appSettings,
-                                engine.singletonInstance<opus::ui::UserLibrary*>("Opus.App", "UserLibrary"));
+                                engine.singletonInstance<opus::ui::UserLibrary*>("Opus.App", "UserLibrary"),
+                                engine.singletonInstance<QObject*>("Opus.App", "LyricsModel"));
                         }
                         scrobbler = std::make_unique<opus::ui::ListenBrainzScrobbler>(playback, appSettings);
                     });

@@ -16,6 +16,8 @@ Window {
     property bool speedOpen: false
     property bool eqOpen: false
     property bool abxOpen: false
+    readonly property bool textInputFocused: root.activeFocusItem !== null
+        && (root.activeFocusItem instanceof TextInput || root.activeFocusItem instanceof TextEdit)
     property bool trackInfoOpen: false
     property bool paletteOpen: false
     property bool shortcutsOpen: false
@@ -131,7 +133,7 @@ Window {
             return;
         }
         close.accepted = false;
-        root.closeChoiceTray = AppSettings.closeToTray ? true : true;
+        root.closeChoiceTray = AppSettings.closeToTray;
         root.closeDontAskAgain = false;
         root.closeDialogOpen = true;
         if (!root.visible)
@@ -246,12 +248,13 @@ Window {
         }
         function onReadyChanged() {
             if (LibraryModel.ready && LibraryModel.totalCount > 0) {
-                PlaybackController.restoreLastSession(LibraryModel);
+                if (!PluginManager.hasSavedOnlineSession())
+                    PlaybackController.restoreLastSession(LibraryModel);
                 root.tryShareLocalLibraryLyrics();
             }
         }
         function onCountChanged() {
-            if (LibraryModel.ready && LibraryModel.totalCount > 0)
+            if (LibraryModel.ready && LibraryModel.totalCount > 0 && !PluginManager.hasSavedOnlineSession())
                 PlaybackController.restoreLastSession(LibraryModel);
         }
     }
@@ -989,12 +992,27 @@ Window {
                 const cur = PlaybackController.currentPath;
                 const normCur = cur.replace(/\\/g, "/").toLowerCase();
                 const isOnline = normCur.startsWith("http://") || normCur.startsWith("https://")
+                    || normCur.startsWith("online://")
                     || normCur.indexOf("/cache/streams/") >= 0
                     || String(PluginManager.activeOnlineTrack.id ?? "") !== "";
                 if (isOnline && PlaybackController.artist !== "" && PluginManager.hasOnlineTrackPlugins) {
                     root.nowPlayingOpen = false;
-                    sidebar.current = "online";
-                    PluginManager.searchOnlineTracks(PlaybackController.artist);
+                    root.showGallery = false;
+                    sidebar.select("online");
+                    PluginManager.closeOnlineAlbum();
+                    PluginManager.closeOnlineArtist();
+                    PluginManager.closeAccountPlaylist();
+                    const activeArtistId = String(PluginManager.activeOnlineTrack.artistId ?? "");
+                    const activePluginId = String(PluginManager.activeOnlineTrack.pluginId ?? "");
+                    if (activeArtistId !== "" && activePluginId !== "") {
+                        PluginManager.openOnlineArtist({
+                            pluginId: activePluginId,
+                            id: activeArtistId,
+                            name: PlaybackController.artist
+                        });
+                    } else {
+                        PluginManager.searchOnlineTracks(PlaybackController.artist);
+                    }
                 } else {
                     root.openGroupDetail("artist", cur);
                 }
@@ -1587,7 +1605,12 @@ Window {
         }
         onLoaded: Qt.callLater(function() { addToPlaylistLoader.primed = true; })
         Binding { target: addToPlaylistLoader.item; property: "open"; value: root.addToPlaylistOpen && PlaybackController.hasTrack; when: addToPlaylistLoader.item !== null && addToPlaylistLoader.primed }
-        Binding { target: addToPlaylistLoader.item; property: "trackPath"; value: PlaybackController.currentPath; when: addToPlaylistLoader.item !== null }
+        Binding {
+            target: addToPlaylistLoader.item
+            property: "trackPath"
+            value: PluginManager.activeOnlineTrackKey !== "" ? PluginManager.activeOnlineTrackKey : PlaybackController.currentPath
+            when: addToPlaylistLoader.item !== null
+        }
         Binding { target: addToPlaylistLoader.item; property: "trackTitle"; value: PlaybackController.title; when: addToPlaylistLoader.item !== null }
         Binding { target: addToPlaylistLoader.item; property: "trackArtist"; value: PlaybackController.artist; when: addToPlaylistLoader.item !== null }
         Binding { target: addToPlaylistLoader.item; property: "darkSurface"; value: root.nowPlayingOpen; when: addToPlaylistLoader.item !== null }
@@ -1893,33 +1916,33 @@ Window {
     Shortcut {
         sequence: String(AppSettings.shortcuts.nextTrack ?? "Ctrl+Right")
         autoRepeat: false
-        enabled: !root.shortcutsOpen && PlaybackController.hasTrack
+        enabled: !root.shortcutsOpen && !root.textInputFocused && PlaybackController.hasTrack
         onActivated: PlaybackController.next()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.previousTrack ?? "Ctrl+Left")
         autoRepeat: false
-        enabled: !root.shortcutsOpen && PlaybackController.hasTrack
+        enabled: !root.shortcutsOpen && !root.textInputFocused && PlaybackController.hasTrack
         onActivated: PlaybackController.previous()
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.seekForward ?? "Shift+Right")
-        enabled: !root.shortcutsOpen && PlaybackController.hasTrack && PlaybackController.duration > 0
+        enabled: !root.shortcutsOpen && !root.textInputFocused && PlaybackController.hasTrack && PlaybackController.duration > 0
         onActivated: PlaybackController.seek(Math.min(PlaybackController.duration, PlaybackController.position + 5.0))
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.seekBackward ?? "Shift+Left")
-        enabled: !root.shortcutsOpen && PlaybackController.hasTrack && PlaybackController.duration > 0
+        enabled: !root.shortcutsOpen && !root.textInputFocused && PlaybackController.hasTrack && PlaybackController.duration > 0
         onActivated: PlaybackController.seek(Math.max(0.0, PlaybackController.position - 5.0))
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.volumeUp ?? "Ctrl+Up")
-        enabled: !root.shortcutsOpen
+        enabled: !root.shortcutsOpen && !root.textInputFocused
         onActivated: PlaybackController.volume = Math.min(1.0, PlaybackController.volume + 0.05)
     }
     Shortcut {
         sequence: String(AppSettings.shortcuts.volumeDown ?? "Ctrl+Down")
-        enabled: !root.shortcutsOpen
+        enabled: !root.shortcutsOpen && !root.textInputFocused
         onActivated: PlaybackController.volume = Math.max(0.0, PlaybackController.volume - 0.05)
     }
     Shortcut {
@@ -1982,11 +2005,13 @@ Window {
         enabled: !root.shortcutsOpen
         onActivated: sidebar.select("settings")
     }
-    // DESIGN_SYSTEM §11: Space plays and pauses (text fields keep their own Space).
+    // DESIGN_SYSTEM §11: Space plays and pauses (text fields & Lyrics Studio keep their own Space).
     Shortcut {
         sequence: String(AppSettings.shortcuts.playPause ?? "Space")
         autoRepeat: false
-        enabled: !root.shortcutsOpen && PlaybackController.hasTrack
+        enabled: !root.shortcutsOpen && !root.textInputFocused
+            && !(nowPlayingLoader.item && nowPlayingLoader.item.lyricsStudioOpen)
+            && PlaybackController.hasTrack
         onActivated: PlaybackController.togglePlay()
     }
     Shortcut {
@@ -2041,6 +2066,8 @@ Window {
         sequence: "C"
         autoRepeat: false
         enabled: root.nowPlayingOpen && !root.paletteOpen && !root.shortcutsOpen
+            && !root.textInputFocused && !root.addToPlaylistOpen && !root.trackInfoOpen
+            && !(nowPlayingLoader.item && (nowPlayingLoader.item.onlineLyricsOpen || nowPlayingLoader.item.lyricsStudioOpen))
             && (PlaybackController.hasVideo || PlaybackController.hasStoryboard || root.cinemaMode)
         onActivated: root.toggleCinemaMode()
     }
@@ -2048,42 +2075,62 @@ Window {
         sequence: "O"
         autoRepeat: false
         enabled: root.nowPlayingOpen && !root.paletteOpen && !root.shortcutsOpen
+            && !root.textInputFocused && !root.addToPlaylistOpen && !root.trackInfoOpen
+            && !(nowPlayingLoader.item && (nowPlayingLoader.item.onlineLyricsOpen || nowPlayingLoader.item.lyricsStudioOpen))
             && (PlaybackController.hasTrack || root.orbStageMode)
         onActivated: root.toggleOrbStageMode()
     }
     Shortcut {
         sequence: "Escape"
         autoRepeat: false
-        enabled: root.closeDialogOpen || root.addToPlaylistOpen || root.immersiveFullScreen || root.cinemaMode || root.orbStageMode || root.shortcutsOpen || root.paletteOpen || root.trackInfoOpen || root.eqOpen || root.speedOpen || root.signalPathOpen || root.queueOpen || root.nowPlayingOpen
+        enabled: root.closeDialogOpen || root.addToPlaylistOpen || root.abxOpen || root.immersiveFullScreen
+            || root.cinemaMode || root.orbStageMode || root.shortcutsOpen || root.paletteOpen
+            || root.trackInfoOpen || root.eqOpen || root.speedOpen || root.signalPathOpen
+            || root.queueOpen || root.nowPlayingOpen
+            || (radioLoader.shown && radioLoader.item !== null)
         onActivated: {
-            if (root.closeDialogOpen)
+            if (root.closeDialogOpen) {
                 root.closeDialogOpen = false;
-            else if (root.addToPlaylistOpen)
+            } else if (root.addToPlaylistOpen) {
                 root.addToPlaylistOpen = false;
-            else if (root.shortcutsOpen)
-                root.shortcutsOpen = false;
-            else if (root.paletteOpen)
+            } else if (root.shortcutsOpen) {
+                if (shortcutsLoader.item && shortcutsLoader.item.capturingAction !== "")
+                    shortcutsLoader.item.capturingAction = "";
+                else
+                    root.shortcutsOpen = false;
+            } else if (root.paletteOpen) {
                 root.paletteOpen = false;
-            else if (root.trackInfoOpen)
-                root.trackInfoOpen = false;
-            else if (root.eqOpen)
+            } else if (root.abxOpen) {
+                root.abxOpen = false;
+            } else if (root.trackInfoOpen) {
+                if (trackInfoLoader.item && trackInfoLoader.item.editing)
+                    trackInfoLoader.item.editing = false;
+                else
+                    root.trackInfoOpen = false;
+            } else if (root.eqOpen) {
                 root.eqOpen = false;
-            else if (root.speedOpen)
+            } else if (root.speedOpen) {
                 root.speedOpen = false;
-            else if (root.signalPathOpen)
+            } else if (root.signalPathOpen) {
                 root.signalPathOpen = false;
-            else if (root.queueOpen)
-                root.queueOpen = false;
-            else if (root.nowPlayingOpen && nowPlayingLoader.item && nowPlayingLoader.item.closeOpenPopover())
+            } else if (root.queueOpen) {
+                if (queueLoader.item && queueLoader.item.savingPlaylist)
+                    queueLoader.item.savingPlaylist = false;
+                else
+                    root.queueOpen = false;
+            } else if (root.nowPlayingOpen && nowPlayingLoader.item && nowPlayingLoader.item.closeOpenPopover()) {
                 return;
-            else if (root.immersiveFullScreen)
+            } else if (root.immersiveFullScreen) {
                 root.exitFullScreen();
-            else if (root.cinemaMode)
+            } else if (root.cinemaMode) {
                 root.cinemaMode = false;
-            else if (root.orbStageMode)
+            } else if (root.orbStageMode) {
                 root.orbStageMode = false;
-            else
+            } else if (root.nowPlayingOpen) {
                 root.nowPlayingOpen = false;
+            } else if (radioLoader.shown && radioLoader.item && typeof radioLoader.item.handleEscape === "function") {
+                radioLoader.item.handleEscape();
+            }
         }
     }
 

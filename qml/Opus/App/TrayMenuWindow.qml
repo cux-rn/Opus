@@ -55,24 +55,11 @@ Window {
     }
 
     function openAt(gx: int, gy: int): void {
-        const screens = Qt.application.screens;
-        let sx = 0;
-        let sy = 0;
-        let sw = Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920;
-        let sh = Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 1040;
-        if (screens && screens.length > 0) {
-            for (let i = 0; i < screens.length; ++i) {
-                const s = screens[i];
-                if (gx >= s.virtualX && gx < s.virtualX + s.width
-                    && gy >= s.virtualY && gy < s.virtualY + s.height) {
-                    sx = s.virtualX;
-                    sy = s.virtualY;
-                    sw = s.desktopAvailableWidth > 0 ? s.desktopAvailableWidth : s.width;
-                    sh = s.desktopAvailableHeight > 0 ? s.desktopAvailableHeight : s.height;
-                    break;
-                }
-            }
-        }
+        const bounds = AppSettings.screenBoundsAt(gx, gy);
+        const sx = Number(bounds.x ?? 0);
+        const sy = Number(bounds.y ?? 0);
+        const sw = Number(bounds.width ?? (Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920));
+        const sh = Number(bounds.height ?? (Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 1040));
         const w = win.cardWidth + 2 * win.shadowPad;
         const h = Math.max(280, Math.round(cardCol.implicitHeight + 2 * Theme.spacing.s12 + 2 * win.shadowPad));
         let px = Math.round(gx - w * 0.5);

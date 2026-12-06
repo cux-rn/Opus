@@ -855,7 +855,7 @@ Item {
                         // Selectable online metadata & cover sources
                         Flow {
                             width: parent.width
-                            spacing: Theme.spacing.s6
+                            spacing: Theme.spacing.s8
 
                             Repeater {
                                 model: [
@@ -955,7 +955,7 @@ Item {
                         Column {
                             visible: OnlineEnrichmentClient.metadataResults.length > 0
                             width: parent.width
-                            spacing: Theme.spacing.s6
+                            spacing: Theme.spacing.s8
 
                             Label {
                                 text: qsTr("Online metadata & cover matches")
@@ -1019,7 +1019,7 @@ Item {
                                                 elide: Text.ElideRight
                                             }
                                             Row {
-                                                spacing: Theme.spacing.s6
+                                                spacing: Theme.spacing.s8
 
                                                 Rectangle {
                                                     height: 22

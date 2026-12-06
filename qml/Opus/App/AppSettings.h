@@ -454,6 +454,11 @@ public:
     /// Detaches a floating auxiliary window (Desktop Lyrics, Mini Player, Tray Menu) from the main
     /// window's Win32 owner chain so minimizing or hiding Opus to tray never hides the floating window.
     Q_INVOKABLE void detachFloatingWindow(QObject* window);
+    /// Returns true when the logical screen coordinate `(x, y)` lies on any connected monitor.
+    Q_INVOKABLE [[nodiscard]] bool isPointOnAnyScreen(int x, int y) const;
+    /// Returns the available desktop rectangle `{ x, y, width, height }` of the monitor containing `(gx, gy)`
+    /// (falling back to the primary monitor).
+    Q_INVOKABLE [[nodiscard]] QVariantMap screenBoundsAt(int gx, int gy) const;
     /// Cleanly closes auxiliary windows (Desktop Lyrics / Mini Player) and quits the application immediately.
     Q_INVOKABLE void quitApplication();
     /// Returns a compact platform/runtime diagnostics header for troubleshooting & bug reports.

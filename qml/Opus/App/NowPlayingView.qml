@@ -134,9 +134,23 @@ Item {
     property bool sleepMenuOpen: false
     property bool visualMenuOpen: false
     property bool lyricsMenuOpen: false
+    property bool vocalMenuOpen: false
     property bool onlineLyricsOpen: false
     property bool lyricsStudioOpen: false
     property bool chartPickerOpen: false
+
+    function closeMenusExcept(keep: string): void {
+        if (keep !== "sleep")
+            overlay.sleepMenuOpen = false;
+        if (keep !== "visual")
+            overlay.visualMenuOpen = false;
+        if (keep !== "lyrics")
+            overlay.lyricsMenuOpen = false;
+        if (keep !== "vocal")
+            overlay.vocalMenuOpen = false;
+        if (keep !== "chart")
+            overlay.chartPickerOpen = false;
+    }
     property bool titleCopied: false
     property real tapDetectedBpm: 0.0
     property int tapCount: 0
@@ -279,10 +293,7 @@ Item {
     }
 
     function searchOnlineLyrics(): void {
-        overlay.sleepMenuOpen = false;
-        overlay.visualMenuOpen = false;
-        overlay.lyricsMenuOpen = false;
-        overlay.chartPickerOpen = false;
+        overlay.closeMenusExcept("");
         overlay.onlineLyricsOpen = true;
         onlineLyricsTitleInput.text = PlaybackController.title;
         onlineLyricsArtistInput.text = PlaybackController.artist;
@@ -319,7 +330,7 @@ Item {
             if (!AppSettings.onlineAutoFetchLyrics && !AppSettings.onlineAutoFetchCover)
                 return;
             const path = PlaybackController.currentPath;
-            const isHttp = path.startsWith("http://") || path.startsWith("https://");
+            const isHttp = path.startsWith("http://") || path.startsWith("https://") || path.startsWith("online://");
             if (isHttp && (PlaybackController.liveStream || !AppSettings.onlineAutoFetchLyrics || LyricsModel.hasLyrics))
                 return;
             const meta = isHttp ? ({}) : LibraryModel.entryMetadata(path);
@@ -350,6 +361,10 @@ Item {
         }
         if (overlay.lyricsStudioOpen) {
             overlay.lyricsStudioOpen = false;
+            return true;
+        }
+        if (overlay.vocalMenuOpen) {
+            overlay.vocalMenuOpen = false;
             return true;
         }
         if (overlay.visualMenuOpen) {
@@ -450,7 +465,7 @@ Item {
         id: chromeIdleTimer
         interval: overlay.immersiveStage ? 2500 : 3200
         running: overlay.open && (overlay.fullScreen || overlay.immersiveStage) && overlay.chromeVisible
-            && !overlay.sleepMenuOpen && !overlay.visualMenuOpen && !overlay.lyricsMenuOpen
+            && !overlay.sleepMenuOpen && !overlay.visualMenuOpen && !overlay.lyricsMenuOpen && !overlay.vocalMenuOpen
             && !overlay.queueOpen && !overlay.signalPathOpen && !overlay.chartPickerOpen
             && !overlay.speedOpen && !overlay.eqOpen && !overlay.onlineLyricsOpen && !overlay.lyricsStudioOpen
             && !overlay.cloudCollectOpen
@@ -1373,6 +1388,67 @@ Item {
                         ? qsTr("Disable Background Video") : qsTr("Enable Background Video")
                     onClicked: PlaybackController.videoBackdropEnabled = !PlaybackController.videoBackdropEnabled
                 }
+
+                // Online MV Backdrop loader pill (works on any song when an online MV plugin is enabled)
+                Rectangle {
+                    id: onlineMvPill
+                    visible: PlaybackController.hasTrack && PluginManager.hasOnlineMvPlugins
+                        && (!PlaybackController.hasVideo || PluginManager.onlineMvLoading)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: onlineMvRow.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: PluginManager.onlineMvLoading
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.26)
+                        : (onlineMvArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+                    border.width: PluginManager.onlineMvLoading || PluginManager.onlineMvError !== "" ? 1 : 0
+                    border.color: PluginManager.onlineMvError !== ""
+                        ? Qt.rgba(1.0, 0.42, 0.42, 0.55)
+                        : Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.55)
+
+                    Row {
+                        id: onlineMvRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacing.s4
+
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "video"
+                            size: 14
+                            color: PluginManager.onlineMvLoading ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                        }
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: PluginManager.onlineMvLoading
+                                ? (PluginManager.onlineMvProgress > 0.01
+                                    ? qsTr("MV %1%").arg(Math.round(PluginManager.onlineMvProgress * 100))
+                                    : qsTr("MV…"))
+                                : qsTr("MV")
+                            textStyle: Theme.typography.captionStrong
+                            tabularNumbers: true
+                            color: PluginManager.onlineMvLoading ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                        }
+                    }
+
+                    MouseArea {
+                        id: onlineMvArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: PluginManager.loadOnlineMvForCurrentTrack()
+                    }
+                    Tooltip {
+                        target: onlineMvPill
+                        hovered: onlineMvArea.containsMouse
+                        suppressed: onlineMvArea.pressed
+                        preferredSide: "bottom"
+                        text: PluginManager.onlineMvLoading
+                            ? qsTr("Downloading MV backdrop — click to cancel")
+                            : (PluginManager.onlineMvError !== ""
+                                ? PluginManager.onlineMvError
+                                : qsTr("Fetch online MV as synchronized background video"))
+                    }
+                }
                 IconButton {
                     visible: PlaybackController.hasStoryboard
                     iconName: "smart"
@@ -1480,7 +1556,7 @@ Item {
                     }
                     anchors.verticalCenter: parent.verticalCenter
                     visible: PlaybackController.hasTrack && LyricsModel.hasLyrics && !LyricsModel.instrumentalOnly
-                    width: lyricTranslateLabel.implicitWidth + 2 * Theme.spacing.s10
+                    width: lyricTranslateLabel.implicitWidth + 2 * Theme.spacing.s8
                     height: 30
                     radius: height / 2
                     color: activeOn
@@ -1577,6 +1653,19 @@ Item {
                     highlighted: overlay.lyricsExpanded
                     accessibleName: overlay.lyricsExpanded ? qsTr("Hide Lyrics") : qsTr("Show Lyrics")
                     onClicked: overlay.toggleLyrics()
+                }
+                IconButton {
+                    visible: PlaybackController.hasTrack
+                    iconName: "mic"
+                    iconColor: PlaybackController.vocalReduction > 0.01 ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                    hoverColor: Theme.darkPalette.fillHover
+                    highlighted: overlay.vocalMenuOpen || PlaybackController.vocalReduction > 0.01
+                    accessibleName: qsTr("Vocal Level")
+                    onClicked: {
+                        const next = !overlay.vocalMenuOpen;
+                        overlay.closeMenusExcept("vocal");
+                        overlay.vocalMenuOpen = next;
+                    }
                 }
                 IconButton {
                     iconName: "eq"
@@ -2103,11 +2192,18 @@ Item {
                                 spacing: Theme.spacing.s4
 
                                 IconButton {
-                                    readonly property bool inAnyPlaylist: PlaybackController.hasTrack
+                                    readonly property string canonicalPath: PluginManager.activeOnlineTrackKey !== ""
+                                        ? PluginManager.activeOnlineTrackKey
+                                        : PlaybackController.currentPath
+                                    readonly property bool canAddToPlaylist: PlaybackController.hasTrack
+                                        && (PluginManager.activeOnlineTrackKey !== ""
+                                            || (!PlaybackController.currentPath.startsWith("http://")
+                                                && !PlaybackController.currentPath.startsWith("https://")))
+                                    readonly property bool inAnyPlaylist: canAddToPlaylist
                                         && UserLibrary.revision >= 0
-                                        && UserLibrary.trackPlaylistCount(PlaybackController.currentPath) > 0
+                                        && UserLibrary.trackPlaylistCount(canonicalPath) > 0
                                     anchors.verticalCenter: parent.verticalCenter
-                                    enabled: PlaybackController.hasTrack
+                                    enabled: canAddToPlaylist
                                     iconSize: 18
                                     iconName: "playlist"
                                     iconColor: inAnyPlaylist ? overlay.stageAccent : Theme.darkPalette.labelSecondary
@@ -2125,7 +2221,8 @@ Item {
                                         && PluginManager.pluginSupportsCloudLike(cloudPluginId)
                                     readonly property bool isEphemeralPath: {
                                         const p = PlaybackController.currentPath.replace(/\\/g, "/").toLowerCase();
-                                        return p.startsWith("http://") || p.startsWith("https://") || p.indexOf("/cache/streams/") >= 0;
+                                        return p.startsWith("http://") || p.startsWith("https://")
+                                            || p.startsWith("online://") || p.indexOf("/cache/streams/") >= 0;
                                     }
                                     anchors.verticalCenter: parent.verticalCenter
                                     enabled: PlaybackController.hasTrack && (useCloudLike || !isEphemeralPath)
@@ -3212,7 +3309,7 @@ Item {
                     id: menuOffsetBox
                     visible: LyricsModel.hasLyrics && LyricsModel.synced
                     width: parent.width
-                    spacing: Theme.spacing.s6
+                    spacing: Theme.spacing.s8
 
                     property int repeatDeltaMs: 0
 
@@ -3244,7 +3341,7 @@ Item {
                         Row {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: Theme.spacing.s6
+                            spacing: Theme.spacing.s8
 
                             Label {
                                 anchors.verticalCenter: parent.verticalCenter
@@ -3654,6 +3751,193 @@ Item {
                         }
                     }
                 }
+                }
+            }
+        }
+
+        // Dismiss click layer for Apple Music Sing-style Vocal Level popover
+        MouseArea {
+            anchors.fill: parent
+            visible: overlay.vocalMenuOpen
+            z: 10
+            onClicked: overlay.vocalMenuOpen = false
+        }
+
+        Spring {
+            id: vocalPop
+            spec: Motion.snappy
+            target: overlay.vocalMenuOpen ? 1 : 0
+        }
+
+        // Apple Music Sing-style live Vocal Level slider popover
+        Rectangle {
+            id: vocalMenuCard
+            opacity: overlay.vocalMenuOpen ? 1.0 : 0.0
+            visible: opacity > 0.01
+            enabled: overlay.vocalMenuOpen
+            z: 11
+            anchors.top: topBar.bottom
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.spacing.s20
+            width: 300
+            height: vocalMenuCol.implicitHeight + 2 * Theme.spacing.s16
+            radius: Theme.radius.r16
+            color: Theme.darkPalette.surfaceRaised
+            border.width: 1
+            border.color: Theme.darkPalette.separator
+            clip: true
+            transformOrigin: Item.TopRight
+            scale: Motion.reduceMotion ? 1.0 : (0.94 + vocalPop.value * 0.06)
+            transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - vocalPop.value) * -8 }
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Motion.reduceMotion ? 0 : (overlay.vocalMenuOpen ? Motion.durationShort : Motion.durationMicro)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: overlay.vocalMenuOpen ? Motion.easeStandard : Motion.easeExit
+                }
+            }
+
+            Column {
+                id: vocalMenuCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.margins: Theme.spacing.s16
+                spacing: Theme.spacing.s12
+
+                Item {
+                    width: parent.width
+                    height: 22
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.spacing.s8
+
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "mic"
+                            size: 16
+                            color: PlaybackController.vocalReduction > 0.01 ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                        }
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Vocal Level")
+                            textStyle: Theme.typography.calloutStrong
+                            color: Theme.darkPalette.labelPrimary
+                        }
+                    }
+
+                    Label {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        tabularNumbers: true
+                        textStyle: Theme.typography.captionStrong
+                        color: PlaybackController.vocalReduction > 0.01 ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                        text: PlaybackController.vocalReduction <= 0.01
+                            ? qsTr("Original (100%)")
+                            : (PlaybackController.vocalReduction >= 0.99
+                                ? qsTr("Instrumental")
+                                : qsTr("Vocals %1%").arg(Math.round((1.0 - PlaybackController.vocalReduction) * 100)))
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 28
+
+                    Label {
+                        id: vocalMinLbl
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("0%")
+                        textStyle: Theme.typography.micro
+                        tabularNumbers: true
+                        color: Theme.darkPalette.labelTertiary
+                    }
+
+                    Label {
+                        id: vocalMaxLbl
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("100%")
+                        textStyle: Theme.typography.micro
+                        tabularNumbers: true
+                        color: Theme.darkPalette.labelTertiary
+                    }
+
+                    Slider {
+                        anchors.left: vocalMinLbl.right
+                        anchors.leftMargin: Theme.spacing.s8
+                        anchors.right: vocalMaxLbl.left
+                        anchors.rightMargin: Theme.spacing.s8
+                        anchors.verticalCenter: parent.verticalCenter
+                        trackColor: Theme.darkPalette.fillTrack
+                        fillColor: overlay.stageAccent
+                        knobColor: Theme.darkPalette.labelPrimary
+                        value: 1.0 - PlaybackController.vocalReduction
+                        accessibleName: qsTr("Vocal Level")
+                        onMoved: v => PlaybackController.vocalReduction = 1.0 - v
+
+                        WheelHandler {
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: event => {
+                                const delta = event.angleDelta.y > 0 ? -0.05 : 0.05;
+                                PlaybackController.vocalReduction = Math.max(0.0, Math.min(1.0, PlaybackController.vocalReduction + delta));
+                                event.accepted = true;
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing.s8
+
+                    Repeater {
+                        model: [
+                            { label: qsTr("Instrumental"), reduction: 1.0 },
+                            { label: qsTr("Guide 35%"), reduction: 0.65 },
+                            { label: qsTr("Original"), reduction: 0.0 }
+                        ]
+
+                        Rectangle {
+                            id: vocalPresetPill
+                            required property var modelData
+                            readonly property bool active: Math.abs(PlaybackController.vocalReduction - modelData.reduction) < 0.04
+                            width: (vocalMenuCol.width - 2 * Theme.spacing.s8) / 3
+                            height: 28
+                            radius: Theme.radius.r8
+                            color: active
+                                ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                                : (presetArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+                            border.width: active ? 1 : 0
+                            border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.6)
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: vocalPresetPill.modelData.label
+                                textStyle: Theme.typography.captionStrong
+                                color: vocalPresetPill.active ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                            }
+                            MouseArea {
+                                id: presetArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: PlaybackController.vocalReduction = vocalPresetPill.modelData.reduction
+                            }
+                        }
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: qsTr("64-bit Mid/Side vocal reduction · 140 Hz sub-bass protection")
+                    textStyle: Theme.typography.micro
+                    color: Theme.darkPalette.labelTertiary
                 }
             }
         }
@@ -5884,7 +6168,7 @@ Item {
                     radius: Theme.radius.r12
                     color: Qt.rgba(0.08, 0.09, 0.13, 0.94)
                     border.width: 1
-                    border.color: Theme.darkPalette.hairline
+                    border.color: Theme.darkPalette.separator
                     transformOrigin: Item.BottomLeft
                     scale: Motion.reduceMotion ? 1.0 : (0.94 + 0.06 * chartPickerPop.value)
                     transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - chartPickerPop.value) * 8 }
@@ -6592,25 +6876,50 @@ Item {
                         }
 
                         LoveButton {
+                            readonly property string cloudPluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
+                            readonly property string cloudTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
+                            readonly property bool useCloudLike: PlaybackController.hasTrack
+                                && cloudPluginId !== "" && cloudTrackId !== ""
+                                && PluginManager.pluginSupportsCloudLike(cloudPluginId)
+                            readonly property bool isEphemeralPath: {
+                                const p = PlaybackController.currentPath.replace(/\\/g, "/").toLowerCase();
+                                return p.startsWith("http://") || p.startsWith("https://")
+                                    || p.startsWith("online://") || p.indexOf("/cache/streams/") >= 0;
+                            }
                             anchors.verticalCenter: parent.verticalCenter
                             width: 28
                             height: 28
                             iconSize: 15
-                            enabled: PlaybackController.hasTrack
+                            enabled: PlaybackController.hasTrack && (useCloudLike || !isEphemeralPath)
                             iconColor: Theme.darkPalette.labelSecondary
                             hoverColor: Qt.rgba(1, 1, 1, 0.12)
-                            loved: PlaybackController.hasTrack && UserLibrary.revision >= 0 && UserLibrary.isLoved(PlaybackController.currentPath)
-                            onToggled: UserLibrary.toggleLove(PlaybackController.currentPath)
+                            loved: useCloudLike
+                                ? (PluginManager.cloudLikesVersion >= 0 && PluginManager.isCloudTrackLiked(cloudPluginId, cloudTrackId))
+                                : (PlaybackController.hasTrack && !isEphemeralPath && UserLibrary.revision >= 0 && UserLibrary.isLoved(PlaybackController.currentPath))
+                            onToggled: {
+                                if (useCloudLike) {
+                                    PluginManager.toggleCloudTrackLike(PluginManager.activeOnlineTrack);
+                                } else if (!isEphemeralPath) {
+                                    UserLibrary.toggleLove(PlaybackController.currentPath);
+                                }
+                            }
                         }
 
                         IconButton {
-                            readonly property bool inAnyPlaylist: PlaybackController.hasTrack
+                            readonly property string canonicalPath: PluginManager.activeOnlineTrackKey !== ""
+                                ? PluginManager.activeOnlineTrackKey
+                                : PlaybackController.currentPath
+                            readonly property bool canAddToPlaylist: PlaybackController.hasTrack
+                                && (PluginManager.activeOnlineTrackKey !== ""
+                                    || (!PlaybackController.currentPath.startsWith("http://")
+                                        && !PlaybackController.currentPath.startsWith("https://")))
+                            readonly property bool inAnyPlaylist: canAddToPlaylist
                                 && UserLibrary.revision >= 0
-                                && UserLibrary.trackPlaylistCount(PlaybackController.currentPath) > 0
+                                && UserLibrary.trackPlaylistCount(canonicalPath) > 0
                             anchors.verticalCenter: parent.verticalCenter
                             width: 28
                             height: 28
-                            enabled: PlaybackController.hasTrack
+                            enabled: canAddToPlaylist
                             iconName: "playlist"
                             iconSize: 15
                             iconColor: inAnyPlaylist ? overlay.stageAccent : Theme.darkPalette.labelSecondary

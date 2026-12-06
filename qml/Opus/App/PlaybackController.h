@@ -113,6 +113,8 @@ class PlaybackController : public QObject {
     Q_PROPERTY(double stereoWidth READ stereoWidth WRITE setStereoWidth NOTIFY spatialChanged)
     /// Bass-protected Karaoke vocal remover (>140 Hz center suppression, <140 Hz bass preserved).
     Q_PROPERTY(bool vocalRemover READ vocalRemover WRITE setVocalRemover NOTIFY spatialChanged)
+    /// Continuous Apple Music Sing-style vocal reduction in [0.0, 1.0] (0.0 = original vocals, 1.0 = karaoke).
+    Q_PROPERTY(double vocalReduction READ vocalReduction WRITE setVocalReduction NOTIFY spatialChanged)
     /// 64-bit stereo-linked soft-knee Night Mode dynamics compressor: "off", "gentle", "night".
     Q_PROPERTY(QString nightDynamics READ nightDynamics WRITE setNightDynamics NOTIFY spatialChanged)
     /// 64-bit Class-A triode analog warmth / even-harmonic exciter in [0.0, 1.0] (0.0 = bypass).
@@ -320,6 +322,10 @@ public:
     [[nodiscard]] bool hasVideo() const;
     [[nodiscard]] bool videoBackdropEnabled() const { return m_videoBackdropEnabled; }
     void setVideoBackdropEnabled(bool enabled);
+    /// Binds an online-fetched MV file as the video backdrop for the specified active track path.
+    void setOnlineMvVideoPath(const QString& trackPath, const QString& videoFilePath);
+    /// Resets the in-flight deferred-online resume guard after a failed resolve so Play can retry.
+    void resetDeferredOnlineResolving() { m_deferredOnlineResolving = false; }
     [[nodiscard]] QString storyboardPath() const;
     [[nodiscard]] int storyboardOffsetMs() const;
     [[nodiscard]] bool hasStoryboard() const;
@@ -399,6 +405,8 @@ public:
     void setStereoWidth(double width);
     [[nodiscard]] bool vocalRemover() const { return m_vocalRemover; }
     void setVocalRemover(bool enabled);
+    [[nodiscard]] double vocalReduction() const { return m_vocalReduction; }
+    void setVocalReduction(double amount);
     [[nodiscard]] QString nightDynamics() const { return m_nightDynamics; }
     void setNightDynamics(const QString& mode);
     [[nodiscard]] double tubeWarmth() const { return m_tubeWarmth; }
@@ -732,6 +740,7 @@ private:
     void apply(const State& state);
     void pushEqToEngine();
     void pushSpatialToEngine();
+    void clearOnlinePlaybackState(bool emitExternal = true);
     void pushConvolverToEngine();
     void applyAbxAudioChoice();
     void restoreAbxAudioState();
@@ -778,6 +787,7 @@ private:
     bool m_swapChannels = false;
     double m_stereoWidth = 1.0;
     bool m_vocalRemover = false;
+    double m_vocalReduction = 0.0;
     QString m_nightDynamics = QStringLiteral("off");
     double m_tubeWarmth = 0.0;
     QString m_monitorMode = QStringLiteral("stereo");
@@ -820,9 +830,12 @@ private:
     bool m_hasManualBeatOverride = false;
     bool m_onlineQueueActive = false;
     bool m_deferredOnlineTrack = false;
+    bool m_deferredOnlineResolving = false;
     double m_deferredOnlinePosition = 0.0;
     double m_pendingSeekOnStreamReady = -1.0;
     int m_pendingSeekGeneration = -1;
+    QString m_onlineMvTrackPath;
+    QString m_onlineMvPath;
     bool m_buffering = false;
     QString m_sourcePlatform;
     bool m_isOnlineStreamCached = false;

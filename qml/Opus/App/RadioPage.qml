@@ -133,13 +133,41 @@ Item {
         onTriggered: page.cloudLocatedFlashIndex = -1
     }
 
+    function handleEscape(): bool {
+        if (page.pendingCloudRemoveTrack !== null) {
+            page.pendingCloudRemoveTrack = null;
+            return true;
+        }
+        if (page.cloudCollectTrack !== null) {
+            page.cloudCollectTrack = null;
+            return true;
+        }
+        if (page.onlineSuggestionsOpen) {
+            page.onlineSuggestionsOpen = false;
+            return true;
+        }
+        if (PluginManager.onlineAlbumOpen) {
+            PluginManager.closeOnlineAlbum();
+            return true;
+        }
+        if (PluginManager.onlineArtistOpen) {
+            PluginManager.closeOnlineArtist();
+            return true;
+        }
+        if (page.showingOpenCloudPlaylist) {
+            PluginManager.closeAccountPlaylist();
+            return true;
+        }
+        return false;
+    }
+
     function locateCurrentTrack(): bool {
         if (!page.showingOpenCloudPlaylist || !PlaybackController.hasTrack)
             return false;
         let targetIdx = page.cloudPlayingFilteredIndex;
         if (targetIdx < 0 && page.cloudPlayingRawIndex >= 0 && page.cloudTrackFilterText.trim() !== "") {
-            cloudFilterDebounce.stop();
             page.cloudTrackFilterText = "";
+            cloudFilterDebounce.stop();
             page.rebuildFilteredCloudTracks();
             targetIdx = page.cloudPlayingRawIndex;
         }
@@ -183,7 +211,7 @@ Item {
             return;
         page.cloudPlaylistPage = clamped;
         page.rebuildPagedCloudTracks();
-        cloudPlaylistView.contentY = 0;
+        cloudPlaylistView.contentY = cloudPlaylistView.originY;
         cloudPlaylistScroller.snapToCurrent();
     }
 
@@ -234,7 +262,7 @@ Item {
         function onPlaylistPageSizeChanged(): void {
             page.cloudPlaylistPage = 1;
             page.rebuildPagedCloudTracks();
-            cloudPlaylistView.contentY = 0;
+            cloudPlaylistView.contentY = cloudPlaylistView.originY;
             cloudPlaylistScroller.snapToCurrent();
         }
     }
@@ -253,8 +281,9 @@ Item {
                 const restoreY = page.pendingRemoveScrollY;
                 page.pendingRemoveScrollY = -1;
                 Qt.callLater(function() {
-                    const maxY = Math.max(0, cloudPlaylistView.contentHeight - cloudPlaylistView.height);
-                    cloudPlaylistView.contentY = Math.min(restoreY, maxY);
+                    const minY = cloudPlaylistView.originY;
+                    const maxY = Math.max(minY, minY + cloudPlaylistView.contentHeight - cloudPlaylistView.height);
+                    cloudPlaylistView.contentY = Math.max(minY, Math.min(restoreY, maxY));
                     cloudPlaylistScroller.snapToCurrent();
                 });
             }

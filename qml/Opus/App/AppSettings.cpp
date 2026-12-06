@@ -18,6 +18,7 @@
 #include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QKeySequence>
+#include <QtGui/QScreen>
 #include <QtGui/QWindow>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QNetworkInterface>
@@ -2902,6 +2903,41 @@ void AppSettings::detachFloatingWindow(QObject* window) {
             }
         });
     }
+}
+
+bool AppSettings::isPointOnAnyScreen(int x, int y) const {
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    for (const QScreen* s : screens) {
+        if (s == nullptr) {
+            continue;
+        }
+        const QRect g = s->geometry();
+        if (x >= g.left() && x <= g.right() && y >= g.top() && y <= g.bottom()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QVariantMap AppSettings::screenBoundsAt(int gx, int gy) const {
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    const QScreen* chosen = nullptr;
+    for (const QScreen* s : screens) {
+        if (s != nullptr && s->geometry().contains(gx, gy)) {
+            chosen = s;
+            break;
+        }
+    }
+    if (chosen == nullptr) {
+        chosen = QGuiApplication::primaryScreen();
+    }
+    const QRect avail = chosen != nullptr ? chosen->availableGeometry() : QRect(0, 0, 1920, 1080);
+    return {
+        {QStringLiteral("x"), avail.x()},
+        {QStringLiteral("y"), avail.y()},
+        {QStringLiteral("width"), avail.width()},
+        {QStringLiteral("height"), avail.height()},
+    };
 }
 
 void AppSettings::quitApplication() {

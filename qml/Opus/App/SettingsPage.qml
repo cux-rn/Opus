@@ -2595,42 +2595,95 @@ Item {
 
                 Rectangle {
                     width: parent.width
-                    height: Math.max(karaokeText.implicitHeight, karaokeToggle.implicitHeight) + 2 * Theme.spacing.s16
+                    height: karaokeCol.implicitHeight + 2 * Theme.spacing.s16
                     radius: Theme.radius.r12
                     color: Theme.color.surfaceSunken
 
                     Column {
-                        id: karaokeText
+                        id: karaokeCol
                         anchors.left: parent.left
-                        anchors.leftMargin: Theme.spacing.s16
-                        anchors.right: karaokeToggle.left
-                        anchors.rightMargin: Theme.spacing.s16
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: Theme.spacing.s2
-
-                        Label {
-                            width: parent.width
-                            text: qsTr("Vocal remover (Karaoke mode)")
-                            textStyle: Theme.typography.body
-                        }
-                        Label {
-                            width: parent.width
-                            wrapMode: Text.WordWrap
-                            elide: Text.ElideNone
-                            text: qsTr("Suppresses center-panned vocals above 140 Hz in 64-bit Mid/Side while preserving sub-bass and kick drum punch.")
-                            textStyle: Theme.typography.callout
-                            color: Theme.color.labelSecondary
-                        }
-                    }
-
-                    Toggle {
-                        id: karaokeToggle
                         anchors.right: parent.right
-                        anchors.rightMargin: Theme.spacing.s16
                         anchors.verticalCenter: parent.verticalCenter
-                        checked: PlaybackController.vocalRemover
-                        accessibleName: qsTr("Vocal remover (Karaoke mode)")
-                        onToggled: checked => PlaybackController.vocalRemover = checked
+                        anchors.margins: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Item {
+                            width: parent.width
+                            height: Math.max(karaokeText.implicitHeight, karaokeToggle.implicitHeight)
+
+                            Column {
+                                id: karaokeText
+                                anchors.left: parent.left
+                                anchors.right: karaokeToggle.left
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: qsTr("Vocal remover (Karaoke mode)")
+                                    textStyle: Theme.typography.body
+                                }
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: qsTr("Suppresses center-panned vocals above 140 Hz in 64-bit Mid/Side while preserving sub-bass and kick drum punch.")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelSecondary
+                                }
+                            }
+
+                            Toggle {
+                                id: karaokeToggle
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                checked: PlaybackController.vocalRemover
+                                accessibleName: qsTr("Vocal remover (Karaoke mode)")
+                                onToggled: checked => PlaybackController.vocalRemover = checked
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: 28
+
+                            Label {
+                                id: vocalLevelCaption
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Vocal Level")
+                                textStyle: Theme.typography.callout
+                                color: Theme.color.labelSecondary
+                            }
+
+                            Label {
+                                id: vocalLevelValue
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 72
+                                horizontalAlignment: Text.AlignRight
+                                tabularNumbers: true
+                                textStyle: Theme.typography.captionStrong
+                                color: PlaybackController.vocalReduction > 0.01 ? Theme.color.accent : Theme.color.labelSecondary
+                                text: PlaybackController.vocalReduction <= 0.01
+                                    ? qsTr("100%")
+                                    : (PlaybackController.vocalReduction >= 0.99
+                                        ? qsTr("Instrumental")
+                                        : qsTr("%1%").arg(Math.round((1.0 - PlaybackController.vocalReduction) * 100)))
+                            }
+
+                            Slider {
+                                anchors.left: vocalLevelCaption.right
+                                anchors.leftMargin: Theme.spacing.s16
+                                anchors.right: vocalLevelValue.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                value: 1.0 - PlaybackController.vocalReduction
+                                accessibleName: qsTr("Vocal Level")
+                                onMoved: v => PlaybackController.vocalReduction = 1.0 - v
+                            }
+                        }
                     }
                 }
 
@@ -5669,10 +5722,11 @@ Item {
                             width: parent.width
                             wrapMode: Text.WordWrap
                             elide: Text.ElideNone
-                            text: qsTr("Local thumbnails: %1  ·  Remote covers: %2  ·  Online streams: %3  ·  Cloud playlists: %4")
+                            text: qsTr("Local thumbnails: %1  ·  Remote covers: %2  ·  Online streams: %3  ·  MV backdrops: %4  ·  Cloud playlists: %5")
                                 .arg(maintSection.formatCacheSize(PluginManager.cacheStats.thumbsBytes))
                                 .arg(maintSection.formatCacheSize(PluginManager.cacheStats.remoteCoversBytes))
                                 .arg(maintSection.formatCacheSize(PluginManager.cacheStats.streamsBytes))
+                                .arg(maintSection.formatCacheSize(PluginManager.cacheStats.mvBytes))
                                 .arg(maintSection.formatCacheSize(PluginManager.cacheStats.cloudBytes))
                             textStyle: Theme.typography.caption
                             color: Theme.color.labelSecondary
@@ -5743,6 +5797,12 @@ Item {
                                 variant: "secondary"
                                 text: qsTr("Clear Remote Covers")
                                 onClicked: PluginManager.clearRemoteCoverCache()
+                            }
+                            Button {
+                                height: 28
+                                variant: "secondary"
+                                text: qsTr("Clear MV Cache")
+                                onClicked: PluginManager.clearMvCache()
                             }
                             Button {
                                 height: 28

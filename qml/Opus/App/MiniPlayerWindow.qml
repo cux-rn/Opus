@@ -30,20 +30,7 @@ Window {
     title: qsTr("Opus Mini Player")
 
     function isPointOnAnyScreen(px: real, py: real): bool {
-        const screens = Qt.application.screens;
-        if (screens && screens.length > 0) {
-            for (let i = 0; i < screens.length; ++i) {
-                const s = screens[i];
-                if (px >= s.virtualX - 160 && px < s.virtualX + s.width - 60
-                    && py >= s.virtualY - 20 && py < s.virtualY + s.height - 32) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        const availW = Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920;
-        const availH = Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 1080;
-        return px >= 0 && py >= 0 && px < availW - 80 && py < availH - 40;
+        return AppSettings.isPointOnAnyScreen(Math.round(px + 80), Math.round(py + 24));
     }
 
     function positionInitial() {

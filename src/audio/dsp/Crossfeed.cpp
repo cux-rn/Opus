@@ -9,7 +9,8 @@ namespace opus::audio {
 
 bool SpatialSettings::isActive() const noexcept {
     return crossfeed != CrossfeedPreset::Off || std::abs(balance) > 1e-4 || mono || swapChannels ||
-           std::abs(stereoWidth - 1.0) > 1e-3 || vocalRemover || nightDynamics != NightDynamicsMode::Off ||
+           std::abs(stereoWidth - 1.0) > 1e-3 || vocalRemover || vocalReduction > 1e-4 ||
+           nightDynamics != NightDynamicsMode::Off ||
            tubeWarmth > 1e-4 || monitorMode != MonitorMode::Stereo || monoBassHz > 0 ||
            std::abs(channelDelayMs) > 1e-4 || (loudnessCompensation && volumeAttenuationDb > 0.1) ||
            subsonicFilter || std::abs(tiltDb) >= 0.05 || std::abs(channelTrimDb) >= 0.05 || cdDeEmphasis;
@@ -37,6 +38,11 @@ void Crossfeed::setSettings(const SpatialSettings& settings) {
     SpatialSettings clamped = settings;
     clamped.balance = std::clamp(clamped.balance, -1.0, 1.0);
     clamped.stereoWidth = std::clamp(clamped.stereoWidth, 0.0, 2.0);
+    clamped.vocalReduction = std::clamp(clamped.vocalReduction, 0.0, 1.0);
+    if (clamped.vocalReduction < 0.01) {
+        clamped.vocalReduction = clamped.vocalRemover ? 1.0 : 0.0;
+    }
+    clamped.vocalRemover = clamped.vocalReduction > 1e-4;
     clamped.tubeWarmth = std::clamp(clamped.tubeWarmth, 0.0, 1.0);
     clamped.monoBassHz = clamped.monoBassHz > 0 ? std::clamp(clamped.monoBassHz, 20, 300) : 0;
     clamped.channelDelayMs = std::clamp(clamped.channelDelayMs, -2.0, 2.0);
@@ -262,7 +268,9 @@ void Crossfeed::process(std::span<double> interleaved) {
     const bool doDeEmph = m_settings.cdDeEmphasis;
     const bool doSubsonic = m_settings.subsonicFilter;
     const bool doMono = m_settings.mono;
-    const bool doVocalRemover = !doMono && m_settings.vocalRemover;
+    const double vocalAmt = m_settings.effectiveVocalReduction();
+    const bool doVocalRemover = !doMono && vocalAmt > 1e-4;
+    const double vocalMidHighGain = doVocalRemover ? std::pow(0.06, vocalAmt) : 1.0;
     const bool doMonoBass = !doMono && m_settings.monoBassHz > 0;
     const bool doWidth = !doMono && std::abs(m_settings.stereoWidth - 1.0) > 1e-3;
     const double widthScale = m_settings.stereoWidth;
@@ -334,7 +342,7 @@ void Crossfeed::process(std::span<double> interleaved) {
             m_lpZ1 = m_lpB1 * mid - m_lpA1 * midLow + m_lpZ2;
             m_lpZ2 = m_lpB2 * mid - m_lpA2 * midLow;
             const double midHigh = mid - midLow;
-            const double midOut = midLow + 0.06 * midHigh;
+            const double midOut = midLow + vocalMidHighGain * midHigh;
             l = midOut + side;
             r = midOut - side;
         }

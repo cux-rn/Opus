@@ -339,8 +339,9 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
     const bool ok = reply->error() == QNetworkReply::NoError && !cancelled.load(std::memory_order_acquire);
     static constexpr qint64 kMaxCoverBytes = 8 * 1024 * 1024;
     const QByteArray bytes = ok ? reply->read(kMaxCoverBytes) : QByteArray();
+    const bool truncated = ok && !reply->atEnd();
     reply->deleteLater();
-    if (bytes.isEmpty()) {
+    if (bytes.isEmpty() || truncated) {
         return {};
     }
 
@@ -355,12 +356,19 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
     }
 
     if (!cacheFile.isEmpty()) {
-        QDir().mkpath(QFileInfo(cacheFile).absolutePath());
-        QSaveFile out(cacheFile);
-        if (out.open(QIODevice::WriteOnly)) {
-            if (out.write(bytes) == bytes.size() && out.commit()) {
-                static constexpr qint64 kMaxRemoteCoverCacheBytes = 256LL * 1024 * 1024;
-                pruneRemoteCoversIfNeeded(remoteDir, kMaxRemoteCoverCacheBytes);
+        static QMutex s_coverWriteMutex;
+        static std::atomic<int> s_coverWriteCount{0};
+        QMutexLocker writeLock(&s_coverWriteMutex);
+        if (!QFile::exists(cacheFile)) {
+            QDir().mkpath(QFileInfo(cacheFile).absolutePath());
+            QSaveFile out(cacheFile);
+            if (out.open(QIODevice::WriteOnly)) {
+                if (out.write(bytes) == bytes.size() && out.commit()) {
+                    if ((s_coverWriteCount.fetch_add(1, std::memory_order_relaxed) & 31) == 0) {
+                        static constexpr qint64 kMaxRemoteCoverCacheBytes = 256LL * 1024 * 1024;
+                        pruneRemoteCoversIfNeeded(remoteDir, kMaxRemoteCoverCacheBytes);
+                    }
+                }
             }
         }
     }
