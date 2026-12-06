@@ -24,8 +24,18 @@ Item {
     function activeArt(): Image { return bg.activeIsA ? artA : artB; }
     function standbyArt(): Image { return bg.activeIsA ? artB : artA; }
 
+    function resolveBackdropUrl(raw: string): string {
+        if (raw.startsWith("http://") || raw.startsWith("https://")) {
+            return "image://cover/u:" + Qt.btoa(encodeURIComponent(raw))
+                .replace(/\+/g, "-")
+                .replace(/\//g, "_")
+                .replace(/=+$/, "");
+        }
+        return raw;
+    }
+
     function applySource(): void {
-        const next = bg.source.toString();
+        const next = bg.resolveBackdropUrl(bg.source.toString());
         const cur = activeArt();
         if (next === cur.source.toString() && cur.status === Image.Ready)
             return;

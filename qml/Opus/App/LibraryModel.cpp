@@ -3659,12 +3659,43 @@ QString LibraryModel::matchTrackHint(const QString& title, const QString& artist
             return {0, {}};
         }
         const QString na = normalizeCompanionMeta(qArtist, false);
-        static const QRegularExpression kSep(QStringLiteral(R"([,&/、×x]+)"));
+        static const QRegularExpression kSep(
+            QStringLiteral(R"((?:\s*(?:[,&/、×]|\bx\b|\bvs\.?\b|\bfeat\.?\b|\bft\.?\b)\s*)+)"),
+            QRegularExpression::CaseInsensitiveOption);
         const QStringList qaParts = qArtist.toCaseFolded().split(kSep, Qt::SkipEmptyParts);
+
+        auto versionQualifierMask = [](const QString& raw) -> unsigned {
+            const QString s = raw.toCaseFolded();
+            unsigned mask = 0;
+            static const QRegularExpression kInst(
+                QStringLiteral(R"((?:\binstrumental\b|\boff[\s-]*vocal\b|\binst\.?\b|\bkaraoke\b|伴奏|纯音乐))"));
+            static const QRegularExpression kLive(QStringLiteral(R"((?:\blive\b|\bconcert\b|现场版?))"));
+            static const QRegularExpression kRemix(
+                QStringLiteral(R"((?:\bremix\b|\bbootleg\b|\bmashup\b|\bvip\s+mix\b))"));
+            static const QRegularExpression kShort(
+                QStringLiteral(R"((?:\btv[\s-]*size\b|\bshort[\s-]*ver|\bgame[\s-]*ver|\banime[\s-]*size\b|\bcut[\s-]*ver))"));
+            static const QRegularExpression kAcoustic(
+                QStringLiteral(R"((?:\bacoustic\b|\bunplugged\b|\bpiano\s+ver))"));
+            static const QRegularExpression kSpeed(
+                QStringLiteral(R"((?:\bnightcore\b|\bsped[\s-]*up\b|\bslowed\b))"));
+            static const QRegularExpression kCover(QStringLiteral(R"((?:\bcover\b|翻唱))"));
+            if (kInst.match(s).hasMatch()) mask |= 1u << 0;
+            if (kLive.match(s).hasMatch()) mask |= 1u << 1;
+            if (kRemix.match(s).hasMatch()) mask |= 1u << 2;
+            if (kShort.match(s).hasMatch()) mask |= 1u << 3;
+            if (kAcoustic.match(s).hasMatch()) mask |= 1u << 4;
+            if (kSpeed.match(s).hasMatch()) mask |= 1u << 5;
+            if (kCover.match(s).hasMatch()) mask |= 1u << 6;
+            return mask;
+        };
+        const unsigned qQualMask = versionQualifierMask(qTitle);
 
         int bestScore = 0;
         QString bestPath;
         for (const Entry& e : m_entries) {
+            if (versionQualifierMask(e.title) != qQualMask) {
+                continue;
+            }
             const QString et = normalizeCompanionMeta(e.title, true);
             if (et.size() < 2) {
                 continue;
@@ -3710,9 +3741,12 @@ QString LibraryModel::matchTrackHint(const QString& title, const QString& artist
                             }
                         }
                     }
-                }
-                // Guard against matching a different artist on short generic titles.
-                if (artistScore == 0) {
+                    // Never cross-match two tracks that explicitly name different artists.
+                    if (artistScore == 0) {
+                        continue;
+                    }
+                } else {
+                    // Local file has no artist tag: only accept exact long-title + tight duration match.
                     if (titleScore < 100 || nt.size() < 5) {
                         continue;
                     }
@@ -3725,7 +3759,8 @@ QString LibraryModel::matchTrackHint(const QString& title, const QString& artist
             int durScore = 0;
             if (durationSec > 10.0 && e.duration > 10.0) {
                 const double diff = std::abs(durationSec - e.duration);
-                if (diff > 20.0 && artistScore == 0) {
+                const double maxDiff = std::max(18.0, durationSec * 0.14);
+                if (diff > maxDiff) {
                     continue;
                 }
                 if (diff <= 5.0) {

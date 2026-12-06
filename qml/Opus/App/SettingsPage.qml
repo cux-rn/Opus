@@ -5235,54 +5235,173 @@ Item {
                     onTriggered: maintSection.diagnosticsCopied = false
                 }
 
+                Component.onCompleted: PluginManager.refreshCacheStats()
+
+                function formatCacheSize(bytes): string {
+                    const b = Number(bytes ?? 0);
+                    if (b < 1024)
+                        return b + " B";
+                    if (b < 1024 * 1024)
+                        return (b / 1024).toFixed(1) + " KB";
+                    if (b < 1024 * 1024 * 1024)
+                        return (b / (1024 * 1024)).toFixed(1) + " MB";
+                    return (b / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+                }
+
                 Label {
                     text: qsTr("Maintenance")
                     textStyle: Theme.typography.title2
                 }
 
+                // Online & Cover Storage Cache Panel (live disk usage + configurable stream cap + 1-click clear)
                 Rectangle {
                     width: parent.width
-                    height: Math.max(cacheText.implicitHeight, cacheBtn.implicitHeight) + 2 * Theme.spacing.s16
+                    height: cacheCardCol.implicitHeight + 2 * Theme.spacing.s16
                     radius: Theme.radius.r12
                     color: Theme.color.surfaceSunken
 
                     Column {
-                        id: cacheText
+                        id: cacheCardCol
                         anchors.left: parent.left
-                        anchors.leftMargin: Theme.spacing.s16
-                        anchors.right: cacheBtn.left
-                        anchors.rightMargin: Theme.spacing.s16
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: Theme.spacing.s2
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
 
-                        Label {
+                        Item {
                             width: parent.width
-                            text: qsTr("Cover thumbnail cache")
-                            textStyle: Theme.typography.body
+                            height: 28
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Cache & Offline Storage") + " · " + maintSection.formatCacheSize(PluginManager.cacheStats.totalBytes)
+                                textStyle: Theme.typography.headline
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s8
+
+                                Button {
+                                    height: 28
+                                    variant: "plain"
+                                    text: qsTr("Refresh")
+                                    onClicked: PluginManager.refreshCacheStats()
+                                }
+
+                                Button {
+                                    id: cacheBtn
+                                    height: 28
+                                    variant: maintSection.confirmClearCache ? "primary" : "secondary"
+                                    text: maintSection.confirmClearCache ? qsTr("Click Again to Clear All") : qsTr("Clear All")
+                                    onClicked: {
+                                        if (maintSection.confirmClearCache) {
+                                            maintSection.confirmClearCache = false;
+                                            LibraryModel.clearCoverCache();
+                                            PluginManager.clearAllOnlineCaches();
+                                        } else {
+                                            maintSection.confirmClearCache = true;
+                                        }
+                                    }
+                                }
+                            }
                         }
+
                         Label {
                             width: parent.width
                             wrapMode: Text.WordWrap
                             elide: Text.ElideNone
-                            text: qsTr("Removes cached disk thumbnails only; thumbnails regenerate automatically as you scroll.")
-                            textStyle: Theme.typography.callout
+                            text: qsTr("Local thumbnails: %1  ·  Remote covers: %2  ·  Online streams: %3  ·  Cloud playlists: %4")
+                                .arg(maintSection.formatCacheSize(PluginManager.cacheStats.thumbsBytes))
+                                .arg(maintSection.formatCacheSize(PluginManager.cacheStats.remoteCoversBytes))
+                                .arg(maintSection.formatCacheSize(PluginManager.cacheStats.streamsBytes))
+                                .arg(maintSection.formatCacheSize(PluginManager.cacheStats.cloudBytes))
+                            textStyle: Theme.typography.caption
                             color: Theme.color.labelSecondary
                         }
-                    }
 
-                    Button {
-                        id: cacheBtn
-                        anchors.right: parent.right
-                        anchors.rightMargin: Theme.spacing.s16
-                        anchors.verticalCenter: parent.verticalCenter
-                        variant: maintSection.confirmClearCache ? "primary" : "secondary"
-                        text: maintSection.confirmClearCache ? qsTr("Click Again to Clear") : qsTr("Clear Cache")
-                        onClicked: {
-                            if (maintSection.confirmClearCache) {
-                                maintSection.confirmClearCache = false;
-                                LibraryModel.clearCoverCache();
-                            } else {
-                                maintSection.confirmClearCache = true;
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Label {
+                                height: 28
+                                verticalAlignment: Text.AlignVCenter
+                                text: qsTr("Online stream cache limit:")
+                                textStyle: Theme.typography.caption
+                                color: Theme.color.labelSecondary
+                            }
+
+                            Repeater {
+                                model: [
+                                    { label: qsTr("Off"), mb: 0 },
+                                    { label: "256 MB", mb: 256 },
+                                    { label: "512 MB", mb: 512 },
+                                    { label: "1 GB", mb: 1024 },
+                                    { label: "2 GB", mb: 2048 }
+                                ]
+                                delegate: Rectangle {
+                                    id: capChip
+                                    required property var modelData
+                                    readonly property bool selected: AppSettings.streamCacheMaxMb === Number(capChip.modelData.mb)
+                                    height: 28
+                                    width: capLbl.implicitWidth + 2 * Theme.spacing.s12
+                                    radius: height / 2
+                                    color: selected ? Theme.color.fillSelected
+                                        : capArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+                                    border.width: 1
+                                    border.color: selected ? Theme.color.accent : Theme.color.separator
+
+                                    Label {
+                                        id: capLbl
+                                        anchors.centerIn: parent
+                                        text: String(capChip.modelData.label)
+                                        textStyle: Theme.typography.caption
+                                        color: capChip.selected ? Theme.color.accent : Theme.color.labelSecondary
+                                    }
+                                    MouseArea {
+                                        id: capArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: AppSettings.streamCacheMaxMb = Number(capChip.modelData.mb)
+                                    }
+                                }
+                            }
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Button {
+                                height: 28
+                                variant: "secondary"
+                                text: qsTr("Clear Streams")
+                                onClicked: PluginManager.clearStreamCache()
+                            }
+                            Button {
+                                height: 28
+                                variant: "secondary"
+                                text: qsTr("Clear Remote Covers")
+                                onClicked: PluginManager.clearRemoteCoverCache()
+                            }
+                            Button {
+                                height: 28
+                                variant: "secondary"
+                                text: qsTr("Clear Cloud Cache")
+                                onClicked: PluginManager.clearCloudCache()
+                            }
+                            Button {
+                                height: 28
+                                variant: "secondary"
+                                text: qsTr("Clear Thumbnails")
+                                onClicked: {
+                                    LibraryModel.clearCoverCache();
+                                    PluginManager.refreshCacheStats();
+                                }
                             }
                         }
                     }

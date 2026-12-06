@@ -262,13 +262,30 @@ Window {
                     onClicked: PlaybackController.next()
                 }
                 LoveButton {
+                    readonly property string cloudPluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
+                    readonly property string cloudTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
+                    readonly property bool useCloudLike: PlaybackController.hasTrack
+                        && cloudPluginId !== "" && cloudTrackId !== ""
+                        && PluginManager.pluginSupportsCloudLike(cloudPluginId)
+                    readonly property bool isEphemeralPath: {
+                        const p = PlaybackController.currentPath.replace(/\\/g, "/").toLowerCase();
+                        return p.startsWith("http://") || p.startsWith("https://") || p.indexOf("/cache/streams/") >= 0;
+                    }
                     width: 28
                     height: 28
                     iconSize: 15
-                    loved: mini.isLoved
+                    loved: useCloudLike
+                        ? (PluginManager.cloudLikesVersion >= 0 && PluginManager.isCloudTrackLiked(cloudPluginId, cloudTrackId))
+                        : (!isEphemeralPath && mini.isLoved)
                     iconColor: Theme.color.labelSecondary
-                    enabled: PlaybackController.hasTrack
-                    onToggled: UserLibrary.toggleLove(PlaybackController.currentPath)
+                    enabled: PlaybackController.hasTrack && (useCloudLike || !isEphemeralPath)
+                    onToggled: {
+                        if (useCloudLike) {
+                            PluginManager.toggleCloudTrackLike(PluginManager.activeOnlineTrack);
+                        } else if (!isEphemeralPath) {
+                            UserLibrary.toggleLove(PlaybackController.currentPath);
+                        }
+                    }
                 }
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter

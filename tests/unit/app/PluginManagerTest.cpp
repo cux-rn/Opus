@@ -492,5 +492,103 @@ TEST(PluginManagerTest, SupportsCloudTrackLikeAndPlaylistEditLifecycle) {
     PluginManager::setPluginsDirForTests({});
 }
 
+TEST(PluginManagerTest, MultiPlatformSearchFilterPartialAuthErrorsAndCacheStats) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PluginManager::setPluginsDirForTests(tmp.path());
+
+    // Platform A: healthy playlists + search
+    {
+        const QString dirA = QDir(tmp.path()).filePath(QStringLiteral("plat-a"));
+        ASSERT_TRUE(QDir().mkpath(dirA));
+        QFile mf(QDir(dirA).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"({"id":"plat-a","name":"Platform A","version":"1.0.0","entry":"main.js","permissions":[]})");
+        QFile js(QDir(dirA).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(js.open(QIODevice::WriteOnly));
+        js.write(R"js(
+            function searchTracks(q) {
+                return [{ id: "a1", title: "Alpha " + q.keyword, artist: "Artist A", duration: 180 }];
+            }
+            function listAccountPlaylists() {
+                return { ok: true, playlists: [{ id: "pa1", name: "List A", trackCount: 2 }] };
+            }
+        )js");
+    }
+    // Platform B: expired auth + search
+    {
+        const QString dirB = QDir(tmp.path()).filePath(QStringLiteral("plat-b"));
+        ASSERT_TRUE(QDir().mkpath(dirB));
+        QFile mf(QDir(dirB).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"({"id":"plat-b","name":"Platform B","version":"1.0.0","entry":"main.js","permissions":[]})");
+        QFile js(QDir(dirB).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(js.open(QIODevice::WriteOnly));
+        js.write(R"js(
+            function searchTracks(q) {
+                return [{ id: "b1", title: "Beta " + q.keyword, artist: "Artist B", duration: 200 }];
+            }
+            function listAccountPlaylists() {
+                return { ok: false, playlists: [], error: "Platform B cookie expired" };
+            }
+        )js");
+    }
+
+    PluginManager mgr;
+    mgr.setPluginEnabled(QStringLiteral("plat-a"), true);
+    mgr.setPluginEnabled(QStringLiteral("plat-b"), true);
+    EXPECT_EQ(mgr.onlineTrackSources().size(), 2);
+
+    auto waitDone = [&](auto isBusy, auto signal) {
+        QEventLoop loop;
+        QObject::connect(&mgr, signal, &loop, [&]() {
+            if (!isBusy()) {
+                loop.quit();
+            }
+        });
+        QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+        if (isBusy()) {
+            loop.exec();
+        }
+    };
+
+    // Filtered search returns only Platform B tracks.
+    mgr.searchOnlineTracks(QStringLiteral("Sky"), QStringLiteral("plat-b"));
+    waitDone([&] { return mgr.onlineTracksSearching(); }, &PluginManager::onlineTracksChanged);
+    ASSERT_EQ(mgr.onlineTrackResults().size(), 1);
+    EXPECT_EQ(mgr.onlineTrackResults().at(0).toMap().value(QStringLiteral("pluginId")).toString(),
+              QStringLiteral("plat-b"));
+
+    // Partial auth failure: Platform A playlists load AND Platform B error is NOT silently swallowed.
+    mgr.loadAccountPlaylists();
+    waitDone([&] { return mgr.accountPlaylistsLoading(); }, &PluginManager::accountPlaylistsChanged);
+    EXPECT_EQ(mgr.accountPlaylists().size(), 1);
+    ASSERT_EQ(mgr.accountPlaylistErrors().size(), 1);
+    EXPECT_EQ(mgr.accountPlaylistErrors().at(0).toMap().value(QStringLiteral("pluginId")).toString(),
+              QStringLiteral("plat-b"));
+
+    // Cache stats reflect persisted cloud playlists.json and clearAllOnlineCaches() wipes it cleanly.
+    {
+        QEventLoop loop;
+        QObject::connect(&mgr, &PluginManager::cacheStatsChanged, &loop, &QEventLoop::quit);
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        mgr.refreshCacheStats();
+        loop.exec();
+    }
+    EXPECT_GT(mgr.cacheStats().value(QStringLiteral("cloudBytes")).toLongLong(), 0);
+
+    {
+        QEventLoop loop;
+        QObject::connect(&mgr, &PluginManager::cacheStatsChanged, &loop, &QEventLoop::quit);
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        mgr.clearAllOnlineCaches();
+        loop.exec();
+    }
+    EXPECT_EQ(mgr.cacheStats().value(QStringLiteral("cloudBytes")).toLongLong(), 0);
+
+    PluginManager::setPluginsDirForTests({});
+}
+
 } // namespace
 } // namespace opus::ui

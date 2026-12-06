@@ -19,6 +19,10 @@
 
 class QJSEngine;
 
+namespace opus::audio {
+class PlayOrder;
+}
+
 namespace opus::ui {
 
 class AppSettings;
@@ -57,6 +61,8 @@ class PluginManager : public QObject {
     Q_PROPERTY(QStringList containerExtensions READ containerExtensions NOTIFY pluginsChanged)
     /// True when at least one enabled plugin exports `searchTracks(query)` for online track streaming.
     Q_PROPERTY(bool hasOnlineTrackPlugins READ hasOnlineTrackPlugins NOTIFY pluginsChanged)
+    /// Enabled online track search plugins (`[{ id, name }]`) for platform filter chips.
+    Q_PROPERTY(QVariantList onlineTrackSources READ onlineTrackSources NOTIFY pluginsChanged)
     Q_PROPERTY(bool onlineTracksSearching READ onlineTracksSearching NOTIFY onlineTracksChanged)
     Q_PROPERTY(bool onlineTrackResolving READ onlineTrackResolving NOTIFY onlineTracksChanged)
     Q_PROPERTY(QVariantList onlineTrackResults READ onlineTrackResults NOTIFY onlineTracksChanged)
@@ -68,6 +74,7 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool onlineDownloading READ onlineDownloading NOTIFY onlineDownloadChanged)
     Q_PROPERTY(double onlineDownloadProgress READ onlineDownloadProgress NOTIFY onlineDownloadChanged)
     Q_PROPERTY(QString onlineDownloadTitle READ onlineDownloadTitle NOTIFY onlineDownloadChanged)
+    Q_PROPERTY(QString onlineDownloadArtist READ onlineDownloadArtist NOTIFY onlineDownloadChanged)
     Q_PROPERTY(QString onlineDownloadStatus READ onlineDownloadStatus NOTIFY onlineDownloadChanged)
     Q_PROPERTY(QString onlineDownloadPath READ onlineDownloadPath NOTIFY onlineDownloadChanged)
     Q_PROPERTY(bool onlineDownloadOk READ onlineDownloadOk NOTIFY onlineDownloadChanged)
@@ -78,6 +85,8 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool accountPlaylistsLoading READ accountPlaylistsLoading NOTIFY accountPlaylistsChanged)
     Q_PROPERTY(QVariantList accountPlaylists READ accountPlaylists NOTIFY accountPlaylistsChanged)
     Q_PROPERTY(QString accountPlaylistsError READ accountPlaylistsError NOTIFY accountPlaylistsChanged)
+    /// Per-plugin cloud account errors (`[{ pluginId, pluginName, error }]`) so partial auth failures stay visible.
+    Q_PROPERTY(QVariantList accountPlaylistErrors READ accountPlaylistErrors NOTIFY accountPlaylistsChanged)
     Q_PROPERTY(bool accountPlaylistTracksLoading READ accountPlaylistTracksLoading NOTIFY accountPlaylistTracksChanged)
     Q_PROPERTY(QVariantList accountPlaylistTracks READ accountPlaylistTracks NOTIFY accountPlaylistTracksChanged)
     Q_PROPERTY(QString activeCloudPlaylistId READ activeCloudPlaylistId NOTIFY accountPlaylistTracksChanged)
@@ -97,6 +106,8 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool cloudActionRunning READ cloudActionRunning NOTIFY cloudActionChanged)
     Q_PROPERTY(bool cloudActionOk READ cloudActionOk NOTIFY cloudActionChanged)
     Q_PROPERTY(QString cloudActionMessage READ cloudActionMessage NOTIFY cloudActionChanged)
+    /// Disk usage stats across all Opus caches (`thumbsBytes`, `remoteCoversBytes`, `streamsBytes`, `cloudBytes`, `totalBytes`, ...).
+    Q_PROPERTY(QVariantMap cacheStats READ cacheStats NOTIFY cacheStatsChanged)
 
 public:
     struct PluginInfo {
@@ -136,6 +147,7 @@ public:
     [[nodiscard]] int enabledCount() const;
     [[nodiscard]] QStringList containerExtensions() const;
     [[nodiscard]] bool hasOnlineTrackPlugins() const;
+    [[nodiscard]] QVariantList onlineTrackSources() const;
     [[nodiscard]] bool onlineTracksSearching() const { return m_onlineTracksSearching; }
     [[nodiscard]] bool onlineTrackResolving() const { return m_onlineTrackResolving; }
     [[nodiscard]] QVariantList onlineTrackResults() const { return m_onlineTrackResults; }
@@ -147,6 +159,7 @@ public:
     [[nodiscard]] bool onlineDownloading() const { return m_onlineDownloading; }
     [[nodiscard]] double onlineDownloadProgress() const { return m_onlineDownloadProgress; }
     [[nodiscard]] QString onlineDownloadTitle() const { return m_onlineDownloadTitle; }
+    [[nodiscard]] QString onlineDownloadArtist() const { return m_onlineDownloadArtist; }
     [[nodiscard]] QString onlineDownloadStatus() const { return m_onlineDownloadStatus; }
     [[nodiscard]] QString onlineDownloadPath() const { return m_onlineDownloadPath; }
     [[nodiscard]] bool onlineDownloadOk() const { return m_onlineDownloadOk; }
@@ -155,6 +168,7 @@ public:
     [[nodiscard]] bool accountPlaylistsLoading() const { return m_accountPlaylistsLoading; }
     [[nodiscard]] QVariantList accountPlaylists() const { return m_accountPlaylists; }
     [[nodiscard]] QString accountPlaylistsError() const { return m_accountPlaylistsError; }
+    [[nodiscard]] QVariantList accountPlaylistErrors() const { return m_accountPlaylistErrors; }
     [[nodiscard]] bool accountPlaylistTracksLoading() const { return m_accountPlaylistTracksLoading; }
     [[nodiscard]] QVariantList accountPlaylistTracks() const { return m_accountPlaylistTracks; }
     [[nodiscard]] QString activeCloudPlaylistId() const { return m_activeCloudPlaylistId; }
@@ -171,6 +185,7 @@ public:
     [[nodiscard]] bool cloudActionRunning() const { return m_cloudActionRunning; }
     [[nodiscard]] bool cloudActionOk() const { return m_cloudActionOk; }
     [[nodiscard]] QString cloudActionMessage() const { return m_cloudActionMessage; }
+    [[nodiscard]] QVariantMap cacheStats() const { return m_cacheStats; }
 
     /// Scans `pluginsDirectory` for `manifest.json` entries and loads enabled plugins.
     Q_INVOKABLE void reloadPlugins();
@@ -220,10 +235,12 @@ public:
     /// Dispatches `onTrackChanged(track)` to all loaded plugins with `playback.read` permission.
     void notifyTrackChanged(const QVariantMap& trackInfo);
 
-    /// Searches all enabled plugins implementing `searchTracks(query)` concurrently off the UI thread.
-    Q_INVOKABLE void searchOnlineTracks(const QString& keyword);
+    /// Searches all enabled plugins (or a single `pluginFilterId` if non-empty) implementing `searchTracks(query)`.
+    Q_INVOKABLE void searchOnlineTracks(const QString& keyword, const QString& pluginFilterId = {});
     /// Clears online track search results and errors.
     Q_INVOKABLE void clearOnlineTracks();
+    /// Dismisses the current online playback error message without clearing search results.
+    Q_INVOKABLE void clearOnlineTracksError();
     /// Resolves (if needed via `resolveTrackStream(track)`) and streams an online track result through
     /// `PlaybackController::playOnlineTrack`, optionally loading plugin-returned lyrics into `LyricsModel`.
     Q_INVOKABLE void playOnlineTrackResult(const QVariantMap& track, opus::ui::PlaybackController* playback,
@@ -247,6 +264,22 @@ public:
     Q_INVOKABLE void reverseOnlineUpNext();
     /// Clears all upcoming tracks after the currently playing entry in the online queue.
     Q_INVOKABLE void clearOnlineQueue();
+    /// Appends an online track to the end of the active online queue (or starts playing it if idle).
+    Q_INVOKABLE void enqueueOnlineTrack(const QVariantMap& track);
+    /// Inserts an online track right after the currently playing entry in the active online queue.
+    Q_INVOKABLE void playNextOnlineTrack(const QVariantMap& track);
+    /// Refreshes the currently open cloud playlist's tracks from its platform.
+    Q_INVOKABLE void refreshActiveCloudPlaylist();
+    /// Scans all persistent cache directories asynchronously and updates `cacheStats`.
+    Q_INVOKABLE void refreshCacheStats();
+    /// Clears the online audio stream LRU cache (`cache/streams`).
+    Q_INVOKABLE void clearStreamCache();
+    /// Clears the remote cover art disk cache (`cache/remote_covers`).
+    Q_INVOKABLE void clearRemoteCoverCache();
+    /// Clears cached cloud playlist metadata & tracklists (`cache/cloud`).
+    Q_INVOKABLE void clearCloudCache();
+    /// Clears remote covers, online audio streams, and cloud playlist caches together.
+    Q_INVOKABLE void clearAllOnlineCaches();
     /// Returns the existing downloaded local file path in `Music/Opus Downloads/` if already saved, or "".
     Q_INVOKABLE [[nodiscard]] QString findDownloadedTrackPath(const QString& title,
                                                               const QString& artist) const;
@@ -315,6 +348,7 @@ signals:
     void onlineQueueChanged();
     void cloudLikesChanged();
     void cloudActionChanged();
+    void cacheStatsChanged();
 
 private:
     struct LoadedRuntime {
@@ -348,16 +382,22 @@ private:
     void unloadPluginRuntime(const QString& id);
     void unloadAllRuntimes();
     void syncDownloadsIntoLibrary();
+    void resetOnlinePlaybackContext();
+    void syncOnlineOrderModes();
     void advanceOnlineQueue(int delta, bool fromAutoEnd);
+    void handleOnlineTrackFailure(const QString& reason, bool allowRetry);
     void loadCloudPlaylistsCache();
     void saveCloudPlaylistsCache() const;
     QVariantList loadCloudPlaylistTracksCache(const QString& pluginId, const QString& playlistId) const;
     void saveCloudPlaylistTracksCache(const QString& pluginId, const QString& playlistId,
                                       const QVariantList& tracks) const;
+    [[nodiscard]] QString pluginQualityTag(const QString& pluginId) const;
     [[nodiscard]] QString findCachedStreamPath(const QString& pluginId, const QString& trackId) const;
     void cacheOnlineStreamInBackground(const QString& pluginId, const QString& trackId,
                                        const QString& streamUrl, const QString& lyricsText,
-                                       const QString& proxyUrl);
+                                       const QString& proxyUrl, const QVariantMap& streamHeaders = {},
+                                       const QString& formatHint = {}, double expectedDurationSec = 0.0,
+                                       bool isTrial = false);
 
     QPointer<PlaybackController> m_playback;
     QPointer<LibraryModel> m_library;
@@ -382,6 +422,7 @@ private:
     bool m_onlineDownloading = false;
     double m_onlineDownloadProgress = 0.0;
     QString m_onlineDownloadTitle;
+    QString m_onlineDownloadArtist;
     QString m_onlineDownloadStatus;
     QString m_onlineDownloadPath;
     bool m_onlineDownloadOk = false;
@@ -389,21 +430,28 @@ private:
 
     QVariantList m_onlineQueue;
     int m_onlineQueueIndex = -1;
+    std::unique_ptr<audio::PlayOrder> m_onlineOrder;
+    std::vector<int> m_onlineHistory;
     QPointer<LyricsModel> m_onlineQueueLyrics;
     QString m_onlineQueueProxy;
     QString m_playingCloudQueueLocalPath;
     std::shared_ptr<std::atomic_bool> m_onlineResolveCancel;
+    std::shared_ptr<std::atomic_bool> m_cacheCancel;
     int m_onlineAutoSkipStreak = 0;
+    bool m_retriedCurrentStream = false;
     QSet<QString> m_cachingStreamKeys;
     QThreadPool m_resolvePool;
+    QThreadPool m_cachePool;
 
     std::uint64_t m_accountPlaylistsGen = 0;
     std::uint64_t m_accountPlaylistTracksGen = 0;
     bool m_accountPlaylistsLoading = false;
     QVariantList m_accountPlaylists;
     QString m_accountPlaylistsError;
+    QVariantList m_accountPlaylistErrors;
     bool m_accountPlaylistTracksLoading = false;
     QVariantList m_accountPlaylistTracks;
+    QVariantMap m_activeCloudPlaylistObj;
     QString m_activeCloudPlaylistId;
     QString m_activeCloudPlaylistName;
     QString m_activeCloudPlaylistSource;
@@ -418,6 +466,7 @@ private:
     bool m_cloudActionRunning = false;
     bool m_cloudActionOk = false;
     QString m_cloudActionMessage;
+    QVariantMap m_cacheStats;
 };
 
 } // namespace opus::ui

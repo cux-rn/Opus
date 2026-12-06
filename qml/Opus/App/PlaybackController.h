@@ -208,6 +208,10 @@ class PlaybackController : public QObject {
     Q_PROPERTY(QVariantList signalPath READ signalPath NOTIFY stateChanged)
     Q_PROPERTY(double position READ position NOTIFY positionChanged)
     Q_PROPERTY(double duration READ duration NOTIFY stateChanged)
+    Q_PROPERTY(bool buffering READ buffering NOTIFY stateChanged)
+    Q_PROPERTY(bool liveStream READ liveStream NOTIFY stateChanged)
+    Q_PROPERTY(QString sourcePlatform READ sourcePlatform NOTIFY trackChanged)
+    Q_PROPERTY(bool isOnlineStreamCached READ isOnlineStreamCached NOTIFY trackChanged)
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
     /// Independent pitch shift in semitones [-12.0, +12.0] without changing tempo.
@@ -298,6 +302,10 @@ public:
     static void setSilentOutput(bool silent);
 
     [[nodiscard]] bool playing() const { return m_state.playing; }
+    [[nodiscard]] bool buffering() const { return m_buffering; }
+    [[nodiscard]] bool liveStream() const { return m_state.liveStream; }
+    [[nodiscard]] QString sourcePlatform() const { return m_sourcePlatform; }
+    [[nodiscard]] bool isOnlineStreamCached() const { return m_isOnlineStreamCached; }
     [[nodiscard]] bool hasTrack() const { return current() != nullptr; }
     [[nodiscard]] QString title() const;
     [[nodiscard]] QString artist() const;
@@ -545,7 +553,9 @@ public:
     Q_INVOKABLE void playOnlineTrack(const QString& url, const QString& title, const QString& artist = {},
                                      const QString& coverUrl = {}, double durationSec = 0.0,
                                      const QString& proxyUrl = {}, double hintBpm = 0.0,
-                                     const QString& album = {});
+                                     const QString& album = {}, const QVariantMap& streamHeaders = {},
+                                     const QString& sourcePlatform = {}, bool isLiveHint = false,
+                                     bool isPluginManaged = false);
     /// Plays a matched local library/downloaded/cached file while keeping an active cloud playlist
     /// queue (Next/Prev and end-of-track advance continue through PluginManager's cloud queue).
     /// Falls back to `fallbackCoverUrl` / metadata if the local file lacks embedded artwork or tags.
@@ -554,9 +564,14 @@ public:
                                     const QString& fallbackArtist = {},
                                     const QString& fallbackCoverUrl = {},
                                     double fallbackDuration = 0.0,
-                                    const QString& fallbackAlbum = {});
+                                    const QString& fallbackAlbum = {},
+                                    const QString& sourcePlatform = {},
+                                    bool fromStreamCache = false);
+    /// Called when the background stream cache commits a verified SSD file for the currently playing
+    /// online track: extracts waveform and beat grid locally with zero extra HTTP requests.
+    Q_INVOKABLE void onOnlineStreamCached(const QString& localPath);
     /// Marks whether an external online playlist/search queue owns Next/Previous navigation.
-    void setOnlineQueueActive(bool active) { m_onlineQueueActive = active; }
+    void setOnlineQueueActive(bool active);
     [[nodiscard]] int latestGeneration() const noexcept {
         return m_generation.load(std::memory_order_acquire);
     }
@@ -698,6 +713,11 @@ signals:
     void clipExportChanged();
     void inspectedFileChanged();
     void abxStateChanged();
+    /// Emitted when an HTTP(S) stream fails to open or aborts mid-playback with an I/O error.
+    void streamOpenFailed(const QString& url, const QString& error);
+    /// Emitted whenever playback starts from a non-plugin source (Radio/Podcast/Network/Local)
+    /// so PluginManager clears any stale online queue and cancels in-flight stream resolves.
+    void externalPlaybackStarted(bool isPluginOnlineTrack);
 
 private:
     friend class PlaybackEngine;
@@ -710,6 +730,7 @@ private:
     void updateCoverAccentAsync();
     void updateKiaiIntervalsAsync(bool emitCompanionTrackChanged = true);
     void updateTrackWaveformAsync();
+    std::shared_ptr<std::atomic_bool> resetStreamOpenCancel();
     [[nodiscard]] const Track* current() const;
 
     QThread m_thread;
@@ -790,6 +811,10 @@ private:
     QVariantList m_beatTimingPoints;
     bool m_hasManualBeatOverride = false;
     bool m_onlineQueueActive = false;
+    bool m_buffering = false;
+    QString m_sourcePlatform;
+    bool m_isOnlineStreamCached = false;
+    std::shared_ptr<std::atomic_bool> m_streamOpenCancel;
     QPointer<LibraryModel> m_companionLibrary;
     QString m_companionSource;
     QString m_companionAudioPath;

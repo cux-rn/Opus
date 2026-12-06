@@ -86,15 +86,21 @@ Window {
     Connections {
         target: PlaybackController
         function onTrackChanged() {
-            LyricsModel.trackPath = PlaybackController.currentPath;
-            if (PlaybackController.currentPath !== "")
-                UserLibrary.recordPlay(PlaybackController.currentPath);
+            const p = PlaybackController.currentPath;
+            LyricsModel.trackPath = p;
+            const normP = p.replace(/\\/g, "/").toLowerCase();
+            const isEphemeral = p === ""
+                || normP.startsWith("http://")
+                || normP.startsWith("https://")
+                || normP.indexOf("/cache/streams/") >= 0;
+            if (!isEphemeral)
+                UserLibrary.recordPlay(p);
         }
         function onCoverAccentChanged() {
             Theme.coverAccent = PlaybackController.coverAccent;
         }
         function onQueueEnded() {
-            if (PlaybackController.autoContinue && LibraryModel.totalCount > 0) {
+            if (PlaybackController.autoContinue && PluginManager.onlineQueueCount === 0 && LibraryModel.totalCount > 0) {
                 PlaybackController.startAutoMix(LibraryModel, "steady", 30);
             }
         }
@@ -456,7 +462,8 @@ Window {
                 id: emptyLoader
 
                 readonly property bool shown: !root.showGallery && sidebar.current !== "settings"
-                    && sidebar.current !== "radio" && LibraryModel.ready && LibraryModel.totalCount === 0
+                    && sidebar.current !== "radio" && sidebar.current !== "online"
+                    && LibraryModel.ready && LibraryModel.totalCount === 0
 
                 anchors.fill: parent
                 active: shown || opacity > 0.01
@@ -876,7 +883,20 @@ Window {
             function onSignalPathToggled() { root.toggleSignalPath(); }
             function onSpeedToggled() { root.toggleSpeed(); }
             function onEqToggled() { root.toggleEq(); }
-            function onArtistClicked() { root.openGroupDetail("artist", PlaybackController.currentPath); }
+            function onArtistClicked() {
+                const cur = PlaybackController.currentPath;
+                const normCur = cur.replace(/\\/g, "/").toLowerCase();
+                const isOnline = normCur.startsWith("http://") || normCur.startsWith("https://")
+                    || normCur.indexOf("/cache/streams/") >= 0
+                    || String(PluginManager.activeOnlineTrack.id ?? "") !== "";
+                if (isOnline && PlaybackController.artist !== "" && PluginManager.hasOnlineTrackPlugins) {
+                    root.nowPlayingOpen = false;
+                    sidebar.current = "online";
+                    PluginManager.searchOnlineTracks(PlaybackController.artist);
+                } else {
+                    root.openGroupDetail("artist", cur);
+                }
+            }
         }
     }
 
@@ -1433,28 +1453,71 @@ Window {
     Timer {
         id: errorToastTimer
         interval: 6000
-        onTriggered: PlaybackController.clearError()
+        onTriggered: {
+            PlaybackController.clearError();
+            PluginManager.clearOnlineTracksError();
+            PluginManager.clearCloudActionStatus();
+            if (!PluginManager.onlineDownloading)
+                PluginManager.clearOnlineDownloadStatus();
+        }
+    }
+
+    readonly property string activeToastMessage: {
+        if (PlaybackController.error !== "")
+            return PlaybackController.error;
+        if (PluginManager.onlineTracksError !== "")
+            return PluginManager.onlineTracksError;
+        if (PluginManager.cloudActionMessage !== "")
+            return PluginManager.cloudActionMessage;
+        if (!PluginManager.onlineDownloading && PluginManager.onlineDownloadStatus !== "")
+            return PluginManager.onlineDownloadStatus;
+        return "";
+    }
+    readonly property bool activeToastIsError: {
+        if (PlaybackController.error !== "" || PluginManager.onlineTracksError !== "")
+            return true;
+        if (PluginManager.cloudActionMessage !== "")
+            return !PluginManager.cloudActionOk;
+        if (!PluginManager.onlineDownloading && PluginManager.onlineDownloadStatus !== "")
+            return !PluginManager.onlineDownloadOk;
+        return false;
     }
 
     Connections {
         target: PlaybackController
         function onStateChanged() {
-            if (PlaybackController.error !== "")
+            if (root.activeToastMessage !== "")
                 errorToastTimer.restart();
             else
                 errorToastTimer.stop();
         }
     }
 
+    Connections {
+        target: PluginManager
+        function onOnlineTracksChanged() {
+            if (PluginManager.onlineTracksError !== "")
+                errorToastTimer.restart();
+        }
+        function onCloudActionChanged() {
+            if (PluginManager.cloudActionMessage !== "")
+                errorToastTimer.restart();
+        }
+        function onOnlineDownloadChanged() {
+            if (!PluginManager.onlineDownloading && PluginManager.onlineDownloadStatus !== "")
+                errorToastTimer.restart();
+        }
+    }
+
     Spring {
         id: errorToastSpring
         spec: Motion.snappy
-        target: PlaybackController.error !== "" ? 1.0 : 0.0
+        target: root.activeToastMessage !== "" ? 1.0 : 0.0
     }
 
     Rectangle {
         id: playbackErrorToast
-        z: 45
+        z: 55
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: Theme.spacing.s16
@@ -1463,19 +1526,19 @@ Window {
         radius: height / 2
         color: Theme.color.surfaceRaised
         border.width: 1
-        border.color: Theme.color.danger
-        opacity: PlaybackController.error !== "" ? 1.0 : 0.0
+        border.color: root.activeToastIsError ? Theme.color.danger : Theme.color.accent
+        opacity: root.activeToastMessage !== "" ? 1.0 : 0.0
         visible: opacity > 0.01
-        enabled: PlaybackController.error !== ""
+        enabled: root.activeToastMessage !== ""
         transformOrigin: Item.Top
         scale: Motion.reduceMotion ? 1.0 : (0.95 + errorToastSpring.value * 0.05)
         transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - errorToastSpring.value) * -12 }
 
         Behavior on opacity {
             NumberAnimation {
-                duration: Motion.reduceMotion ? 0 : (PlaybackController.error !== "" ? Motion.durationShort : Motion.durationMicro)
+                duration: Motion.reduceMotion ? 0 : (root.activeToastMessage !== "" ? Motion.durationShort : Motion.durationMicro)
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: PlaybackController.error !== "" ? Motion.easeStandard : Motion.easeExit
+                easing.bezierCurve: root.activeToastMessage !== "" ? Motion.easeStandard : Motion.easeExit
             }
         }
 
@@ -1489,13 +1552,13 @@ Window {
                 width: 8
                 height: 8
                 radius: 4
-                color: Theme.color.danger
+                color: root.activeToastIsError ? Theme.color.danger : Theme.color.accent
             }
 
             Label {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, root.width - 140)
-                text: PlaybackController.error
+                text: root.activeToastMessage
                 textStyle: Theme.typography.callout
                 color: Theme.color.labelPrimary
             }
@@ -1508,7 +1571,13 @@ Window {
                 iconName: "close"
                 iconColor: Theme.color.labelSecondary
                 accessibleName: qsTr("Dismiss")
-                onClicked: PlaybackController.clearError()
+                onClicked: {
+                    PlaybackController.clearError();
+                    PluginManager.clearOnlineTracksError();
+                    PluginManager.clearCloudActionStatus();
+                    if (!PluginManager.onlineDownloading)
+                        PluginManager.clearOnlineDownloadStatus();
+                }
             }
         }
     }

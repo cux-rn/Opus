@@ -11,6 +11,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -39,10 +40,112 @@ struct FrameDeleter {
     void operator()(AVFrame* p) const { av_frame_free(&p); }
 };
 
+std::string toLowerAscii(std::string_view s) {
+    std::string out(s);
+    for (char& ch : out) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch + 32);
+        }
+    }
+    return out;
+}
+
+std::string sanitizeHeaderPart(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (const char ch : s) {
+        if (ch != '\r' && ch != '\n' && ch != '\0') {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
+std::string extractUrlHostLower(std::string_view url) {
+    const std::size_t schemeEnd = url.find("://");
+    if (schemeEnd == std::string_view::npos) {
+        return {};
+    }
+    std::string_view rest = url.substr(schemeEnd + 3);
+    const std::size_t slash = rest.find_first_of("/?#");
+    if (slash != std::string_view::npos) {
+        rest = rest.substr(0, slash);
+    }
+    const std::size_t at = rest.rfind('@');
+    if (at != std::string_view::npos) {
+        rest = rest.substr(at + 1);
+    }
+    const std::size_t colon = rest.rfind(':');
+    if (colon != std::string_view::npos && rest.find(']') == std::string_view::npos) {
+        rest = rest.substr(0, colon);
+    }
+    return toLowerAscii(rest);
+}
+
+bool hostEndsWith(std::string_view host, std::string_view suffix) {
+    if (host.size() < suffix.size()) {
+        return false;
+    }
+    if (host == suffix) {
+        return true;
+    }
+    const std::size_t pos = host.size() - suffix.size();
+    return host.substr(pos) == suffix && host[pos - 1] == '.';
+}
+
+std::string defaultRefererForHost(std::string_view host) {
+    if (hostEndsWith(host, "126.net") || hostEndsWith(host, "163.com")) {
+        return "https://music.163.com/";
+    }
+    if (hostEndsWith(host, "qq.com") || hostEndsWith(host, "gtimg.cn")) {
+        return "https://y.qq.com/";
+    }
+    if (hostEndsWith(host, "kugou.com")) {
+        return "https://www.kugou.com/";
+    }
+    if (hostEndsWith(host, "bilibili.com") || hostEndsWith(host, "bilivideo.com") ||
+        hostEndsWith(host, "bilivideo.cn") || hostEndsWith(host, "hdslb.com")) {
+        return "https://www.bilibili.com/";
+    }
+    if (hostEndsWith(host, "kuwo.cn")) {
+        return "https://www.kuwo.cn/";
+    }
+    return {};
+}
+
+std::string normalizeFfmpegHttpProxy(std::string_view raw) {
+    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front()))) {
+        raw.remove_prefix(1);
+    }
+    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back()))) {
+        raw.remove_suffix(1);
+    }
+    if (raw.empty()) {
+        return {};
+    }
+    const std::string lower = toLowerAscii(raw);
+    if (lower.rfind("socks", 0) == 0) {
+        // FFmpeg's http protocol rejects socks5:// in http_proxy; leave unset rather than failing open.
+        return {};
+    }
+    if (lower.find("://") == std::string::npos) {
+        return "http://" + std::string(raw);
+    }
+    if (lower.rfind("http://", 0) == 0 || lower.rfind("https://", 0) == 0) {
+        return std::string(raw);
+    }
+    return {};
+}
+
+int ffmpegInterruptCallback(void* opaque) {
+    const auto* flag = static_cast<const std::atomic_bool*>(opaque);
+    return (flag != nullptr && flag->load(std::memory_order_acquire)) ? 1 : 0;
+}
+
 class FfmpegDecoder final : public Decoder {
 public:
     Result<void> openFile(const std::filesystem::path& path);
-    Result<void> openStream(std::string_view url, std::string_view httpProxy);
+    Result<void> openStream(std::string_view url, const StreamOpenOptions& options);
 
     [[nodiscard]] const SourceFormat& format() const override { return m_format; }
     [[nodiscard]] std::int64_t durationFrames() const override { return m_durationFrames; }
@@ -52,13 +155,14 @@ public:
     [[nodiscard]] Result<void> seek(std::int64_t frame) override;
 
 private:
-    Result<void> openInput(const std::string& target, bool networkStream, std::string_view httpProxy,
+    Result<void> openInput(const std::string& target, bool networkStream, const StreamOpenOptions& options,
                            const std::filesystem::path* localPath = nullptr);
     /// Decodes the next frame into m_pending. Returns false at end of stream.
     Result<bool> decodeNext();
     Result<void> convert(const AVFrame& frame);
     [[nodiscard]] std::int64_t sampleIndexOf(std::int64_t timestamp) const;
 
+    std::shared_ptr<std::atomic_bool> m_cancelFlag;
     ffmpeg::OpenedInput m_container;
     std::unique_ptr<AVCodecContext, CodecDeleter> m_codec;
     std::unique_ptr<SwrContext, SwrDeleter> m_swr;
@@ -67,6 +171,7 @@ private:
     AVStream* m_stream = nullptr;
     SourceFormat m_format;
     std::int64_t m_durationFrames = -1;
+    bool m_networkStream = false;
     bool m_liveStream = false;
 
     std::vector<double> m_pending; ///< Converted, not yet delivered samples (interleaved).
@@ -90,19 +195,22 @@ Result<void> FfmpegDecoder::openFile(const std::filesystem::path& path) {
     return openInput(utf8, false, {}, &path);
 }
 
-Result<void> FfmpegDecoder::openStream(std::string_view url, std::string_view httpProxy) {
+Result<void> FfmpegDecoder::openStream(std::string_view url, const StreamOpenOptions& options) {
     if (!Decoder::isStreamUrl(url)) {
         return makeError(ErrorCode::InvalidArgument, "unsupported stream URL scheme");
     }
-    return openInput(std::string(url), true, httpProxy, nullptr);
+    return openInput(std::string(url), true, options, nullptr);
 }
 
 Result<void> FfmpegDecoder::openInput(const std::string& target, bool networkStream,
-                                      std::string_view httpProxy, const std::filesystem::path* localPath) {
+                                      const StreamOpenOptions& options,
+                                      const std::filesystem::path* localPath) {
     // FFmpeg's chatter ("Skipping junk", "Estimating duration") must not reach the console.
     // TODO(audio): route warnings into opus logging once core has a logger.
     av_log_set_level(AV_LOG_ERROR);
+    m_networkStream = networkStream;
     m_liveStream = networkStream;
+    m_cancelFlag = options.cancelFlag;
 
     if (!networkStream && localPath != nullptr) {
         auto opened = ffmpeg::openLocalInput(*localPath);
@@ -113,23 +221,69 @@ Result<void> FfmpegDecoder::openInput(const std::string& target, bool networkStr
     } else {
         AVDictionary* opts = nullptr;
         if (networkStream) {
-            av_dict_set(&opts, "icy", "1", 0);
+            if (options.isLiveHint) {
+                av_dict_set(&opts, "icy", "1", 0);
+            }
             av_dict_set(&opts, "reconnect", "1", 0);
             av_dict_set(&opts, "reconnect_streamed", "1", 0);
+            av_dict_set(&opts, "reconnect_on_network_error", "1", 0);
+            av_dict_set(&opts, "reconnect_on_http_error", "500,502,503,504", 0);
             av_dict_set(&opts, "reconnect_delay_max", "5", 0);
             av_dict_set(&opts, "timeout", "10000000", 0); // 10 s I/O timeout (microseconds)
-            av_dict_set(&opts, "user_agent", "Opus/0.1 (GPL-3.0-or-later)", 0);
-            if (!httpProxy.empty()) {
-                const std::string proxyStr(httpProxy);
+
+            std::string userAgent =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/126.0.0.0 Safari/537.36";
+            bool hasReferer = false;
+            std::string headerBlob;
+            for (const auto& [rawKey, rawVal] : options.headers) {
+                const std::string key = sanitizeHeaderPart(rawKey);
+                const std::string val = sanitizeHeaderPart(rawVal);
+                if (key.empty() || val.empty()) {
+                    continue;
+                }
+                const std::string lowerKey = toLowerAscii(key);
+                if (lowerKey == "user-agent") {
+                    userAgent = val;
+                    continue;
+                }
+                if (lowerKey == "referer") {
+                    hasReferer = true;
+                }
+                headerBlob += key + ": " + val + "\r\n";
+            }
+            if (!hasReferer) {
+                const std::string autoRef = defaultRefererForHost(extractUrlHostLower(target));
+                if (!autoRef.empty()) {
+                    headerBlob += "Referer: " + autoRef + "\r\n";
+                }
+            }
+            av_dict_set(&opts, "user_agent", userAgent.c_str(), 0);
+            if (!headerBlob.empty()) {
+                av_dict_set(&opts, "headers", headerBlob.c_str(), 0);
+            }
+            const std::string proxyStr = normalizeFfmpegHttpProxy(options.httpProxy);
+            if (!proxyStr.empty()) {
                 av_dict_set(&opts, "http_proxy", proxyStr.c_str(), 0);
             }
         }
 
-        AVFormatContext* raw = nullptr;
+        AVFormatContext* raw = avformat_alloc_context();
+        if (raw == nullptr) {
+            av_dict_free(&opts);
+            return makeError(ErrorCode::IoError, "cannot allocate format context");
+        }
+        if (m_cancelFlag) {
+            raw->interrupt_callback.callback = &ffmpegInterruptCallback;
+            raw->interrupt_callback.opaque = m_cancelFlag.get();
+        }
         const int openRc =
             avformat_open_input(&raw, target.c_str(), nullptr, opts != nullptr ? &opts : nullptr);
         av_dict_free(&opts);
         if (openRc < 0) {
+            if (raw != nullptr) {
+                avformat_free_context(raw);
+            }
             return makeError(networkStream ? ErrorCode::IoError : ErrorCode::Unsupported,
                              "cannot open: " + ffmpegError(openRc));
         }
@@ -289,6 +443,10 @@ Result<bool> FfmpegDecoder::decodeNext() {
         // Feed the next packet of our stream, or start draining at end of input.
         const int readRc = av_read_frame(m_container.get(), m_packet.get());
         if (readRc < 0) {
+            const bool cancelled = m_cancelFlag && m_cancelFlag->load(std::memory_order_acquire);
+            if (m_networkStream && !cancelled && readRc != AVERROR_EOF && readRc != AVERROR_EXIT) {
+                return makeError(ErrorCode::IoError, "stream interrupted: " + ffmpegError(readRc));
+            }
             m_inputDone = true;
             avcodec_send_packet(m_codec.get(), nullptr);
             continue;
@@ -405,8 +563,14 @@ Result<std::unique_ptr<Decoder>> Decoder::open(const std::filesystem::path& path
 }
 
 Result<std::unique_ptr<Decoder>> Decoder::openUrl(std::string_view url, std::string_view httpProxy) {
+    StreamOpenOptions opts;
+    opts.httpProxy = std::string(httpProxy);
+    return openUrl(url, opts);
+}
+
+Result<std::unique_ptr<Decoder>> Decoder::openUrl(std::string_view url, const StreamOpenOptions& options) {
     auto decoder = std::make_unique<FfmpegDecoder>();
-    if (auto opened = decoder->openStream(url, httpProxy); !opened) {
+    if (auto opened = decoder->openStream(url, options); !opened) {
         return tl::unexpected(opened.error());
     }
     return std::unique_ptr<Decoder>(std::move(decoder));

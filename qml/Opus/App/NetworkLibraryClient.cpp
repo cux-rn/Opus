@@ -441,6 +441,7 @@ void NetworkLibraryClient::browseServer(const QString& name, const QString& kind
 
         QNetworkRequest req(url);
         req.setTransferTimeout(kRequestTimeoutMs);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OpusMusicPlayer/1.0"));
         QNetworkReply* reply = m_nam->get(req);
         m_reply = reply;
@@ -488,6 +489,7 @@ void NetworkLibraryClient::browseServer(const QString& name, const QString& kind
 
     QNetworkRequest req(url);
     req.setTransferTimeout(kRequestTimeoutMs);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OpusMusicPlayer/1.0"));
     if (!m_secret.isEmpty()) {
         req.setRawHeader("X-Emby-Token", m_secret.toUtf8());
@@ -527,6 +529,7 @@ void NetworkLibraryClient::sendWebDavPropfind(const QString& folderUrl, const QS
 
     QNetworkRequest req{QUrl(folderUrl)};
     req.setTransferTimeout(kRequestTimeoutMs);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OpusMusicPlayer/1.0"));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/xml; charset=utf-8"));
     req.setRawHeader("Depth", "1");

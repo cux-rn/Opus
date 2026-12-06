@@ -3,12 +3,15 @@
 
 #include "opus/core/Result.h"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace opus::audio {
 
@@ -21,6 +24,14 @@ struct SourceFormat {
     bool lossless = false;
     std::string codec;        ///< FFmpeg codec name, e.g. "flac", "mp3".
     std::int64_t bitRate = 0; ///< bits per second, 0 when unknown
+};
+
+/// Optional HTTP(S) stream open parameters (proxy, custom headers, live-radio ICY hint, cancel flag).
+struct StreamOpenOptions {
+    std::string httpProxy;
+    std::vector<std::pair<std::string, std::string>> headers;
+    bool isLiveHint = false;
+    std::shared_ptr<std::atomic_bool> cancelFlag;
 };
 
 /// Decodes one audio file to interleaved 64-bit float samples at the file's own sample rate and
@@ -41,6 +52,10 @@ public:
     /// Opens an HTTP(S) live radio / audio stream URL with optional `httpProxy` (`http://host:port`).
     [[nodiscard]] static Result<std::unique_ptr<Decoder>> openUrl(std::string_view url,
                                                                   std::string_view httpProxy = {});
+
+    /// Opens an HTTP(S) stream URL with custom headers, proxy, live hint, and interrupt flag.
+    [[nodiscard]] static Result<std::unique_ptr<Decoder>> openUrl(std::string_view url,
+                                                                  const StreamOpenOptions& options);
 
     [[nodiscard]] virtual const SourceFormat& format() const = 0;
 

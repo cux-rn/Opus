@@ -54,6 +54,9 @@ class AppSettings : public QObject {
     /// direct.
     Q_PROPERTY(
         QString networkProxyUrl READ networkProxyUrl WRITE setNetworkProxyUrl NOTIFY networkProxyChanged)
+    /// Maximum disk budget (in MiB) for the LRU online audio stream cache (0 = disabled, default 512).
+    Q_PROPERTY(int streamCacheMaxMb READ streamCacheMaxMb WRITE setStreamCacheMaxMb NOTIFY
+                   onlineEnrichmentChanged)
     /// Selectable legal public online data sources for lyrics, covers, metadata & artist info.
     Q_PROPERTY(bool onlineSourceLrclib READ onlineSourceLrclib WRITE setOnlineSourceLrclib NOTIFY
                    onlineEnrichmentChanged)
@@ -263,6 +266,8 @@ public:
     void setListenBrainzServerUrl(const QString& url);
     [[nodiscard]] QString networkProxyUrl() const;
     void setNetworkProxyUrl(const QString& url);
+    [[nodiscard]] int streamCacheMaxMb() const;
+    void setStreamCacheMaxMb(int maxMb);
     [[nodiscard]] bool onlineSourceLrclib() const;
     void setOnlineSourceLrclib(bool enabled);
     [[nodiscard]] bool onlineSourceMusicBrainz() const;

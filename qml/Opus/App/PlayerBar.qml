@@ -82,15 +82,39 @@ Item {
             enabled: bar.active
             onClicked: PlaybackController.previous()
         }
-        IconButton {
+        Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 42
             height: 42
-            iconSize: 26
-            iconName: PlaybackController.playing ? "pause" : "play"
-            accessibleName: PlaybackController.playing ? qsTr("Pause") : qsTr("Play")
-            enabled: bar.active
-            onClicked: PlaybackController.togglePlay()
+            readonly property bool loading: PluginManager.onlineTrackResolving || PlaybackController.buffering
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 38
+                height: 38
+                radius: 19
+                color: "transparent"
+                border.width: 2
+                border.color: Theme.color.accent
+                visible: parent.loading
+                opacity: 0.75
+
+                SequentialAnimation on opacity {
+                    running: parent.visible && !Motion.reduceMotion
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 0.25; to: 0.9; duration: 650; easing.type: Easing.InOutSine }
+                    NumberAnimation { from: 0.9; to: 0.25; duration: 650; easing.type: Easing.InOutSine }
+                }
+            }
+
+            IconButton {
+                anchors.fill: parent
+                iconSize: 26
+                iconName: PlaybackController.playing ? "pause" : "play"
+                accessibleName: PlaybackController.playing ? qsTr("Pause") : qsTr("Play")
+                enabled: bar.active
+                onClicked: PlaybackController.togglePlay()
+            }
         }
         IconButton {
             anchors.verticalCenter: parent.verticalCenter
@@ -234,10 +258,28 @@ Item {
                 Label {
                     id: format
                     anchors.right: parent.right
-                    visible: bar.active
-                    text: PlaybackController.formatText
+                    visible: bar.active || PluginManager.onlineTrackResolving
+                    readonly property string sourceTag: {
+                        const src = PlaybackController.sourcePlatform;
+                        if (src === "")
+                            return "";
+                        return PlaybackController.isOnlineStreamCached
+                            ? (src + " · " + qsTr("Cached"))
+                            : src;
+                    }
+                    text: {
+                        if (PluginManager.onlineTrackResolving)
+                            return qsTr("Resolving…");
+                        if (PlaybackController.buffering)
+                            return qsTr("Buffering…");
+                        if (sourceTag !== "" && PlaybackController.formatText !== "")
+                            return sourceTag + " · " + PlaybackController.formatText;
+                        return sourceTag !== "" ? sourceTag : PlaybackController.formatText;
+                    }
                     textStyle: Theme.typography.caption
-                    color: PlaybackController.bitPerfect ? Theme.color.success : Theme.color.labelTertiary
+                    color: (PluginManager.onlineTrackResolving || PlaybackController.buffering)
+                        ? Theme.color.accent
+                        : (PlaybackController.bitPerfect ? Theme.color.success : Theme.color.labelTertiary)
 
                     MouseArea {
                         id: formatArea
@@ -268,7 +310,7 @@ Item {
             restThickness: 3
             hoverThickness: 5
             fillColor: Theme.color.labelSecondary
-            enabled: bar.active && PlaybackController.duration > 0
+            enabled: bar.active && PlaybackController.duration > 0 && !PlaybackController.liveStream
             value: PlaybackController.duration > 0 ? PlaybackController.position / PlaybackController.duration : 0
             accessibleName: qsTr("Playback position")
             onCommitted: v => PlaybackController.seek(v * PlaybackController.duration)
@@ -311,10 +353,26 @@ Item {
         spacing: Theme.spacing.s4
 
         LoveButton {
+            readonly property string cloudPluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
+            readonly property string cloudTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
+            readonly property bool useCloudLike: bar.active && cloudPluginId !== "" && cloudTrackId !== ""
+                && PluginManager.pluginSupportsCloudLike(cloudPluginId)
+            readonly property bool isEphemeralPath: {
+                const p = PlaybackController.currentPath.replace(/\\/g, "/").toLowerCase();
+                return p.startsWith("http://") || p.startsWith("https://") || p.indexOf("/cache/streams/") >= 0;
+            }
             anchors.verticalCenter: parent.verticalCenter
-            enabled: bar.active
-            loved: bar.active && UserLibrary.revision >= 0 && UserLibrary.isLoved(PlaybackController.currentPath)
-            onToggled: UserLibrary.toggleLove(PlaybackController.currentPath)
+            enabled: bar.active && (useCloudLike || !isEphemeralPath)
+            loved: useCloudLike
+                ? (PluginManager.cloudLikesVersion >= 0 && PluginManager.isCloudTrackLiked(cloudPluginId, cloudTrackId))
+                : (bar.active && !isEphemeralPath && UserLibrary.revision >= 0 && UserLibrary.isLoved(PlaybackController.currentPath))
+            onToggled: {
+                if (useCloudLike) {
+                    PluginManager.toggleCloudTrackLike(PluginManager.activeOnlineTrack);
+                } else if (!isEphemeralPath) {
+                    UserLibrary.toggleLove(PlaybackController.currentPath);
+                }
+            }
         }
         IconButton {
             readonly property bool inAnyPlaylist: bar.active && UserLibrary.revision >= 0

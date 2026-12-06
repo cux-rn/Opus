@@ -132,7 +132,9 @@ void LyricsModel::setTrackPath(const QString& path) {
     }
 
     applyLyrics({}, {});
-    if (path.isEmpty()) {
+    if (path.isEmpty() ||
+        path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+        path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
         m_genAtomic->store(++m_generation, std::memory_order_release);
         return;
     }

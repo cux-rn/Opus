@@ -52,6 +52,7 @@
 #include <QtGui/QImage>
 #include <QtGui/QImageReader>
 #include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkProxy>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 
@@ -692,7 +693,7 @@ public:
         m_items = std::move(items);
         m_generation = generation;
         m_order.reset(static_cast<int>(m_items.size()));
-        m_order.setRepeat(m_repeat);
+        m_order.setRepeat(m_externalOnlineQueue ? audio::RepeatMode::Off : m_repeat);
         if (m_shuffle) {
             m_order.setShuffle(true, start, freshSeed());
         }
@@ -897,9 +898,18 @@ public:
 
     void setRepeat(int mode) {
         m_repeat = toRepeat(mode);
-        m_order.setRepeat(m_repeat);
+        m_order.setRepeat(m_externalOnlineQueue ? audio::RepeatMode::Off : m_repeat);
         refreshUpcoming();
         publish();
+    }
+
+    void setExternalOnlineQueue(bool active) {
+        if (m_externalOnlineQueue == active) {
+            return;
+        }
+        m_externalOnlineQueue = active;
+        m_order.setRepeat(m_externalOnlineQueue ? audio::RepeatMode::Off : m_repeat);
+        refreshUpcoming();
     }
 
     void setGain(double gain) {
@@ -1113,6 +1123,17 @@ public:
     void setHttpProxyUrl(const QString& proxyUrl) {
         if (m_player) {
             m_player->setHttpProxyUrl(proxyUrl.trimmed().toStdString());
+        }
+    }
+
+    void setStreamConfig(const QString& proxyUrl,
+                         std::vector<std::pair<std::string, std::string>> headers, bool isLiveHint,
+                         std::shared_ptr<std::atomic_bool> cancelFlag) {
+        if (m_player) {
+            m_player->setHttpProxyUrl(proxyUrl.trimmed().toStdString());
+            m_player->setStreamHeaders(std::move(headers));
+            m_player->setStreamLiveHint(isLiveHint);
+            m_player->setOpenCancelFlag(std::move(cancelFlag));
         }
     }
 
@@ -1648,8 +1669,16 @@ private:
             const double rawDur = m_player->durationSeconds();
             state.index = *at;
             state.position = std::max(0.0, rawPos - item.cueStart);
-            state.duration = item.cueEnd > item.cueStart ? (item.cueEnd - item.cueStart)
-                                                         : std::max(0.0, rawDur - item.cueStart);
+            const double effectiveDur =
+                rawDur > 0.0 ? std::max(0.0, rawDur - item.cueStart) : std::max(0.0, item.duration);
+            state.duration =
+                item.cueEnd > item.cueStart ? (item.cueEnd - item.cueStart) : effectiveDur;
+            if (m_error.isEmpty()) {
+                const std::string decErr = m_player->lastDecodeError();
+                if (!decErr.empty()) {
+                    m_error = QString::fromStdString(decErr);
+                }
+            }
             state.clockHostSeconds = clockSnap.hostTimeSeconds;
             state.clockRate = clockSnap.rate;
             state.clockGeneration = clockSnap.generation;
@@ -1733,6 +1762,7 @@ private:
     bool m_hitsoundEnabled = false;
     bool m_hitsoundUseCustom = true;
     double m_hitsoundGain = 0.35;
+    bool m_externalOnlineQueue = false;
     std::vector<audio::HitsoundSynth::Event> m_hitsoundEvents;
     std::vector<audio::HitsoundSynth::SampleBuffer> m_hitsoundSamples;
     audio::SpectrumAnalyzer m_spectrum{audio::SpectrumAnalyzer::kDefaultBands};
@@ -2056,13 +2086,39 @@ PlaybackController::~PlaybackController() {
     settings.setValue(QStringLiteral("playback/secondaryDeviceId"), m_secondaryOutputDeviceId);
     settings.setValue(QStringLiteral("playback/secondaryVolume"), m_secondaryVolume);
     settings.setValue(QStringLiteral("playback/secondaryDelayMs"), m_secondaryDelayMs);
-    if (!currentPath().isEmpty()) {
-        settings.setValue(QStringLiteral("playback/lastTrackPath"), currentPath());
+    const QString lastPath = currentPath();
+    const bool isEphemeralPath =
+        lastPath.isEmpty() ||
+        lastPath.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+        lastPath.startsWith(QLatin1String("https://"), Qt::CaseInsensitive) ||
+        QDir::fromNativeSeparators(lastPath).contains(QLatin1String("/cache/streams/"), Qt::CaseInsensitive);
+    if (!isEphemeralPath) {
+        settings.setValue(QStringLiteral("playback/lastTrackPath"), lastPath);
         settings.setValue(QStringLiteral("playback/lastPosition"), m_state.position);
+    }
+    if (m_streamOpenCancel) {
+        m_streamOpenCancel->store(true, std::memory_order_release);
     }
     m_thread.quit();
     m_thread.wait();
     delete m_engine;
+}
+
+std::shared_ptr<std::atomic_bool> PlaybackController::resetStreamOpenCancel() {
+    if (m_streamOpenCancel) {
+        m_streamOpenCancel->store(true, std::memory_order_release);
+    }
+    m_streamOpenCancel = std::make_shared<std::atomic_bool>(false);
+    return m_streamOpenCancel;
+}
+
+void PlaybackController::setOnlineQueueActive(bool active) {
+    if (m_onlineQueueActive == active) {
+        return;
+    }
+    m_onlineQueueActive = active;
+    QMetaObject::invokeMethod(
+        m_engine, [e = m_engine, active] { e->setExternalOnlineQueue(active); }, Qt::QueuedConnection);
 }
 
 const PlaybackController::Track* PlaybackController::current() const {
@@ -3839,6 +3895,11 @@ void PlaybackController::playFromLibrary(LibraryModel* library, int row) {
     if (library == nullptr || row < 0 || row >= library->count()) {
         return;
     }
+    resetStreamOpenCancel();
+    m_buffering = false;
+    m_sourcePlatform.clear();
+    m_isOnlineStreamCached = false;
+    emit externalPlaybackStarted(false);
     m_queue.clear();
     std::vector<PlaybackEngine::QueueItem> items;
     for (const LibraryModel::Entry& e : library->visibleEntries()) {
@@ -3876,16 +3937,22 @@ void PlaybackController::playRandomTrackFromLibrary(LibraryModel* library) {
 void PlaybackController::playRadioStream(const QString& url, const QString& stationName, const QString& genre,
                                          const QString& proxyUrl) {
     const QString displayArtist = genre.trimmed().isEmpty() ? tr("Internet Radio") : genre.trimmed();
-    playOnlineTrack(url, stationName, displayArtist, {}, 0.0, proxyUrl);
+    playOnlineTrack(url, stationName, displayArtist, {}, 0.0, proxyUrl, 0.0, {}, {},
+                    tr("Radio"), /*isLiveHint=*/true, /*isPluginManaged=*/false);
 }
 
 void PlaybackController::playOnlineTrack(const QString& url, const QString& title, const QString& artist,
                                          const QString& coverUrl, double durationSec,
-                                         const QString& proxyUrl, double hintBpm, const QString& album) {
+                                         const QString& proxyUrl, double hintBpm, const QString& album,
+                                         const QVariantMap& streamHeaders, const QString& sourcePlatform,
+                                         bool isLiveHint, bool isPluginManaged) {
     const QString cleanedUrl = url.trimmed();
     if (!cleanedUrl.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
         !cleanedUrl.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
         return;
+    }
+    if (!isPluginManaged) {
+        emit externalPlaybackStarted(false);
     }
     const QString displayTitle = title.trimmed().isEmpty() ? cleanedUrl : title.trimmed();
     const QString displayArtist = artist.trimmed();
@@ -3895,6 +3962,8 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
                             ? QUrl(cleanedCover)
                             : QUrl();
 
+    const double cleanDur = std::max(0.0, durationSec);
+    const double cleanBpm = (std::isfinite(hintBpm) && hintBpm >= 40.0 && hintBpm <= 300.0) ? hintBpm : 0.0;
     m_queue.clear();
     m_queue.push_back({cleanedUrl,
                        displayTitle,
@@ -3907,26 +3976,42 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
                        {},
                        0,
                        {},
-                       std::max(0.0, durationSec),
+                       cleanDur,
                        -1,
-                       (std::isfinite(hintBpm) && hintBpm >= 40.0 && hintBpm <= 300.0) ? hintBpm : 0.0,
+                       cleanBpm,
                        album.trimmed()});
     std::vector<PlaybackEngine::QueueItem> items;
-    items.push_back({cleanedUrl, 0.0, -1.0});
+    items.push_back({cleanedUrl, 0.0, -1.0, album.trimmed(), cleanBpm, cleanDur});
 
     const int generation = ++m_generation;
     m_pendingLocalSteps.store(0, std::memory_order_release);
+    auto openCancel = resetStreamOpenCancel();
     const QString proxy = proxyUrl.trimmed();
     m_streamHttpProxyUrl = proxy;
+
+    std::vector<std::pair<std::string, std::string>> headersVec;
+    headersVec.reserve(static_cast<std::size_t>(streamHeaders.size()));
+    for (auto it = streamHeaders.constBegin(); it != streamHeaders.constEnd(); ++it) {
+        const QString k = it.key().trimmed();
+        const QString v = it.value().toString().trimmed();
+        if (!k.isEmpty() && !v.isEmpty()) {
+            headersVec.emplace_back(k.toStdString(), v.toStdString());
+        }
+    }
 
     // Immediately commit the new online track's metadata (title, artist, cover, BPM/beat grid)
     // to UI state so artwork, labels, and Beat Orb stay 100% in lockstep while FFmpeg opens.
     m_state.generation = generation;
     m_state.index = 0;
     m_state.position = 0.0;
-    m_state.duration = std::max(0.0, durationSec);
+    m_state.duration = cleanDur;
+    m_state.liveStream = isLiveHint;
+    m_state.formatText.clear();
     m_state.error.clear();
     m_state.liveStreamTitle.clear();
+    m_buffering = true;
+    m_sourcePlatform = sourcePlatform.trimmed();
+    m_isOnlineStreamCached = false;
     m_trackWaveform.clear();
     clearLoop();
     updateCoverAccentAsync();
@@ -3939,8 +4024,9 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
 
     QMetaObject::invokeMethod(
         m_engine,
-        [e = m_engine, items = std::move(items), generation, proxy]() mutable {
-            e->setHttpProxyUrl(proxy);
+        [e = m_engine, items = std::move(items), generation, proxy, headersVec = std::move(headersVec),
+         isLiveHint, openCancel = std::move(openCancel)]() mutable {
+            e->setStreamConfig(proxy, std::move(headersVec), isLiveHint, std::move(openCancel));
             e->playQueue(std::move(items), 0, generation);
         },
         Qt::QueuedConnection);
@@ -3951,7 +4037,9 @@ void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const
                                                     const QString& fallbackArtist,
                                                     const QString& fallbackCoverUrl,
                                                     double fallbackDuration,
-                                                    const QString& fallbackAlbum) {
+                                                    const QString& fallbackAlbum,
+                                                    const QString& sourcePlatform,
+                                                    bool fromStreamCache) {
     const QString cleaned = localPath.trimmed();
     if (cleaned.isEmpty()) {
         return;
@@ -4000,12 +4088,18 @@ void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const
 
     const int generation = ++m_generation;
     m_pendingLocalSteps.store(0, std::memory_order_release);
+    resetStreamOpenCancel();
     m_state.generation = generation;
     m_state.index = 0;
     m_state.position = 0.0;
     m_state.duration = initialDuration;
+    m_state.liveStream = false;
+    m_state.formatText.clear();
     m_state.error.clear();
     m_state.liveStreamTitle.clear();
+    m_buffering = false;
+    m_sourcePlatform = sourcePlatform.trimmed();
+    m_isOnlineStreamCached = fromStreamCache;
     m_trackWaveform.clear();
     clearLoop();
     updateCoverAccentAsync();
@@ -4022,6 +4116,63 @@ void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const
             e->playQueue(std::move(items), 0, generation);
         },
         Qt::QueuedConnection);
+}
+
+void PlaybackController::onOnlineStreamCached(const QString& localPath) {
+    const Track* cur = current();
+    const QString trimmed = localPath.trimmed();
+    if (cur == nullptr || trimmed.isEmpty() || !QFileInfo::exists(trimmed)) {
+        return;
+    }
+    if (!m_isOnlineStreamCached) {
+        m_isOnlineStreamCached = true;
+        emit trackChanged();
+    }
+    loadWaveformFromLocalFile(trimmed);
+    // Run beat-grid estimation from the freshly cached local SSD file (zero extra HTTP traffic)
+    // when the online track doesn't already have an analyzed/authored beat grid.
+    if (m_beatTimingPoints.isEmpty() && !m_state.liveStream) {
+        const std::uint64_t gen = ++m_kiaiGeneration;
+        if (m_beatTimingCancel) {
+            m_beatTimingCancel->store(true, std::memory_order_relaxed);
+        }
+        auto cancel = std::make_shared<std::atomic_bool>(false);
+        m_beatTimingCancel = cancel;
+        const std::filesystem::path fsPath(trimmed.toStdWString());
+        const double hintBpm = cur->hintBpm;
+        const QString curPath = cur->path;
+        const QPointer<PlaybackController> self(this);
+        QThreadPool::globalInstance()->start([self, gen, cancel, fsPath, hintBpm, curPath] {
+            const auto grid = audio::estimateBeatGrid(fsPath, 0.0, -1.0, cancel.get(), {}, hintBpm);
+            if (!self || !grid || grid->beatLengthMs < 200.0 || grid->beatLengthMs > 1350.0 ||
+                grid->confidence < 0.08) {
+                return;
+            }
+            QVariantList beatPoints;
+            if (!grid->segments.empty()) {
+                beatPoints.reserve(static_cast<qsizetype>(grid->segments.size()));
+                for (const auto& seg : grid->segments) {
+                    beatPoints.append(QVariantMap{{QStringLiteral("timeMs"), seg.timeMs},
+                                                  {QStringLiteral("beatLengthMs"), seg.beatLengthMs},
+                                                  {QStringLiteral("meter"), seg.meter}});
+                }
+            } else {
+                beatPoints.append(QVariantMap{{QStringLiteral("timeMs"), grid->offsetMs},
+                                              {QStringLiteral("beatLengthMs"), grid->beatLengthMs},
+                                              {QStringLiteral("meter"), 4}});
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, curPath, beatPoints = std::move(beatPoints)]() mutable {
+                    if (!self || gen != self->m_kiaiGeneration || self->currentPath() != curPath) {
+                        return;
+                    }
+                    self->m_beatTimingPoints = std::move(beatPoints);
+                    emit self->beatTimingPointsChanged();
+                },
+                Qt::QueuedConnection);
+        });
+    }
 }
 
 int PlaybackController::playDroppedUrls(const QList<QUrl>& urls, LibraryModel* library, bool enqueueOnly) {
@@ -4123,6 +4274,11 @@ int PlaybackController::playDroppedUrls(const QList<QUrl>& urls, LibraryModel* l
         return count;
     }
 
+    resetStreamOpenCancel();
+    m_buffering = false;
+    m_sourcePlatform.clear();
+    m_isOnlineStreamCached = false;
+    emit externalPlaybackStarted(false);
     m_queue = std::move(tracks);
     const int generation = ++m_generation;
     QMetaObject::invokeMethod(
@@ -4485,7 +4641,7 @@ void PlaybackController::next() {
 
 void PlaybackController::previous() {
     if (m_onlineQueueActive) {
-        if (hasTrack() && m_state.position > 4.0) {
+        if (hasTrack() && !m_state.liveStream && m_state.position > 4.0) {
             seek(0.0);
             return;
         }
@@ -5111,11 +5267,64 @@ void PlaybackController::updateCoverAccentAsync() {
             }
             return;
         }
+        // Check CoverImageProvider's persistent remote_covers disk cache first (zero extra network traffic).
+        const QString remoteCacheDir =
+            QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/remote_covers");
+        const QByteArray coverHash =
+            QCryptographicHash::hash(urlKey.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
+        const QString cachedCoverFile =
+            QDir(remoteCacheDir).filePath(QString::fromLatin1(coverHash) + QStringLiteral(".img"));
+        if (QFileInfo::exists(cachedCoverFile)) {
+            const QPointer<PlaybackController> self(this);
+            QThreadPool::globalInstance()->start([self, gen, urlKey, cachedCoverFile] {
+                QImageReader reader(cachedCoverFile);
+                reader.setDecideFormatFromContent(true);
+                reader.setAutoTransform(true);
+                reader.setScaledSize(QSize(64, 64));
+                const QColor accent = extractOklabAccent(reader.read());
+                if (!self) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                    self.data(),
+                    [self, gen, urlKey, accent] {
+                        if (!self) {
+                            return;
+                        }
+                        if (self->m_remoteAccentCache.size() >= 128) {
+                            self->m_remoteAccentCache.clear();
+                        }
+                        self->m_remoteAccentCache.insert(urlKey, accent);
+                        if (gen != self->m_accentGeneration) {
+                            return;
+                        }
+                        if (accent != self->m_coverAccent) {
+                            self->m_coverAccent = accent;
+                            emit self->coverAccentChanged();
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+            return;
+        }
         if (!m_accentNam) {
             m_accentNam = new QNetworkAccessManager(this);
         }
+        m_accentNam->setProxy(AppSettings::parseNetworkProxy(m_streamHttpProxyUrl));
         QNetworkRequest req(remoteUrl);
-        req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Opus/1.0"));
+        req.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"));
+        const QString host = remoteUrl.host().toLower();
+        if (host.endsWith(QLatin1String("126.net")) || host.endsWith(QLatin1String("163.com"))) {
+            req.setRawHeader("Referer", "https://music.163.com/");
+        } else if (host.endsWith(QLatin1String("gtimg.cn")) || host.endsWith(QLatin1String("qq.com"))) {
+            req.setRawHeader("Referer", "https://y.qq.com/");
+        } else if (host.endsWith(QLatin1String("kugou.com"))) {
+            req.setRawHeader("Referer", "https://www.kugou.com/");
+        } else if (host.endsWith(QLatin1String("hdslb.com")) || host.endsWith(QLatin1String("bilibili.com"))) {
+            req.setRawHeader("Referer", "https://www.bilibili.com/");
+        }
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         req.setTransferTimeout(6000);
         QNetworkReply* reply = m_accentNam->get(req);
@@ -5123,7 +5332,8 @@ void PlaybackController::updateCoverAccentAsync() {
         const QPointer<PlaybackController> self(this);
         connect(reply, &QNetworkReply::finished, this, [self, reply, gen, urlKey] {
             const auto err = reply->error();
-            const QByteArray payload = (err == QNetworkReply::NoError) ? reply->readAll() : QByteArray{};
+            static constexpr qint64 kMaxAccentBytes = 8 * 1024 * 1024;
+            const QByteArray payload = (err == QNetworkReply::NoError) ? reply->read(kMaxAccentBytes) : QByteArray{};
             reply->deleteLater();
             if (!self || gen != self->m_accentGeneration) {
                 return;
@@ -5483,9 +5693,19 @@ void PlaybackController::updateKiaiIntervalsAsync(bool emitCompanionTrackChanged
                     }
                 }
                 if (!loadedFromDb && !cancel->load(std::memory_order_relaxed)) {
-                    if (const auto grid = audio::estimateBeatGrid(audioFsPath, cueStart, cueEnd, cancel.get(),
-                                                                  streamProxyUtf8, hintBpm);
-                        grid) {
+                    if (isHttpStream) {
+                        // Never fire a redundant full-file HTTP download for BPM analysis while streaming:
+                        // use catalog hintBpm immediately if available; full local beat-grid runs once the
+                        // stream cache commits the file to SSD via onOnlineStreamCached().
+                        if (hintBpm >= 40.0 && hintBpm <= 300.0) {
+                            analyzedPrimaryBpm = hintBpm;
+                            beatPoints.append(QVariantMap{{QStringLiteral("timeMs"), 0.0},
+                                                          {QStringLiteral("beatLengthMs"), 60000.0 / hintBpm},
+                                                          {QStringLiteral("meter"), 4}});
+                        }
+                    } else if (const auto grid = audio::estimateBeatGrid(
+                                   audioFsPath, cueStart, cueEnd, cancel.get(), streamProxyUtf8, hintBpm);
+                               grid) {
                         if (grid->beatLengthMs >= 200.0 && grid->beatLengthMs <= 1350.0 &&
                             grid->confidence >= 0.08) {
                             analyzedPrimaryBpm = 60000.0 / grid->beatLengthMs;
@@ -5674,6 +5894,12 @@ void PlaybackController::updateTrackWaveformAsync() {
         emit trackWaveformChanged();
     }
 
+    // Never issue a redundant full-file HTTP download for waveform extraction while streaming:
+    // onOnlineStreamCached() extracts the waveform from SSD as soon as the stream finishes caching.
+    if (audio::Decoder::isStreamUrl(cur->path.toStdString())) {
+        return;
+    }
+
     auto cancel = std::make_shared<std::atomic_bool>(false);
     m_waveformCancel = cancel;
     const std::filesystem::path fsPath(cur->path.toStdWString());
@@ -5760,13 +5986,19 @@ void PlaybackController::apply(const State& state) {
                           state.liveStreamTitle != m_state.liveStreamTitle;
     const bool staleSeekSnapshot = !newTrack && (state.seekSeq < m_pendingSeekSeq);
     const double effectivePosition = staleSeekSnapshot ? m_state.position : state.position;
+    const bool wasBuffering = m_buffering;
+    if (m_buffering && (state.playing || !state.error.isEmpty() || state.queueEnded)) {
+        m_buffering = false;
+    }
     const bool newState = state.playing != m_state.playing || state.duration != m_state.duration ||
+                          state.liveStream != m_state.liveStream || m_buffering != wasBuffering ||
                           state.formatText != m_state.formatText ||
                           state.outputDevice != m_state.outputDevice ||
                           state.secondaryOutputDevice != m_state.secondaryOutputDevice ||
                           state.secondaryOutputError != m_state.secondaryOutputError ||
                           state.bitPerfect != m_state.bitPerfect || state.signalPath != m_state.signalPath ||
                           state.error != m_state.error;
+    const bool newErrorArrived = !state.error.isEmpty() && state.error != m_state.error;
     const bool moved = !staleSeekSnapshot && (state.position != m_state.position);
     const bool newModes = state.shuffle != m_state.shuffle || state.repeat != m_state.repeat;
     const bool newUpNext = state.upNext != m_state.upNext;
@@ -5855,6 +6087,9 @@ void PlaybackController::apply(const State& state) {
     }
     if (state.queueEnded) {
         emit queueEnded();
+    }
+    if (newErrorArrived && audio::Decoder::isStreamUrl(currentPath().toStdString())) {
+        emit streamOpenFailed(currentPath(), state.error);
     }
     if (m_spectrumEnabled && !state.spectrum.empty()) {
         if (m_spectrum.size() != static_cast<qsizetype>(state.spectrum.size())) {

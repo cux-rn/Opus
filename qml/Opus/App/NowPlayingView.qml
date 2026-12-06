@@ -319,17 +319,18 @@ Item {
             if (!AppSettings.onlineAutoFetchLyrics && !AppSettings.onlineAutoFetchCover)
                 return;
             const path = PlaybackController.currentPath;
-            if (path.startsWith("http://") || path.startsWith("https://"))
+            const isHttp = path.startsWith("http://") || path.startsWith("https://");
+            if (isHttp && (PlaybackController.liveStream || !AppSettings.onlineAutoFetchLyrics || LyricsModel.hasLyrics))
                 return;
-            const meta = LibraryModel.entryMetadata(path);
+            const meta = isHttp ? ({}) : LibraryModel.entryMetadata(path);
             OnlineEnrichmentClient.maybeAutoFetchForTrack(
                 path,
                 PlaybackController.title,
                 PlaybackController.artist,
-                String(meta.album ?? ""),
+                isHttp ? PlaybackController.album : String(meta.album ?? ""),
                 PlaybackController.duration,
                 LyricsModel.hasLyrics,
-                PlaybackController.artwork.toString() !== "",
+                isHttp ? true : (PlaybackController.artwork.toString() !== ""),
                 LyricsModel,
                 LibraryModel,
                 PlaybackController,
@@ -339,6 +340,10 @@ Item {
     }
 
     function closeOpenPopover(): bool {
+        if (overlay.cloudCollectOpen) {
+            overlay.cloudCollectOpen = false;
+            return true;
+        }
         if (overlay.onlineLyricsOpen) {
             overlay.onlineLyricsOpen = false;
             return true;
@@ -448,6 +453,7 @@ Item {
             && !overlay.sleepMenuOpen && !overlay.visualMenuOpen && !overlay.lyricsMenuOpen
             && !overlay.queueOpen && !overlay.signalPathOpen && !overlay.chartPickerOpen
             && !overlay.speedOpen && !overlay.eqOpen && !overlay.onlineLyricsOpen && !overlay.lyricsStudioOpen
+            && !overlay.cloudCollectOpen
         onTriggered: overlay.chromeVisible = false
     }
 
@@ -962,18 +968,22 @@ Item {
                     }
                 }
 
-                // Online stream one-click download pill (visible only while streaming HTTP/HTTPS tracks)
+                // Online stream one-click download pill (visible for non-live online streams & stream-cached tracks)
                 Rectangle {
                     id: onlineDownloadPill
                     readonly property bool isOnlineStream: PlaybackController.hasTrack
+                        && !PlaybackController.liveStream
                         && (PlaybackController.currentPath.startsWith("http://")
-                            || PlaybackController.currentPath.startsWith("https://"))
+                            || PlaybackController.currentPath.startsWith("https://")
+                            || PlaybackController.isOnlineStreamCached)
                     readonly property bool alreadyOnDisk: isOnlineStream
                         && PluginManager.downloadedCatalogVersion >= 0
                         && PluginManager.isOnlineTrackDownloaded(PlaybackController.title, PlaybackController.artist)
                     readonly property bool savedThisTrack: !PluginManager.onlineDownloading && (
                         alreadyOnDisk
-                        || (PluginManager.onlineDownloadOk && PluginManager.onlineDownloadTitle === PlaybackController.title))
+                        || (PluginManager.onlineDownloadOk
+                            && PluginManager.onlineDownloadTitle === PlaybackController.title
+                            && PluginManager.onlineDownloadArtist === PlaybackController.artist))
                     visible: isOnlineStream
                     anchors.verticalCenter: parent.verticalCenter
                     width: onlineDlRow.implicitWidth + 2 * Theme.spacing.s12
@@ -2095,13 +2105,30 @@ Item {
 
                                 LoveButton {
                                     id: nowPlayingLove
+                                    readonly property string cloudPluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
+                                    readonly property string cloudTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
+                                    readonly property bool useCloudLike: PlaybackController.hasTrack
+                                        && cloudPluginId !== "" && cloudTrackId !== ""
+                                        && PluginManager.pluginSupportsCloudLike(cloudPluginId)
+                                    readonly property bool isEphemeralPath: {
+                                        const p = PlaybackController.currentPath.replace(/\\/g, "/").toLowerCase();
+                                        return p.startsWith("http://") || p.startsWith("https://") || p.indexOf("/cache/streams/") >= 0;
+                                    }
                                     anchors.verticalCenter: parent.verticalCenter
-                                    enabled: PlaybackController.hasTrack
+                                    enabled: PlaybackController.hasTrack && (useCloudLike || !isEphemeralPath)
                                     iconSize: 20
                                     iconColor: Theme.darkPalette.labelSecondary
                                     hoverColor: Theme.darkPalette.fillHover
-                                    loved: PlaybackController.hasTrack && UserLibrary.revision >= 0 && UserLibrary.isLoved(PlaybackController.currentPath)
-                                    onToggled: UserLibrary.toggleLove(PlaybackController.currentPath)
+                                    loved: useCloudLike
+                                        ? (PluginManager.cloudLikesVersion >= 0 && PluginManager.isCloudTrackLiked(cloudPluginId, cloudTrackId))
+                                        : (PlaybackController.hasTrack && !isEphemeralPath && UserLibrary.revision >= 0 && UserLibrary.isLoved(PlaybackController.currentPath))
+                                    onToggled: {
+                                        if (useCloudLike) {
+                                            PluginManager.toggleCloudTrackLike(PluginManager.activeOnlineTrack);
+                                        } else if (!isEphemeralPath) {
+                                            UserLibrary.toggleLove(PlaybackController.currentPath);
+                                        }
+                                    }
                                 }
                             }
                         }

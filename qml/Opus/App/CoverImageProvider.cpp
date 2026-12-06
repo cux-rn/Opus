@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "CoverImageProvider.h"
 
+#include "AppSettings.h"
 #include "opus/audio/Tags.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QCache>
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QEventLoop>
 #include <QtCore/QFile>
@@ -23,12 +25,14 @@
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 #include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkProxy>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <vector>
 
 namespace opus::ui {
 
@@ -46,6 +50,50 @@ QMutex& testDirMutex() {
 QString& testDiskCacheDir() {
     static QString dir;
     return dir;
+}
+
+QMutex& proxyUrlMutex() {
+    static QMutex m;
+    return m;
+}
+
+QString& sharedProxyUrl() {
+    static QString url;
+    return url;
+}
+
+QString currentProxyUrl() {
+    const QMutexLocker lock(&proxyUrlMutex());
+    return sharedProxyUrl();
+}
+
+void pruneRemoteCoversIfNeeded(const QString& remoteDir, qint64 maxBytes) {
+    if (remoteDir.isEmpty() || maxBytes <= 0) {
+        return;
+    }
+    const QDir dir(remoteDir);
+    const QFileInfoList entries = dir.entryInfoList({QStringLiteral("*.img")}, QDir::Files);
+    qint64 totalBytes = 0;
+    for (const QFileInfo& fi : entries) {
+        totalBytes += fi.size();
+    }
+    if (totalBytes <= maxBytes) {
+        return;
+    }
+    std::vector<QFileInfo> sorted(entries.begin(), entries.end());
+    std::sort(sorted.begin(), sorted.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        return a.lastModified() < b.lastModified();
+    });
+    const qint64 targetBytes = (maxBytes * 85) / 100;
+    for (const QFileInfo& fi : sorted) {
+        if (totalBytes <= targetBytes) {
+            break;
+        }
+        const qint64 sz = fi.size();
+        if (QFile::remove(fi.absoluteFilePath())) {
+            totalBytes -= sz;
+        }
+    }
 }
 
 QString resolveDiskCacheDir() {
@@ -216,9 +264,9 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
     }
 
     QString cacheFile;
+    QString remoteDir;
     if (!diskDir.isEmpty()) {
-        const QString remoteDir =
-            QDir(QFileInfo(diskDir).dir()).filePath(QStringLiteral("remote_covers"));
+        remoteDir = QDir(QFileInfo(diskDir).dir()).filePath(QStringLiteral("remote_covers"));
         const QByteArray hash = QCryptographicHash::hash(url.toString().toUtf8(), QCryptographicHash::Sha256)
                                     .toHex()
                                     .left(24);
@@ -227,23 +275,38 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
             QImageReader reader(cacheFile);
             QImage cached = decodeCropped(reader, wanted);
             if (!cached.isNull()) {
+                QFile touchFile(cacheFile);
+                if (touchFile.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) {
+                    touchFile.setFileTime(QDateTime::currentDateTimeUtc(), QFileDevice::FileModificationTime);
+                }
                 return rounded(cached, radius);
             }
+            QFile::remove(cacheFile);
         }
     }
 
     QNetworkAccessManager nam;
+    const QString proxyStr = currentProxyUrl();
+    if (!proxyStr.isEmpty()) {
+        nam.setProxy(AppSettings::parseNetworkProxy(proxyStr));
+    }
     QNetworkRequest req(url);
     req.setTransferTimeout(8000);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setHeader(QNetworkRequest::UserAgentHeader,
-                  QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Opus/0.1"));
-    if (url.host().endsWith(QLatin1String("126.net"), Qt::CaseInsensitive) ||
-        url.host().endsWith(QLatin1String("163.com"), Qt::CaseInsensitive)) {
+                  QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                 "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"));
+    const QString host = url.host().toLower();
+    if (host.endsWith(QLatin1String("126.net")) || host.endsWith(QLatin1String("163.com"))) {
         req.setRawHeader("Referer", "https://music.163.com/");
-    } else if (url.host().endsWith(QLatin1String("gtimg.cn"), Qt::CaseInsensitive) ||
-               url.host().endsWith(QLatin1String("qq.com"), Qt::CaseInsensitive)) {
+    } else if (host.endsWith(QLatin1String("gtimg.cn")) || host.endsWith(QLatin1String("qq.com"))) {
         req.setRawHeader("Referer", "https://y.qq.com/");
+    } else if (host.endsWith(QLatin1String("kugou.com"))) {
+        req.setRawHeader("Referer", "https://www.kugou.com/");
+    } else if (host.endsWith(QLatin1String("hdslb.com")) || host.endsWith(QLatin1String("bilibili.com"))) {
+        req.setRawHeader("Referer", "https://www.bilibili.com/");
+    } else if (host.endsWith(QLatin1String("kuwo.cn"))) {
+        req.setRawHeader("Referer", "https://www.kuwo.cn/");
     }
 
     QNetworkReply* reply = nam.get(req);
@@ -267,10 +330,20 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
     cancelPoll.stop();
 
     const bool ok = reply->error() == QNetworkReply::NoError && !cancelled.load(std::memory_order_acquire);
-    constexpr qint64 kMaxCoverBytes = 8 * 1024 * 1024;
+    static constexpr qint64 kMaxCoverBytes = 8 * 1024 * 1024;
     const QByteArray bytes = ok ? reply->read(kMaxCoverBytes) : QByteArray();
     reply->deleteLater();
     if (bytes.isEmpty()) {
+        return {};
+    }
+
+    // Validate & decode BEFORE persisting to disk so HTML/JSON error pages can never poison cache.
+    QBuffer buf;
+    buf.setData(bytes);
+    buf.open(QIODevice::ReadOnly);
+    QImageReader reader(&buf);
+    const QImage decoded = decodeCropped(reader, wanted);
+    if (decoded.isNull()) {
         return {};
     }
 
@@ -278,17 +351,14 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
         QDir().mkpath(QFileInfo(cacheFile).absolutePath());
         QSaveFile out(cacheFile);
         if (out.open(QIODevice::WriteOnly)) {
-            if (out.write(bytes) == bytes.size()) {
-                out.commit();
+            if (out.write(bytes) == bytes.size() && out.commit()) {
+                static constexpr qint64 kMaxRemoteCoverCacheBytes = 256LL * 1024 * 1024;
+                pruneRemoteCoversIfNeeded(remoteDir, kMaxRemoteCoverCacheBytes);
             }
         }
     }
 
-    QBuffer buf;
-    buf.setData(bytes);
-    buf.open(QIODevice::ReadOnly);
-    QImageReader reader(&buf);
-    return rounded(decodeCropped(reader, wanted), radius);
+    return rounded(decoded, radius);
 }
 
 class CoverResponse
@@ -405,6 +475,11 @@ QImage CoverImageProvider::load(const QString& path, bool embedded, QSize size, 
 void CoverImageProvider::setDiskCacheDirForTests(const QString& dir) {
     const QMutexLocker lock(&testDirMutex());
     testDiskCacheDir() = dir;
+}
+
+void CoverImageProvider::setNetworkProxyUrl(const QString& proxyUrl) {
+    const QMutexLocker lock(&proxyUrlMutex());
+    sharedProxyUrl() = proxyUrl.trimmed();
 }
 
 CoverImageProvider::CoverImageProvider()

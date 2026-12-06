@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AppSettings.h"
+#include "CoverImageProvider.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -58,6 +59,7 @@ struct SettingsState {
     QString listenBrainzToken;
     QString listenBrainzServerUrl = QStringLiteral("https://api.listenbrainz.org");
     QString networkProxyUrl;
+    int streamCacheMaxMb = 512;
     bool onlineSourceLrclib = true;
     bool onlineSourceMusicBrainz = true;
     bool onlineSourceItunes = true;
@@ -302,6 +304,8 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
                                  .trimmed();
     s.listenBrainzServerUrl = rawLbUrl.isEmpty() ? QStringLiteral("https://api.listenbrainz.org") : rawLbUrl;
     s.networkProxyUrl = settings.value(QStringLiteral("net/proxyUrl")).toString().trimmed();
+    CoverImageProvider::setNetworkProxyUrl(s.networkProxyUrl);
+    s.streamCacheMaxMb = std::clamp(settings.value(QStringLiteral("online/streamCacheMaxMb"), 512).toInt(), 0, 4096);
     s.onlineSourceLrclib = settings.value(QStringLiteral("online/sourceLrclib"), true).toBool();
     s.onlineSourceMusicBrainz = settings.value(QStringLiteral("online/sourceMusicBrainz"), true).toBool();
     s.onlineSourceItunes = settings.value(QStringLiteral("online/sourceItunes"), true).toBool();
@@ -443,6 +447,8 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.listenBrainzToken.clear();
     s.listenBrainzServerUrl = QStringLiteral("https://api.listenbrainz.org");
     s.networkProxyUrl.clear();
+    CoverImageProvider::setNetworkProxyUrl({});
+    s.streamCacheMaxMb = 512;
     s.onlineSourceLrclib = true;
     s.onlineSourceMusicBrainz = true;
     s.onlineSourceItunes = true;
@@ -947,10 +953,27 @@ void AppSettings::setNetworkProxyUrl(const QString& url) {
         return;
     }
     state().networkProxyUrl = cleaned;
+    CoverImageProvider::setNetworkProxyUrl(cleaned);
     QSettings settings(settingsFile(), QSettings::IniFormat);
     settings.setValue(QStringLiteral("net/proxyUrl"), cleaned);
     settings.sync();
     emit networkProxyChanged();
+}
+
+int AppSettings::streamCacheMaxMb() const {
+    return state().streamCacheMaxMb;
+}
+
+void AppSettings::setStreamCacheMaxMb(int maxMb) {
+    const int clamped = std::clamp(maxMb, 0, 4096);
+    if (clamped == state().streamCacheMaxMb) {
+        return;
+    }
+    state().streamCacheMaxMb = clamped;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("online/streamCacheMaxMb"), clamped);
+    settings.sync();
+    emit onlineEnrichmentChanged();
 }
 
 bool AppSettings::onlineSourceLrclib() const {

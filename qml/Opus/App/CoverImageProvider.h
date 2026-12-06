@@ -32,6 +32,9 @@ public:
     /// Redirects disk thumbnail cache for unit tests (pass empty to restore default).
     static void setDiskCacheDirForTests(const QString& dir);
 
+    /// Sets the global HTTP/SOCKS5 proxy URL used for remote cover downloads (thread-safe).
+    static void setNetworkProxyUrl(const QString& proxyUrl);
+
 private:
     std::shared_ptr<CoverCache> m_cache;
     QThreadPool m_pool;

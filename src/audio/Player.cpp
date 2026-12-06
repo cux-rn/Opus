@@ -10,6 +10,7 @@ namespace opus::audio {
 
 namespace {
 constexpr double kRingSeconds = 0.5;
+constexpr double kNetworkRingSeconds = 3.0; // absorb Wi-Fi / CDN jitter on HTTP(S) streams
 constexpr std::size_t kChunkFrames = 2048;
 constexpr std::size_t kMarkerCapacity = 64;
 constexpr std::size_t kSegmentCapacity = 256;
@@ -350,8 +351,15 @@ Result<void> Player::open(const std::filesystem::path& path) {
     m_secondaryError.clear();
     const std::u8string u8 = path.u8string();
     const std::string utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
-    auto decoder =
-        Decoder::isStreamUrl(utf8) ? Decoder::openUrl(utf8, m_options.httpProxyUrl) : Decoder::open(path);
+    const bool isNetworkStream = Decoder::isStreamUrl(utf8);
+    StreamOpenOptions streamOpts;
+    if (isNetworkStream) {
+        streamOpts.httpProxy = m_options.httpProxyUrl;
+        streamOpts.headers = m_options.streamHeaders;
+        streamOpts.isLiveHint = m_options.streamLiveHint;
+        streamOpts.cancelFlag = m_openCancelFlag;
+    }
+    auto decoder = isNetworkStream ? Decoder::openUrl(utf8, streamOpts) : Decoder::open(path);
     if (!decoder) {
         return tl::unexpected(decoder.error());
     }
@@ -359,6 +367,7 @@ Result<void> Player::open(const std::filesystem::path& path) {
     {
         const std::lock_guard lock(m_streamMetaMutex);
         m_liveStreamTitle = (*decoder)->streamTitle();
+        m_lastDecodeError.clear();
         m_streamMetaTick = 0;
     }
     const SourceFormat format = (*decoder)->format();
@@ -520,8 +529,9 @@ Result<void> Player::open(const std::filesystem::path& path) {
         }
     }
 
+    const double ringSeconds = isNetworkStream ? kNetworkRingSeconds : kRingSeconds;
     m_ring = std::make_unique<core::SpscRingBuffer<float>>(
-        static_cast<std::size_t>(kRingSeconds * m_outputSampleRate) * channels);
+        static_cast<std::size_t>(ringSeconds * m_outputSampleRate) * channels);
     m_markers = std::make_unique<core::SpscRingBuffer<Marker>>(kMarkerCapacity);
     m_heard = std::make_unique<core::SpscRingBuffer<Segment>>(kSegmentCapacity);
     return {};
@@ -1143,7 +1153,13 @@ Player::Opened Player::openTrack(int track) {
         path = m_tracks[static_cast<std::size_t>(track)].path;
         m_claimedTracks = track + 1; // from here on this entry is ours: replaceUpcoming keeps it
     }
-    auto decoder = Decoder::open(path);
+    const std::u8string nextU8 = path.u8string();
+    const std::string nextUtf8(reinterpret_cast<const char*>(nextU8.data()), nextU8.size());
+    Result<std::unique_ptr<Decoder>> decoder =
+        Decoder::isStreamUrl(nextUtf8)
+            ? Decoder::openUrl(nextUtf8, StreamOpenOptions{m_options.httpProxyUrl, m_options.streamHeaders,
+                                                           m_options.streamLiveHint, m_openCancelFlag})
+            : Decoder::open(path);
     if (!decoder) {
         return Opened::Unreadable;
     }
@@ -1698,6 +1714,10 @@ void Player::processLoop(Point start) {
             }
         }
         if (!frames || *frames == 0) {
+            if (!frames && frames.error().code == ErrorCode::IoError) {
+                const std::lock_guard lock(m_streamMetaMutex);
+                m_lastDecodeError = frames.error().message;
+            }
             // If an equal-power crossfade was already overlapping into the next track, promote it now.
             if (m_xfadeDecoder) {
                 m_decoder = std::move(m_xfadeDecoder);
@@ -1751,7 +1771,15 @@ void Player::processLoop(Point start) {
                         }
                     }
                     if (!nextPath.empty()) {
-                        if (auto opened = Decoder::open(nextPath)) {
+                        const std::u8string xU8 = nextPath.u8string();
+                        const std::string xUtf8(reinterpret_cast<const char*>(xU8.data()), xU8.size());
+                        Result<std::unique_ptr<Decoder>> opened =
+                            Decoder::isStreamUrl(xUtf8)
+                                ? Decoder::openUrl(xUtf8,
+                                                   StreamOpenOptions{m_options.httpProxyUrl, m_options.streamHeaders,
+                                                                     m_options.streamLiveHint, m_openCancelFlag})
+                                : Decoder::open(nextPath);
+                        if (opened) {
                             const SourceFormat& nf = (*opened)->format();
                             if (nf.sampleRate == m_sampleRate && nf.channels == m_channels) {
                                 {

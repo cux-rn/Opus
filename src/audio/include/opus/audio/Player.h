@@ -52,6 +52,11 @@ struct PlayerOptions {
     bool hdcdDecode = true;
     /// Optional HTTP proxy (`http://host:port`) forwarded to FFmpeg for live radio streams.
     std::string httpProxyUrl;
+    /// Optional custom HTTP headers (`Referer`, `Cookie`, `Authorization`, `User-Agent`, etc.)
+    /// forwarded to FFmpeg for protected multi-platform audio streams.
+    std::vector<std::pair<std::string, std::string>> streamHeaders;
+    /// Hint whether the upcoming HTTP(S) stream is an infinite live radio stream (enables ICY metadata).
+    bool streamLiveHint = false;
 };
 
 /// Playback pipeline (ARCHITECTURE §4.1): decoder → processing thread → lock-free ring →
@@ -275,6 +280,18 @@ public:
     /// Latest ICY/Shoutcast `StreamTitle` metadata reported by a live HTTP(S) radio stream.
     [[nodiscard]] std::string liveStreamTitle() const;
     void setHttpProxyUrl(std::string proxyUrl) { m_options.httpProxyUrl = std::move(proxyUrl); }
+    void setStreamHeaders(std::vector<std::pair<std::string, std::string>> headers) {
+        m_options.streamHeaders = std::move(headers);
+    }
+    void setStreamLiveHint(bool isLive) noexcept { m_options.streamLiveHint = isLive; }
+    void setOpenCancelFlag(std::shared_ptr<std::atomic_bool> flag) {
+        m_openCancelFlag = std::move(flag);
+    }
+    /// Non-empty if the active stream aborted mid-playback due to a network/decode I/O error.
+    [[nodiscard]] std::string lastDecodeError() const {
+        const std::lock_guard lock(m_streamMetaMutex);
+        return m_lastDecodeError;
+    }
     /// Output TPDF / noise-shaped dithering (Off preserves bit-perfect passthrough).
     /// `bits`: 0 = auto from device format, 16, or 24.
     void setDither(DitherMode mode, int bits = 0);
@@ -500,8 +517,10 @@ private:
     std::vector<double> m_upsampleOut;
     std::vector<float> m_converted;
     bool m_isLiveStream = false;
+    std::shared_ptr<std::atomic_bool> m_openCancelFlag;
     mutable std::mutex m_streamMetaMutex;
     std::string m_liveStreamTitle;
+    std::string m_lastDecodeError;
     int m_streamMetaTick = 0;
 
     // Real-time thread.

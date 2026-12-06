@@ -85,9 +85,10 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.spacing.s4
 
-                    // Infinite Auto-Continue Radio toggle pill
+                    // Infinite Auto-Continue Radio toggle pill (local library queue only)
                     Rectangle {
                         id: radioPill
+                        visible: !panel.onlineQueueMode
                         anchors.verticalCenter: parent.verticalCenter
                         width: radioLbl.implicitWidth + 2 * Theme.spacing.s8
                         height: 24
