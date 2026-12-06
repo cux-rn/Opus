@@ -113,8 +113,143 @@ void LoudnessAnalyzer::process(std::span<const double> interleaved, std::size_t 
     if (frameCount == 0 || interleaved.size() < frameCount * stride) {
         return;
     }
+
+    const double* const data = interleaved.data();
+
+    if (m_channels == 2) {
+        ChannelFilter& cfL = m_filters[0];
+        ChannelFilter& cfR = m_filters[1];
+        const double sb0 = cfL.shelf.b0, sb1 = cfL.shelf.b1, sb2 = cfL.shelf.b2;
+        const double sa1 = cfL.shelf.a1, sa2 = cfL.shelf.a2;
+        const double hb0 = cfL.highpass.b0, hb1 = cfL.highpass.b1, hb2 = cfL.highpass.b2;
+        const double ha1 = cfL.highpass.a1, ha2 = cfL.highpass.a2;
+
+        double ls1 = cfL.shelf.z1, ls2 = cfL.shelf.z2;
+        double lh1 = cfL.highpass.z1, lh2 = cfL.highpass.z2;
+        double rs1 = cfR.shelf.z1, rs2 = cfR.shelf.z2;
+        double rh1 = cfR.highpass.z1, rh2 = cfR.highpass.z2;
+        double peak = m_samplePeak;
+        double subEnergy = m_subEnergy;
+        double totalEnergy = m_totalEnergy;
+
+        std::size_t f = 0;
+        while (f < frameCount) {
+            const std::size_t step = std::min(frameCount - f, m_hopFrames - m_subFrameCount);
+            const double* p = data + f * 2;
+            const double* const end = p + step * 2;
+            while (p < end) {
+                const double sL = p[0];
+                const double sR = p[1];
+                p += 2;
+
+                const double aL = std::abs(sL);
+                if (aL > peak) {
+                    peak = aL;
+                }
+                const double aR = std::abs(sR);
+                if (aR > peak) {
+                    peak = aR;
+                }
+
+                const double shL = sb0 * sL + ls1;
+                ls1 = sb1 * sL - sa1 * shL + ls2;
+                ls2 = sb2 * sL - sa2 * shL;
+                const double hpL = hb0 * shL + lh1;
+                lh1 = hb1 * shL - ha1 * hpL + lh2;
+                lh2 = hb2 * shL - ha2 * hpL;
+
+                const double shR = sb0 * sR + rs1;
+                rs1 = sb1 * sR - sa1 * shR + rs2;
+                rs2 = sb2 * sR - sa2 * shR;
+                const double hpR = hb0 * shR + rh1;
+                rh1 = hb1 * shR - ha1 * hpR + rh2;
+                rh2 = hb2 * shR - ha2 * hpR;
+
+                const double weightedSq = hpL * hpL + hpR * hpR;
+                subEnergy += weightedSq;
+                totalEnergy += weightedSq;
+            }
+            f += step;
+            m_subFrameCount += step;
+            m_totalFrames += step;
+            if (m_subFrameCount >= m_hopFrames) {
+                m_subEnergy = subEnergy;
+                flushSubBlock();
+                subEnergy = 0.0;
+            }
+        }
+
+        cfL.shelf.z1 = ls1;
+        cfL.shelf.z2 = ls2;
+        cfL.highpass.z1 = lh1;
+        cfL.highpass.z2 = lh2;
+        cfR.shelf.z1 = rs1;
+        cfR.shelf.z2 = rs2;
+        cfR.highpass.z1 = rh1;
+        cfR.highpass.z2 = rh2;
+        m_samplePeak = peak;
+        m_subEnergy = subEnergy;
+        m_totalEnergy = totalEnergy;
+        return;
+    }
+
+    if (m_channels == 1) {
+        ChannelFilter& cf = m_filters[0];
+        const double sb0 = cf.shelf.b0, sb1 = cf.shelf.b1, sb2 = cf.shelf.b2;
+        const double sa1 = cf.shelf.a1, sa2 = cf.shelf.a2;
+        const double hb0 = cf.highpass.b0, hb1 = cf.highpass.b1, hb2 = cf.highpass.b2;
+        const double ha1 = cf.highpass.a1, ha2 = cf.highpass.a2;
+
+        double s1 = cf.shelf.z1, s2 = cf.shelf.z2;
+        double h1 = cf.highpass.z1, h2 = cf.highpass.z2;
+        double peak = m_samplePeak;
+        double subEnergy = m_subEnergy;
+        double totalEnergy = m_totalEnergy;
+
+        std::size_t f = 0;
+        while (f < frameCount) {
+            const std::size_t step = std::min(frameCount - f, m_hopFrames - m_subFrameCount);
+            const double* p = data + f;
+            const double* const end = p + step;
+            while (p < end) {
+                const double s = *p++;
+                const double a = std::abs(s);
+                if (a > peak) {
+                    peak = a;
+                }
+                const double sh = sb0 * s + s1;
+                s1 = sb1 * s - sa1 * sh + s2;
+                s2 = sb2 * s - sa2 * sh;
+                const double hp = hb0 * sh + h1;
+                h1 = hb1 * sh - ha1 * hp + h2;
+                h2 = hb2 * sh - ha2 * hp;
+
+                const double weightedSq = hp * hp;
+                subEnergy += weightedSq;
+                totalEnergy += weightedSq;
+            }
+            f += step;
+            m_subFrameCount += step;
+            m_totalFrames += step;
+            if (m_subFrameCount >= m_hopFrames) {
+                m_subEnergy = subEnergy;
+                flushSubBlock();
+                subEnergy = 0.0;
+            }
+        }
+
+        cf.shelf.z1 = s1;
+        cf.shelf.z2 = s2;
+        cf.highpass.z1 = h1;
+        cf.highpass.z2 = h2;
+        m_samplePeak = peak;
+        m_subEnergy = subEnergy;
+        m_totalEnergy = totalEnergy;
+        return;
+    }
+
     for (std::size_t f = 0; f < frameCount; ++f) {
-        const double* frame = interleaved.data() + f * stride;
+        const double* frame = data + f * stride;
         double weightedSq = 0.0;
         for (int ch = 0; ch < m_channels; ++ch) {
             const double sample = frame[ch];
@@ -208,8 +343,8 @@ LoudnessResult LoudnessAnalyzer::finish() const {
     return finishFromBlocks(m_blockPowers, m_samplePeak);
 }
 
-Result<LoudnessResult> LoudnessAnalyzer::analyzeFile(const std::filesystem::path& path,
-                                                     const std::atomic_bool* cancel) {
+Result<DetailedLoudnessResult> LoudnessAnalyzer::analyzeFileDetailed(const std::filesystem::path& path,
+                                                                     const std::atomic_bool* cancel) {
     auto opened = Decoder::open(path);
     if (!opened) {
         return tl::unexpected(opened.error());
@@ -221,7 +356,7 @@ Result<LoudnessResult> LoudnessAnalyzer::analyzeFile(const std::filesystem::path
     }
 
     LoudnessAnalyzer analyzer(fmt.sampleRate, fmt.channels);
-    constexpr std::size_t kChunkFrames = 4096;
+    constexpr std::size_t kChunkFrames = 16384;
     std::vector<double> buf(kChunkFrames * static_cast<std::size_t>(fmt.channels));
     while (true) {
         if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
@@ -236,7 +371,19 @@ Result<LoudnessResult> LoudnessAnalyzer::analyzeFile(const std::filesystem::path
         }
         analyzer.process(buf, *frames);
     }
-    return analyzer.finish();
+    DetailedLoudnessResult detailed;
+    detailed.track = analyzer.finish();
+    detailed.gatingBlocks = analyzer.gatingBlocks();
+    return detailed;
+}
+
+Result<LoudnessResult> LoudnessAnalyzer::analyzeFile(const std::filesystem::path& path,
+                                                     const std::atomic_bool* cancel) {
+    auto detailed = analyzeFileDetailed(path, cancel);
+    if (!detailed) {
+        return tl::unexpected(detailed.error());
+    }
+    return detailed->track;
 }
 
 Result<AlbumLoudnessResult> LoudnessAnalyzer::analyzeAlbum(const std::vector<std::filesystem::path>& paths,
@@ -253,36 +400,13 @@ Result<AlbumLoudnessResult> LoudnessAnalyzer::analyzeAlbum(const std::vector<std
         if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
             return makeError(ErrorCode::Cancelled, "album loudness analysis cancelled");
         }
-        auto opened = Decoder::open(path);
-        if (!opened) {
-            return tl::unexpected(opened.error());
+        auto detailed = analyzeFileDetailed(path, cancel);
+        if (!detailed) {
+            return tl::unexpected(detailed.error());
         }
-        Decoder& decoder = **opened;
-        const SourceFormat& fmt = decoder.format();
-        if (fmt.sampleRate <= 0 || fmt.channels <= 0) {
-            return makeError(ErrorCode::Corrupt, "audio file has invalid stream format");
-        }
-        LoudnessAnalyzer analyzer(fmt.sampleRate, fmt.channels);
-        constexpr std::size_t kChunkFrames = 4096;
-        std::vector<double> buf(kChunkFrames * static_cast<std::size_t>(fmt.channels));
-        while (true) {
-            if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
-                return makeError(ErrorCode::Cancelled, "album loudness analysis cancelled");
-            }
-            auto frames = decoder.read(buf);
-            if (!frames) {
-                return tl::unexpected(frames.error());
-            }
-            if (*frames == 0) {
-                break;
-            }
-            analyzer.process(buf, *frames);
-        }
-        const LoudnessResult tr = analyzer.finish();
-        out.tracks.push_back(tr);
-        maxPeak = std::max(maxPeak, analyzer.samplePeak());
-        const auto& blocks = analyzer.gatingBlocks();
-        allBlocks.insert(allBlocks.end(), blocks.begin(), blocks.end());
+        out.tracks.push_back(detailed->track);
+        maxPeak = std::max(maxPeak, detailed->track.samplePeak);
+        allBlocks.insert(allBlocks.end(), detailed->gatingBlocks.begin(), detailed->gatingBlocks.end());
     }
 
     if (!allBlocks.empty()) {

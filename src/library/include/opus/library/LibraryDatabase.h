@@ -146,8 +146,15 @@ public:
     /// Looks up cached true BS.1770-4 album loudness for `albumKey` (trimmed, case-folded album name).
     [[nodiscard]] std::optional<AlbumLoudnessEntry> loadAlbumLoudness(std::string_view albumKey) const;
 
+    /// Loads all cached album loudness entries (for batch background scanner skip checks).
+    [[nodiscard]] Result<std::unordered_map<std::string, AlbumLoudnessEntry>> loadAllAlbumLoudness() const;
+
     /// Stores or updates cached album loudness for `albumKey`.
     [[nodiscard]] Result<void> saveAlbumLoudness(std::string_view albumKey, const AlbumLoudnessEntry& entry);
+
+    /// Stores a batch of analyzed album loudness entries inside a single transaction.
+    [[nodiscard]] Result<void>
+    saveAlbumLoudnessBatch(const std::vector<std::pair<std::string, AlbumLoudnessEntry>>& entries);
 
     /// Number of fingerprinted tracks cached in `audio_hash_cache`.
     [[nodiscard]] std::int64_t audioHashCount() const;

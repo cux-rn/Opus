@@ -25,6 +25,13 @@ struct AlbumLoudnessResult {
     std::vector<LoudnessResult> tracks; ///< Per-track loudness results in matching input order.
 };
 
+/// Single-pass per-track loudness result together with its 400 ms BS.1770 gating blocks,
+/// enabling album integrated loudness without decoding the file a second time.
+struct DetailedLoudnessResult {
+    LoudnessResult track;              ///< Integrated loudness & peak for this single track.
+    std::vector<double> gatingBlocks;  ///< Raw 400 ms gating block powers for album pooling.
+};
+
 /// Pure C++ ITU-R BS.1770-4 / EBU R128 integrated loudness meter (K-weighting + 400 ms / 75%
 /// overlap gating blocks + -70 LUFS absolute & -10 LU relative gates).
 /// Zero external dependencies; works at any sample rate.
@@ -52,6 +59,11 @@ public:
     /// Supports early cancellation via `cancel`.
     [[nodiscard]] static Result<LoudnessResult> analyzeFile(const std::filesystem::path& path,
                                                             const std::atomic_bool* cancel = nullptr);
+
+    /// Single-pass decoder: computes both per-track loudness and its raw 400 ms gating blocks
+    /// so album integrated loudness can be pooled across tracks without re-decoding any file.
+    [[nodiscard]] static Result<DetailedLoudnessResult>
+    analyzeFileDetailed(const std::filesystem::path& path, const std::atomic_bool* cancel = nullptr);
 
     /// Computes true BS.1770-4 Album Integrated Loudness by pooling all 400 ms gating blocks across
     /// every track in `paths` before applying absolute (-70 LUFS) and relative (-10 LU) gates.

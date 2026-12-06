@@ -312,5 +312,71 @@ TEST(LoudnessAnalyzer, AnalyzeAlbumComputesTrueCrossTrackGatedLoudness) {
     EXPECT_NEAR(res->album.samplePeak, 0.5, 0.01);
 }
 
+TEST(LoudnessAnalyzer, SinglePassDetailedAndChunkedStereoMonoAreBitExact) {
+    // Verify stereo and mono register fast-paths match across irregular chunk boundaries.
+    constexpr int kRate = 48000;
+    constexpr std::size_t kFrames = kRate * 2; // 2 s (20 sub-blocks)
+    std::vector<double> stereo(kFrames * 2);
+    std::vector<double> mono(kFrames);
+    for (std::size_t i = 0; i < kFrames; ++i) {
+        const double l = 0.4 * std::sin(2.0 * std::numbers::pi * 1000.0 * static_cast<double>(i) / kRate);
+        const double r = 0.25 * std::cos(2.0 * std::numbers::pi * 440.0 * static_cast<double>(i) / kRate);
+        stereo[i * 2] = l;
+        stereo[i * 2 + 1] = r;
+        mono[i] = l;
+    }
+
+    LoudnessAnalyzer stereoAll(kRate, 2);
+    stereoAll.process(stereo, kFrames);
+    LoudnessAnalyzer stereoChunked(kRate, 2);
+    for (std::size_t pos = 0; pos < kFrames;) {
+        const std::size_t n = std::min<std::size_t>(1777, kFrames - pos);
+        stereoChunked.process(std::span<const double>(stereo.data() + pos * 2, n * 2), n);
+        pos += n;
+    }
+    EXPECT_DOUBLE_EQ(stereoAll.finish().integratedLufs, stereoChunked.finish().integratedLufs);
+    EXPECT_DOUBLE_EQ(stereoAll.finish().samplePeak, stereoChunked.finish().samplePeak);
+    EXPECT_EQ(stereoAll.gatingBlocks().size(), stereoChunked.gatingBlocks().size());
+
+    LoudnessAnalyzer monoAll(kRate, 1);
+    monoAll.process(mono, kFrames);
+    LoudnessAnalyzer monoChunked(kRate, 1);
+    for (std::size_t pos = 0; pos < kFrames;) {
+        const std::size_t n = std::min<std::size_t>(1331, kFrames - pos);
+        monoChunked.process(std::span<const double>(mono.data() + pos, n), n);
+        pos += n;
+    }
+    EXPECT_DOUBLE_EQ(monoAll.finish().integratedLufs, monoChunked.finish().integratedLufs);
+    EXPECT_DOUBLE_EQ(monoAll.finish().samplePeak, monoChunked.finish().samplePeak);
+
+    // Verify single-pass analyzeFileDetailed + finishFromBlocks matches analyzeAlbum bit-exact.
+    const auto p1 = std::filesystem::path(testing::TempDir()) / "opus_singlepass_1.wav";
+    const auto p2 = std::filesystem::path(testing::TempDir()) / "opus_singlepass_2.wav";
+    test::writeToneWav(p1, 0, test::kToneRate * 2);
+    test::writeWav(p2, 0, test::kToneRate * 2, [](std::int64_t i, int) {
+        const double v =
+            0.2 * std::sin(2.0 * std::numbers::pi * 880.0 * static_cast<double>(i) / test::kToneRate);
+        return static_cast<std::int16_t>(std::lround(v * 32767.0));
+    });
+
+    const auto d1 = LoudnessAnalyzer::analyzeFileDetailed(p1);
+    const auto d2 = LoudnessAnalyzer::analyzeFileDetailed(p2);
+    const auto alb = LoudnessAnalyzer::analyzeAlbum({p1, p2});
+    std::error_code ec;
+    std::filesystem::remove(p1, ec);
+    std::filesystem::remove(p2, ec);
+
+    ASSERT_TRUE(d1.has_value());
+    ASSERT_TRUE(d2.has_value());
+    ASSERT_TRUE(alb.has_value());
+    std::vector<double> pooled = d1->gatingBlocks;
+    pooled.insert(pooled.end(), d2->gatingBlocks.begin(), d2->gatingBlocks.end());
+    const LoudnessResult manualAlb =
+        LoudnessAnalyzer::finishFromBlocks(pooled, std::max(d1->track.samplePeak, d2->track.samplePeak));
+    EXPECT_DOUBLE_EQ(manualAlb.integratedLufs, alb->album.integratedLufs);
+    EXPECT_DOUBLE_EQ(manualAlb.replayGainDb, alb->album.replayGainDb);
+    EXPECT_DOUBLE_EQ(manualAlb.samplePeak, alb->album.samplePeak);
+}
+
 } // namespace
 } // namespace opus::audio

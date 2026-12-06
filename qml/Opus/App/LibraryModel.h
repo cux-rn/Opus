@@ -45,6 +45,7 @@ class LibraryModel : public QAbstractListModel {
     Q_PROPERTY(bool scanningLoudness READ scanningLoudness NOTIFY loudnessScanChanged)
     Q_PROPERTY(int loudnessScanned READ loudnessScanned NOTIFY loudnessScanChanged)
     Q_PROPERTY(int loudnessTotal READ loudnessTotal NOTIFY loudnessScanChanged)
+    Q_PROPERTY(QString loudnessEtaText READ loudnessEtaText NOTIFY loudnessScanChanged)
     Q_PROPERTY(bool scanningAudioHash READ scanningAudioHash NOTIFY audioHashScanChanged)
     Q_PROPERTY(int audioHashScanned READ audioHashScanned NOTIFY audioHashScanChanged)
     Q_PROPERTY(int audioHashTotal READ audioHashTotal NOTIFY audioHashScanChanged)
@@ -166,6 +167,7 @@ public:
     [[nodiscard]] bool scanningLoudness() const { return m_loudnessThread != nullptr; }
     [[nodiscard]] int loudnessScanned() const { return m_loudnessScanned; }
     [[nodiscard]] int loudnessTotal() const { return m_loudnessTotal; }
+    [[nodiscard]] QString loudnessEtaText() const { return m_loudnessEtaText; }
     [[nodiscard]] bool scanningAudioHash() const { return m_audioHashThread != nullptr; }
     [[nodiscard]] int audioHashScanned() const { return m_audioHashScanned; }
     [[nodiscard]] int audioHashTotal() const { return m_audioHashTotal; }
@@ -397,6 +399,7 @@ private:
     QPointer<QThread> m_loudnessThread;
     int m_loudnessScanned = 0;
     int m_loudnessTotal = 0;
+    QString m_loudnessEtaText;
     int m_loudnessCachedCount = 0;
     QPointer<QThread> m_audioHashThread;
     int m_audioHashScanned = 0;

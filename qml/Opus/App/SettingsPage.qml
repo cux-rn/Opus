@@ -1809,22 +1809,53 @@ Item {
 
                         Item {
                             width: parent.width
-                            height: Math.max(scanLoudnessLabel.implicitHeight, scanLoudnessBtn.implicitHeight)
+                            height: Math.max(scanLoudnessCol.implicitHeight, scanLoudnessBtn.implicitHeight)
 
-                            Label {
-                                id: scanLoudnessLabel
+                            Column {
+                                id: scanLoudnessCol
                                 anchors.left: parent.left
                                 anchors.right: scanLoudnessBtn.left
                                 anchors.rightMargin: Theme.spacing.s12
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: LibraryModel.scanningLoudness
-                                    ? qsTr("Analyzing loudness (EBU R128)… %1 / %2").arg(LibraryModel.loudnessScanned).arg(LibraryModel.loudnessTotal)
-                                    : (LibraryModel.loudnessTotal > 0 && LibraryModel.loudnessScanned === LibraryModel.loudnessTotal
-                                        ? qsTr("EBU R128 loudness analysis complete (%1 tracks).").arg(LibraryModel.loudnessTotal)
-                                        : qsTr("Untagged tracks are analyzed automatically on playback, or scan the whole library now."))
-                                textStyle: Theme.typography.caption
-                                color: Theme.color.labelSecondary
-                                tabularNumbers: true
+                                spacing: Theme.spacing.s6
+
+                                Label {
+                                    id: scanLoudnessLabel
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    text: LibraryModel.scanningLoudness
+                                        ? (qsTr("Analyzing loudness (EBU R128)… %1 / %2")
+                                               .arg(LibraryModel.loudnessScanned)
+                                               .arg(LibraryModel.loudnessTotal)
+                                           + (LibraryModel.loudnessEtaText.length > 0
+                                               ? (" · " + LibraryModel.loudnessEtaText) : ""))
+                                        : (LibraryModel.loudnessTotal > 0 && LibraryModel.loudnessScanned === LibraryModel.loudnessTotal
+                                            ? qsTr("EBU R128 loudness analysis complete (%1 tracks).").arg(LibraryModel.loudnessTotal)
+                                            : qsTr("Untagged tracks are analyzed automatically on playback, or scan the whole library now."))
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                    tabularNumbers: true
+                                }
+
+                                Rectangle {
+                                    visible: LibraryModel.scanningLoudness && LibraryModel.loudnessTotal > 0
+                                    width: parent.width
+                                    height: 4
+                                    radius: 2
+                                    color: Theme.color.fillSecondary
+
+                                    Rectangle {
+                                        height: parent.height
+                                        radius: 2
+                                        width: LibraryModel.loudnessTotal > 0
+                                            ? Math.round(parent.width * Math.min(1.0, LibraryModel.loudnessScanned / LibraryModel.loudnessTotal))
+                                            : 0
+                                        color: Theme.color.accent
+                                        Behavior on width {
+                                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+                                }
                             }
 
                             Button {

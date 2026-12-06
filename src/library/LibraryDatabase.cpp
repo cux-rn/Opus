@@ -757,6 +757,30 @@ std::optional<AlbumLoudnessEntry> LibraryDatabase::loadAlbumLoudness(std::string
     return e;
 }
 
+Result<std::unordered_map<std::string, AlbumLoudnessEntry>> LibraryDatabase::loadAllAlbumLoudness() const {
+    std::unordered_map<std::string, AlbumLoudnessEntry> out;
+    Stmt stmt;
+    if (sqlite3_prepare_v2(m_db, "SELECT album_key, track_count, gain_db, peak FROM album_loudness_cache;",
+                           -1, &stmt.ptr, nullptr) != SQLITE_OK) {
+        return tl::unexpected(sqliteError(m_db, "prepare loadAllAlbumLoudness"));
+    }
+    while (true) {
+        const int rc = sqlite3_step(stmt.ptr);
+        if (rc == SQLITE_DONE) {
+            break;
+        }
+        if (rc != SQLITE_ROW) {
+            return tl::unexpected(sqliteError(m_db, "step loadAllAlbumLoudness"));
+        }
+        AlbumLoudnessEntry e;
+        e.trackCount = sqlite3_column_int(stmt.ptr, 1);
+        e.gainDb = sqlite3_column_double(stmt.ptr, 2);
+        e.peak = sqlite3_column_double(stmt.ptr, 3);
+        out.emplace(colText(stmt.ptr, 0), e);
+    }
+    return out;
+}
+
 Result<void> LibraryDatabase::saveAlbumLoudness(std::string_view albumKey, const AlbumLoudnessEntry& entry) {
     Stmt stmt;
     if (sqlite3_prepare_v2(
@@ -774,6 +798,40 @@ Result<void> LibraryDatabase::saveAlbumLoudness(std::string_view albumKey, const
         return tl::unexpected(sqliteError(m_db, "step saveAlbumLoudness"));
     }
     return {};
+}
+
+Result<void> LibraryDatabase::saveAlbumLoudnessBatch(
+    const std::vector<std::pair<std::string, AlbumLoudnessEntry>>& entries) {
+    if (entries.empty()) {
+        return {};
+    }
+    if (auto rc = execSql(m_db, "BEGIN IMMEDIATE;"); !rc) {
+        return rc;
+    }
+    Stmt stmt;
+    if (sqlite3_prepare_v2(
+            m_db,
+            "INSERT OR REPLACE INTO album_loudness_cache(album_key, track_count, gain_db, peak) "
+            "VALUES(?1, ?2, ?3, ?4);",
+            -1, &stmt.ptr, nullptr) != SQLITE_OK) {
+        const auto err = sqliteError(m_db, "prepare saveAlbumLoudnessBatch");
+        (void)execSql(m_db, "ROLLBACK;");
+        return tl::unexpected(err);
+    }
+    for (const auto& [albumKey, entry] : entries) {
+        sqlite3_reset(stmt.ptr);
+        sqlite3_clear_bindings(stmt.ptr);
+        sqlite3_bind_text(stmt.ptr, 1, albumKey.data(), static_cast<int>(albumKey.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt.ptr, 2, entry.trackCount);
+        sqlite3_bind_double(stmt.ptr, 3, entry.gainDb);
+        sqlite3_bind_double(stmt.ptr, 4, entry.peak);
+        if (sqlite3_step(stmt.ptr) != SQLITE_DONE) {
+            const auto err = sqliteError(m_db, "step saveAlbumLoudnessBatch");
+            (void)execSql(m_db, "ROLLBACK;");
+            return tl::unexpected(err);
+        }
+    }
+    return execSql(m_db, "COMMIT;");
 }
 
 std::int64_t LibraryDatabase::audioHashCount() const {
