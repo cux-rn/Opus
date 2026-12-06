@@ -25,12 +25,15 @@ Item {
             .replace(/=+$/, "");
     }
 
+    readonly property bool isCircle: art.radius >= Math.min(art.layoutW, art.layoutH) * 0.49
+    readonly property string radiusSuffix: art.isCircle ? "/rc" : ("/r" + Math.round(art.radius * art.dpr))
+
     readonly property string resolvedUrl: {
         const url = art.source.toString();
         if (url.startsWith("image://cover/"))
-            return url + "/r" + Math.round(art.radius * art.dpr);
+            return url + art.radiusSuffix;
         if (url.startsWith("http://") || url.startsWith("https://"))
-            return "image://cover/u:" + art.encodeRemoteUrl(url) + "/r" + Math.round(art.radius * art.dpr);
+            return "image://cover/u:" + art.encodeRemoteUrl(url) + art.radiusSuffix;
         return url;
     }
     readonly property bool isProviderUrl: art.resolvedUrl.startsWith("image://cover/")
@@ -39,8 +42,10 @@ Item {
     readonly property real layoutH: art.height > 1 ? art.height : art.implicitHeight
     readonly property int physWidth: Math.max(1, Math.ceil(art.layoutW * art.dpr))
     readonly property int physHeight: Math.max(1, Math.ceil(art.layoutH * art.dpr))
-    readonly property int decodeWidth: art.physWidth
-    readonly property int decodeHeight: art.physHeight
+    // QQuickAsyncImageProvider multiplies sourceSize by devicePixelRatio automatically;
+    // passing physWidth to image://cover/ would double-scale by dpr*dpr and shrink rounded corners!
+    readonly property int decodeWidth: art.isProviderUrl ? Math.max(1, Math.ceil(art.layoutW)) : art.physWidth
+    readonly property int decodeHeight: art.isProviderUrl ? Math.max(1, Math.ceil(art.layoutH)) : art.physHeight
 
     property bool activeIsA: true
     property string committedUrl: ""

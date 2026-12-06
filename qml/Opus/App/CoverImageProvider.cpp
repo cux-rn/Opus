@@ -133,8 +133,9 @@ QImage decodeCropped(QImageReader& reader, const QSize& wanted) {
 
 /// Corners cut here, once, on the worker: a list of rounded covers then costs the renderer
 /// nothing beyond plain images (no mask layer or effect per row).
+/// `radius < 0` requests an exact full circle (`addEllipse`) invariant to HiDPI / resize.
 QImage rounded(const QImage& image, int radius) {
-    if (radius <= 0 || image.isNull()) {
+    if (radius == 0 || image.isNull()) {
         return image;
     }
     QImage out(image.size(), QImage::Format_ARGB32_Premultiplied);
@@ -142,7 +143,13 @@ QImage rounded(const QImage& image, int radius) {
     QPainter painter(&out);
     painter.setRenderHint(QPainter::Antialiasing);
     QPainterPath clip;
-    clip.addRoundedRect(QRectF(out.rect()), radius, radius);
+    if (radius < 0) {
+        clip.addEllipse(QRectF(out.rect()));
+    } else {
+        const qreal maxR = std::min(out.width(), out.height()) * 0.5;
+        const qreal r = std::min(static_cast<qreal>(radius), maxR);
+        clip.addRoundedRect(QRectF(out.rect()), r, r);
+    }
     painter.setClipPath(clip);
     painter.drawImage(0, 0, image);
     return out;
@@ -398,18 +405,24 @@ public:
             finishOnce();
             return;
         }
-        // "<kind>:<payload>[/r<radius in pixels>]"
+        // "<kind>:<payload>[/r<radius in pixels> | /rc]"
         // Kinds: "e:" (embedded audio tag), "f:" (local image file),
         // "u:" (Base64Url(encodeURIComponent(url)) or raw/percent-encoded remote HTTP/HTTPS URL).
         QString id = m_id;
         int radius = 0;
         if (const qsizetype slash = id.lastIndexOf(u'/');
             slash >= 0 && slash + 2 <= id.size() && id.at(slash + 1) == u'r') {
-            bool ok = false;
-            const int parsed = id.mid(slash + 2).toInt(&ok);
-            if (ok) {
-                radius = parsed;
+            const QString tail = id.mid(slash + 2);
+            if (tail == QLatin1String("c")) {
+                radius = -1; // exact circle
                 id.truncate(slash);
+            } else {
+                bool ok = false;
+                const int parsed = tail.toInt(&ok);
+                if (ok) {
+                    radius = parsed;
+                    id.truncate(slash);
+                }
             }
         }
         QImage result;

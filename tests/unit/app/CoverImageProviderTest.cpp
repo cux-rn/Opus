@@ -210,6 +210,14 @@ TEST_F(CoverImageProviderFixture, RemoteCoverDownloadsAndPersistsToDiskCache) {
         EXPECT_EQ(cached.size(), QSize(96, 96));
         EXPECT_EQ(qAlpha(cached.pixel(0, 0)), 0);
         EXPECT_EQ(qRed(cached.pixel(48, 48)), 225);
+
+        // Full-circle sentinel "/rc" must clip exact ellipse regardless of DPI/requested size.
+        const QString circleId = QStringLiteral("u:") + QString::fromLatin1(b64Url) + QStringLiteral("/rc");
+        const QImage circleImg = waitResponse(offlineProvider.requestImageResponse(circleId, QSize(96, 96)));
+        ASSERT_FALSE(circleImg.isNull());
+        EXPECT_EQ(circleImg.size(), QSize(96, 96));
+        EXPECT_EQ(qAlpha(circleImg.pixel(8, 8)), 0);
+        EXPECT_EQ(qAlpha(circleImg.pixel(48, 48)), 255);
     }
 }
 
