@@ -443,6 +443,10 @@ void PluginManager::attachHost(PlaybackController* playback, LibraryModel* libra
                 m_onlineQueue.clear();
                 m_onlineQueueIndex = -1;
                 m_playback->setOnlineQueueActive(false);
+                if (!m_activeOnlineTrack.isEmpty()) {
+                    m_activeOnlineTrack.clear();
+                    emit activeOnlineTrackChanged();
+                }
             }
             notifyTrackChanged({{QStringLiteral("title"), m_playback->title()},
                                 {QStringLiteral("artist"), m_playback->artist()},
@@ -635,11 +639,15 @@ void PluginManager::loadPluginRuntime(PluginInfo& info) {
         engine->globalObject().property(QStringLiteral("listAccountPlaylists")).isCallable();
     const bool hasAccountPlaylistTracksFn =
         engine->globalObject().property(QStringLiteral("loadAccountPlaylistTracks")).isCallable();
+    const bool hasAccountLikeFn =
+        engine->globalObject().property(QStringLiteral("toggleAccountLike")).isCallable();
+    const bool hasAccountPlaylistEditFn =
+        engine->globalObject().property(QStringLiteral("modifyAccountPlaylistTrack")).isCallable();
     info.loaded = true;
     m_runtimes.push_back({info.id, info.name.isEmpty() ? info.id : info.name, scriptPath, source, permSet,
                           std::move(engine), storagePath, hasLyricsFn, hasMetadataFn, hasArtistFn,
                           hasTracksFn, hasResolveStreamFn, hasAccountPlaylistsFn,
-                          hasAccountPlaylistTracksFn});
+                          hasAccountPlaylistTracksFn, hasAccountLikeFn, hasAccountPlaylistEditFn});
 }
 
 void PluginManager::reloadPlugins() {
@@ -1274,9 +1282,12 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
 
     const double directBpm = track.value(QStringLiteral("bpm"), 0.0).toDouble();
 
-    auto startStream = [this](PlaybackController* pb, LyricsModel* lm, const QString& url, const QString& t,
-                              const QString& a, const QString& alb, const QString& cov, double dur,
-                              const QString& proxy, const QString& lrcText, double bpmHint) {
+    auto startStream = [this, track](PlaybackController* pb, LyricsModel* lm, const QString& url,
+                                     const QString& t, const QString& a, const QString& alb,
+                                     const QString& cov, double dur, const QString& proxy,
+                                     const QString& lrcText, double bpmHint) {
+        m_activeOnlineTrack = track;
+        emit activeOnlineTrackChanged();
         pb->setOnlineQueueActive(!m_onlineQueue.isEmpty());
         pb->playOnlineTrack(url, t, a, cov, dur, proxy, bpmHint, alb);
         // If this track was already downloaded locally, load its 96-bar waveform from SSD immediately.
@@ -2148,6 +2159,8 @@ void PluginManager::loadAccountPlaylists() {
     for (const TaskSpec& task : tasks) {
         QThreadPool::globalInstance()->start([self, gen, task, effProxy, remaining, firstError] {
             QVariantList playlists;
+            QSet<QString> likedIds;
+            bool hasLikedIds = false;
             QString err;
             {
                 QJSEngine engine;
@@ -2179,6 +2192,16 @@ void PluginManager::loadAccountPlaylists() {
                             const QVariantMap obj = res.toVariant().toMap();
                             const QString acct = obj.value(QStringLiteral("accountName")).toString().trimmed();
                             err = obj.value(QStringLiteral("error")).toString().trimmed();
+                            if (obj.contains(QStringLiteral("likedTrackIds"))) {
+                                hasLikedIds = true;
+                                const QVariantList rawLikes = obj.value(QStringLiteral("likedTrackIds")).toList();
+                                for (const QVariant& lv : rawLikes) {
+                                    const QString tid = lv.toString().trimmed();
+                                    if (!tid.isEmpty()) {
+                                        likedIds.insert(tid);
+                                    }
+                                }
+                            }
                             const QVariantList arr = obj.value(QStringLiteral("playlists")).toList();
                             for (const QVariant& v : arr) {
                                 QVariantMap m = v.toMap();
@@ -2203,9 +2226,15 @@ void PluginManager::loadAccountPlaylists() {
             }
             QMetaObject::invokeMethod(
                 self.data(),
-                [self, gen, playlists = std::move(playlists), err, remaining, firstError]() {
+                [self, gen, pluginId = task.id, playlists = std::move(playlists),
+                 likedIds = std::move(likedIds), hasLikedIds, err, remaining, firstError]() {
                     if (!self || gen != self->m_accountPlaylistsGen) {
                         return;
+                    }
+                    if (hasLikedIds) {
+                        self->m_cloudLikedIds.insert(pluginId, likedIds);
+                        ++self->m_cloudLikesVersion;
+                        emit self->cloudLikesChanged();
                     }
                     if (!playlists.isEmpty()) {
                         for (const QVariant& pl : playlists) {
@@ -2270,6 +2299,9 @@ void PluginManager::openAccountPlaylist(const QVariantMap& playlist) {
     m_activeCloudPlaylistName = plName;
     m_activeCloudPlaylistSource = plSource.isEmpty() ? targetRt->name : plSource;
     m_activeCloudPlaylistCover = plCover;
+    m_activeCloudPlaylistPluginId = pluginId;
+    m_activeCloudPlaylistEditable = playlist.value(QStringLiteral("canEdit")).toBool() &&
+                                    targetRt->hasAccountPlaylistEditFn;
     m_accountPlaylistsError.clear();
     emit accountPlaylistsChanged();
     emit accountPlaylistTracksChanged();
@@ -2358,7 +2390,463 @@ void PluginManager::closeAccountPlaylist() {
     m_activeCloudPlaylistName.clear();
     m_activeCloudPlaylistSource.clear();
     m_activeCloudPlaylistCover.clear();
+    m_activeCloudPlaylistPluginId.clear();
+    m_activeCloudPlaylistEditable = false;
     emit accountPlaylistTracksChanged();
+}
+
+bool PluginManager::pluginSupportsCloudLike(const QString& pluginId) const {
+    const QString trimmed = pluginId.trimmed();
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == trimmed && rt.hasAccountLikeFn && !rt.scriptSource.isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PluginManager::pluginSupportsCloudPlaylistEdit(const QString& pluginId) const {
+    const QString trimmed = pluginId.trimmed();
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == trimmed && rt.hasAccountPlaylistEditFn && !rt.scriptSource.isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PluginManager::isCloudTrackLiked(const QString& pluginId, const QString& trackId) const {
+    const QString pid = pluginId.trimmed();
+    const QString tid = trackId.trimmed();
+    if (pid.isEmpty() || tid.isEmpty()) {
+        return false;
+    }
+    const auto it = m_cloudLikedIds.constFind(pid);
+    return it != m_cloudLikedIds.constEnd() && it->contains(tid);
+}
+
+QVariantList PluginManager::editableAccountPlaylists(const QString& pluginId) const {
+    const QString pid = pluginId.trimmed();
+    QVariantList favorites;
+    QVariantList others;
+    for (const QVariant& item : m_accountPlaylists) {
+        const QVariantMap m = item.toMap();
+        if (m.value(QStringLiteral("pluginId")).toString().trimmed() != pid) {
+            continue;
+        }
+        if (!m.value(QStringLiteral("canEdit")).toBool()) {
+            continue;
+        }
+        if (m.value(QStringLiteral("isFavorite")).toBool()) {
+            favorites.append(m);
+        } else {
+            others.append(m);
+        }
+    }
+    for (const QVariant& m : others) {
+        favorites.append(m);
+    }
+    return favorites;
+}
+
+void PluginManager::toggleCloudTrackLike(const QVariantMap& track) {
+    const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString trackId = track.value(QStringLiteral("id")).toString().trimmed();
+    const QString title = track.value(QStringLiteral("title")).toString().trimmed();
+    const QString artist = track.value(QStringLiteral("artist")).toString().trimmed();
+    if (pluginId.isEmpty() || trackId.isEmpty()) {
+        return;
+    }
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == pluginId && rt.hasAccountLikeFn && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr) {
+        return;
+    }
+
+    const bool currentlyLiked = isCloudTrackLiked(pluginId, trackId);
+    const bool wantLike = !currentlyLiked;
+
+    // Optimistic heart update for snappy UX; rolled back on error.
+    if (wantLike) {
+        m_cloudLikedIds[pluginId].insert(trackId);
+    } else {
+        m_cloudLikedIds[pluginId].remove(trackId);
+    }
+    ++m_cloudLikesVersion;
+    emit cloudLikesChanged();
+
+    ++m_cloudActionGen;
+    const std::uint64_t gen = m_cloudActionGen;
+    m_cloudActionRunning = true;
+    m_cloudActionOk = true;
+    m_cloudActionMessage = wantLike ? tr("Liking \"%1\"…").arg(title) : tr("Removing like for \"%1\"…").arg(title);
+    emit cloudActionChanged();
+
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QPointer<PluginManager> self(this);
+
+    QVariantMap req = track;
+    req.insert(QStringLiteral("trackId"), trackId);
+    req.insert(QStringLiteral("like"), wantLike);
+    req.insert(QStringLiteral("title"), title);
+    req.insert(QStringLiteral("artist"), artist);
+
+    QThreadPool::globalInstance()->start(
+        [self, gen, pluginId, trackId, title, wantLike, scriptPath, scriptSource, perms, storagePath, effProxy, req] {
+            bool ok = false;
+            QString msg;
+            {
+                QJSEngine engine;
+                auto* bridge = new PluginHostBridge(pluginId, perms, storagePath, nullptr, nullptr, nullptr,
+                                                    &engine, effProxy, 9000);
+                engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+                const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+                if (evalRes.isError()) {
+                    msg = evalRes.toString();
+                } else {
+                    QJSValue fn = engine.globalObject().property(QStringLiteral("toggleAccountLike"));
+                    if (fn.isCallable()) {
+                        const QJSValue res = fn.call({engine.toScriptValue(req)});
+                        if (res.isError()) {
+                            msg = res.toString();
+                        } else if (res.isObject()) {
+                            const QVariantMap obj = res.toVariant().toMap();
+                            ok = obj.value(QStringLiteral("ok")).toBool();
+                            msg = obj.value(QStringLiteral("message")).toString().trimmed();
+                            if (msg.isEmpty()) {
+                                msg = obj.value(QStringLiteral("error")).toString().trimmed();
+                            }
+                        } else {
+                            ok = res.toBool();
+                        }
+                    }
+                }
+            }
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, pluginId, trackId, title, wantLike, ok, msg]() {
+                    if (!self) {
+                        return;
+                    }
+                    if (!ok) {
+                        // Roll back optimistic state on failure.
+                        if (wantLike) {
+                            self->m_cloudLikedIds[pluginId].remove(trackId);
+                        } else {
+                            self->m_cloudLikedIds[pluginId].insert(trackId);
+                        }
+                        ++self->m_cloudLikesVersion;
+                        emit self->cloudLikesChanged();
+                    } else {
+                        // Keep favorite playlist track count in sync locally.
+                        for (int i = 0; i < self->m_accountPlaylists.size(); ++i) {
+                            QVariantMap pl = self->m_accountPlaylists.at(i).toMap();
+                            if (pl.value(QStringLiteral("pluginId")).toString() == pluginId &&
+                                pl.value(QStringLiteral("isFavorite")).toBool()) {
+                                const int cur = pl.value(QStringLiteral("trackCount")).toInt();
+                                pl.insert(QStringLiteral("trackCount"), std::max(0, cur + (wantLike ? 1 : -1)));
+                                self->m_accountPlaylists[i] = pl;
+                                emit self->accountPlaylistsChanged();
+                                break;
+                            }
+                        }
+                    }
+                    if (gen == self->m_cloudActionGen) {
+                        self->m_cloudActionRunning = false;
+                        self->m_cloudActionOk = ok;
+                        self->m_cloudActionMessage =
+                            !msg.isEmpty()
+                                ? msg
+                                : (ok ? (wantLike ? tr("Liked \"%1\" on cloud account.").arg(title)
+                                                  : tr("Removed like for \"%1\".").arg(title))
+                                      : tr("Failed to update cloud like."));
+                        emit self->cloudActionChanged();
+                    }
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void PluginManager::addTrackToCloudPlaylist(const QVariantMap& track, const QVariantMap& playlist) {
+    const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString trackId = track.value(QStringLiteral("id")).toString().trimmed();
+    const QString title = track.value(QStringLiteral("title")).toString().trimmed();
+    const QString artist = track.value(QStringLiteral("artist")).toString().trimmed();
+    const QString playlistId = playlist.value(QStringLiteral("id")).toString().trimmed();
+    const QString playlistName = playlist.value(QStringLiteral("name")).toString().trimmed();
+    const bool isFavorite = playlist.value(QStringLiteral("isFavorite")).toBool();
+    if (pluginId.isEmpty() || trackId.isEmpty() || playlistId.isEmpty()) {
+        return;
+    }
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == pluginId && rt.hasAccountPlaylistEditFn && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr) {
+        return;
+    }
+
+    ++m_cloudActionGen;
+    const std::uint64_t gen = m_cloudActionGen;
+    m_cloudActionRunning = true;
+    m_cloudActionOk = true;
+    m_cloudActionMessage = tr("Adding \"%1\" to \"%2\"…").arg(title, playlistName);
+    emit cloudActionChanged();
+
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QPointer<PluginManager> self(this);
+
+    QVariantMap req = track;
+    req.insert(QStringLiteral("playlistId"), playlistId);
+    req.insert(QStringLiteral("playlistName"), playlistName);
+    req.insert(QStringLiteral("playlist"), playlist);
+    req.insert(QStringLiteral("trackId"), trackId);
+    req.insert(QStringLiteral("op"), QStringLiteral("add"));
+    req.insert(QStringLiteral("title"), title);
+    req.insert(QStringLiteral("artist"), artist);
+
+    QThreadPool::globalInstance()->start([self, gen, pluginId, trackId, title, playlistId, playlistName,
+                                          isFavorite, track, scriptPath, scriptSource, perms, storagePath,
+                                          effProxy, req] {
+        bool ok = false;
+        bool alreadyExists = false;
+        QString msg;
+        {
+            QJSEngine engine;
+            auto* bridge = new PluginHostBridge(pluginId, perms, storagePath, nullptr, nullptr, nullptr,
+                                                &engine, effProxy, 9000);
+            engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+            const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+            if (evalRes.isError()) {
+                msg = evalRes.toString();
+            } else {
+                QJSValue fn = engine.globalObject().property(QStringLiteral("modifyAccountPlaylistTrack"));
+                if (fn.isCallable()) {
+                    const QJSValue res = fn.call({engine.toScriptValue(req)});
+                    if (res.isError()) {
+                        msg = res.toString();
+                    } else if (res.isObject()) {
+                        const QVariantMap obj = res.toVariant().toMap();
+                        ok = obj.value(QStringLiteral("ok")).toBool();
+                        alreadyExists = obj.value(QStringLiteral("alreadyExists")).toBool();
+                        msg = obj.value(QStringLiteral("message")).toString().trimmed();
+                        if (msg.isEmpty()) {
+                            msg = obj.value(QStringLiteral("error")).toString().trimmed();
+                        }
+                    } else {
+                        ok = res.toBool();
+                    }
+                }
+            }
+        }
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, gen, pluginId, trackId, title, playlistId, playlistName, isFavorite, track, ok,
+             alreadyExists, msg]() {
+                if (!self) {
+                    return;
+                }
+                if (ok && !alreadyExists) {
+                    if (isFavorite) {
+                        self->m_cloudLikedIds[pluginId].insert(trackId);
+                        ++self->m_cloudLikesVersion;
+                        emit self->cloudLikesChanged();
+                    }
+                    for (int i = 0; i < self->m_accountPlaylists.size(); ++i) {
+                        QVariantMap pl = self->m_accountPlaylists.at(i).toMap();
+                        if (pl.value(QStringLiteral("pluginId")).toString() == pluginId &&
+                            pl.value(QStringLiteral("id")).toString() == playlistId) {
+                            pl.insert(QStringLiteral("trackCount"),
+                                      pl.value(QStringLiteral("trackCount")).toInt() + 1);
+                            self->m_accountPlaylists[i] = pl;
+                            emit self->accountPlaylistsChanged();
+                            break;
+                        }
+                    }
+                    if (self->m_activeCloudPlaylistPluginId == pluginId &&
+                        self->m_activeCloudPlaylistId == playlistId) {
+                        self->m_accountPlaylistTracks.prepend(track);
+                        emit self->accountPlaylistTracksChanged();
+                    }
+                }
+                if (gen == self->m_cloudActionGen) {
+                    self->m_cloudActionRunning = false;
+                    self->m_cloudActionOk = ok;
+                    self->m_cloudActionMessage =
+                        !msg.isEmpty()
+                            ? msg
+                            : (ok ? (alreadyExists
+                                         ? tr("\"%1\" is already in \"%2\".").arg(title, playlistName)
+                                         : tr("Added \"%1\" to \"%2\".").arg(title, playlistName))
+                                  : tr("Failed to add track to cloud playlist."));
+                    emit self->cloudActionChanged();
+                }
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void PluginManager::removeTrackFromCloudPlaylist(const QVariantMap& track, const QString& playlistId) {
+    const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
+    const QString trackId = track.value(QStringLiteral("id")).toString().trimmed();
+    const QString title = track.value(QStringLiteral("title")).toString().trimmed();
+    const QString pid = playlistId.trimmed();
+    if (pluginId.isEmpty() || trackId.isEmpty() || pid.isEmpty()) {
+        return;
+    }
+    const LoadedRuntime* targetRt = nullptr;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.id == pluginId && rt.hasAccountPlaylistEditFn && !rt.scriptSource.isEmpty()) {
+            targetRt = &rt;
+            break;
+        }
+    }
+    if (targetRt == nullptr) {
+        return;
+    }
+
+    ++m_cloudActionGen;
+    const std::uint64_t gen = m_cloudActionGen;
+    m_cloudActionRunning = true;
+    m_cloudActionOk = true;
+    m_cloudActionMessage = tr("Removing \"%1\" from playlist…").arg(title);
+    emit cloudActionChanged();
+
+    const QString scriptPath = targetRt->scriptPath;
+    const QString scriptSource = targetRt->scriptSource;
+    const QSet<QString> perms = targetRt->permissions;
+    const QString storagePath = targetRt->storagePath;
+    const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
+    const QPointer<PluginManager> self(this);
+
+    QVariantMap activePl;
+    for (const QVariant& item : m_accountPlaylists) {
+        const QVariantMap pm = item.toMap();
+        if (pm.value(QStringLiteral("pluginId")).toString().trimmed() == pluginId &&
+            pm.value(QStringLiteral("id")).toString().trimmed() == pid) {
+            activePl = pm;
+            break;
+        }
+    }
+    QVariantMap req = track;
+    req.insert(QStringLiteral("playlistId"), pid);
+    req.insert(QStringLiteral("playlist"), activePl);
+    req.insert(QStringLiteral("trackId"), trackId);
+    req.insert(QStringLiteral("op"), QStringLiteral("remove"));
+    req.insert(QStringLiteral("title"), title);
+
+    QThreadPool::globalInstance()->start(
+        [self, gen, pluginId, trackId, title, pid, scriptPath, scriptSource, perms, storagePath, effProxy, req] {
+            bool ok = false;
+            QString msg;
+            {
+                QJSEngine engine;
+                auto* bridge = new PluginHostBridge(pluginId, perms, storagePath, nullptr, nullptr, nullptr,
+                                                    &engine, effProxy, 9000);
+                engine.globalObject().setProperty(QStringLiteral("opus"), engine.newQObject(bridge));
+                const QJSValue evalRes = engine.evaluate(scriptSource, scriptPath);
+                if (evalRes.isError()) {
+                    msg = evalRes.toString();
+                } else {
+                    QJSValue fn = engine.globalObject().property(QStringLiteral("modifyAccountPlaylistTrack"));
+                    if (fn.isCallable()) {
+                        const QJSValue res = fn.call({engine.toScriptValue(req)});
+                        if (res.isError()) {
+                            msg = res.toString();
+                        } else if (res.isObject()) {
+                            const QVariantMap obj = res.toVariant().toMap();
+                            ok = obj.value(QStringLiteral("ok")).toBool();
+                            msg = obj.value(QStringLiteral("message")).toString().trimmed();
+                            if (msg.isEmpty()) {
+                                msg = obj.value(QStringLiteral("error")).toString().trimmed();
+                            }
+                        } else {
+                            ok = res.toBool();
+                        }
+                    }
+                }
+            }
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, pluginId, trackId, title, pid, ok, msg]() {
+                    if (!self) {
+                        return;
+                    }
+                    if (ok) {
+                        for (int i = 0; i < self->m_accountPlaylists.size(); ++i) {
+                            QVariantMap pl = self->m_accountPlaylists.at(i).toMap();
+                            if (pl.value(QStringLiteral("pluginId")).toString() == pluginId &&
+                                pl.value(QStringLiteral("id")).toString() == pid) {
+                                const int cur = pl.value(QStringLiteral("trackCount")).toInt();
+                                pl.insert(QStringLiteral("trackCount"), std::max(0, cur - 1));
+                                self->m_accountPlaylists[i] = pl;
+                                if (pl.value(QStringLiteral("isFavorite")).toBool()) {
+                                    self->m_cloudLikedIds[pluginId].remove(trackId);
+                                    ++self->m_cloudLikesVersion;
+                                    emit self->cloudLikesChanged();
+                                }
+                                emit self->accountPlaylistsChanged();
+                                break;
+                            }
+                        }
+                        if (self->m_activeCloudPlaylistPluginId == pluginId &&
+                            self->m_activeCloudPlaylistId == pid) {
+                            for (int i = 0; i < self->m_accountPlaylistTracks.size(); ++i) {
+                                if (self->m_accountPlaylistTracks.at(i).toMap().value(QStringLiteral("id")).toString() ==
+                                    trackId) {
+                                    self->m_accountPlaylistTracks.removeAt(i);
+                                    emit self->accountPlaylistTracksChanged();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (gen == self->m_cloudActionGen) {
+                        self->m_cloudActionRunning = false;
+                        self->m_cloudActionOk = ok;
+                        self->m_cloudActionMessage =
+                            !msg.isEmpty() ? msg
+                                           : (ok ? tr("Removed \"%1\" from cloud playlist.").arg(title)
+                                                 : tr("Failed to remove track from cloud playlist."));
+                        emit self->cloudActionChanged();
+                    }
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void PluginManager::clearCloudActionStatus() {
+    if (!m_cloudActionRunning && m_cloudActionMessage.isEmpty()) {
+        return;
+    }
+    m_cloudActionRunning = false;
+    m_cloudActionMessage.clear();
+    emit cloudActionChanged();
 }
 
 QVariantMap PluginManager::pluginStorageValues(const QString& pluginId) const {

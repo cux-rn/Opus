@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QtCore/QHash>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
@@ -81,6 +82,15 @@ class PluginManager : public QObject {
     Q_PROPERTY(QString activeCloudPlaylistName READ activeCloudPlaylistName NOTIFY accountPlaylistTracksChanged)
     Q_PROPERTY(QString activeCloudPlaylistSource READ activeCloudPlaylistSource NOTIFY accountPlaylistTracksChanged)
     Q_PROPERTY(QString activeCloudPlaylistCover READ activeCloudPlaylistCover NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(QString activeCloudPlaylistPluginId READ activeCloudPlaylistPluginId NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(bool activeCloudPlaylistEditable READ activeCloudPlaylistEditable NOTIFY accountPlaylistTracksChanged)
+    /// Metadata of the currently streaming online plugin track (`{ pluginId, id, title, artist, ... }`), empty for local files.
+    Q_PROPERTY(QVariantMap activeOnlineTrack READ activeOnlineTrack NOTIFY activeOnlineTrackChanged)
+    /// Monotonically incremented whenever cloud liked track IDs update so QML heart icons reactively refresh.
+    Q_PROPERTY(int cloudLikesVersion READ cloudLikesVersion NOTIFY cloudLikesChanged)
+    Q_PROPERTY(bool cloudActionRunning READ cloudActionRunning NOTIFY cloudActionChanged)
+    Q_PROPERTY(bool cloudActionOk READ cloudActionOk NOTIFY cloudActionChanged)
+    Q_PROPERTY(QString cloudActionMessage READ cloudActionMessage NOTIFY cloudActionChanged)
 
 public:
     struct PluginInfo {
@@ -145,6 +155,13 @@ public:
     [[nodiscard]] QString activeCloudPlaylistName() const { return m_activeCloudPlaylistName; }
     [[nodiscard]] QString activeCloudPlaylistSource() const { return m_activeCloudPlaylistSource; }
     [[nodiscard]] QString activeCloudPlaylistCover() const { return m_activeCloudPlaylistCover; }
+    [[nodiscard]] QString activeCloudPlaylistPluginId() const { return m_activeCloudPlaylistPluginId; }
+    [[nodiscard]] bool activeCloudPlaylistEditable() const { return m_activeCloudPlaylistEditable; }
+    [[nodiscard]] QVariantMap activeOnlineTrack() const { return m_activeOnlineTrack; }
+    [[nodiscard]] int cloudLikesVersion() const { return m_cloudLikesVersion; }
+    [[nodiscard]] bool cloudActionRunning() const { return m_cloudActionRunning; }
+    [[nodiscard]] bool cloudActionOk() const { return m_cloudActionOk; }
+    [[nodiscard]] QString cloudActionMessage() const { return m_cloudActionMessage; }
 
     /// Scans `pluginsDirectory` for `manifest.json` entries and loads enabled plugins.
     Q_INVOKABLE void reloadPlugins();
@@ -233,6 +250,23 @@ public:
     Q_INVOKABLE void openAccountPlaylist(const QVariantMap& playlist);
     /// Closes the currently open cloud playlist track view.
     Q_INVOKABLE void closeAccountPlaylist();
+    /// True if plugin `pluginId` exports `toggleAccountLike(req)`.
+    Q_INVOKABLE [[nodiscard]] bool pluginSupportsCloudLike(const QString& pluginId) const;
+    /// True if plugin `pluginId` exports `modifyAccountPlaylistTrack(req)`.
+    Q_INVOKABLE [[nodiscard]] bool pluginSupportsCloudPlaylistEdit(const QString& pluginId) const;
+    /// True if `(pluginId, trackId)` is currently in the cached cloud account liked set.
+    Q_INVOKABLE [[nodiscard]] bool isCloudTrackLiked(const QString& pluginId,
+                                                     const QString& trackId) const;
+    /// Returns editable cloud playlists owned by `pluginId` (favorite playlist first).
+    Q_INVOKABLE [[nodiscard]] QVariantList editableAccountPlaylists(const QString& pluginId) const;
+    /// Likes or unlikes a cloud track in its owning plugin account (`toggleAccountLike`).
+    Q_INVOKABLE void toggleCloudTrackLike(const QVariantMap& track);
+    /// Adds a cloud track to one of the user's editable cloud playlists (`modifyAccountPlaylistTrack`).
+    Q_INVOKABLE void addTrackToCloudPlaylist(const QVariantMap& track, const QVariantMap& playlist);
+    /// Removes a cloud track from an editable cloud playlist (`modifyAccountPlaylistTrack`).
+    Q_INVOKABLE void removeTrackFromCloudPlaylist(const QVariantMap& track, const QString& playlistId);
+    /// Clears the last cloud like / playlist-edit status message.
+    Q_INVOKABLE void clearCloudActionStatus();
 
     /// Reads all key/value string entries from the plugin's private `storage.json`.
     Q_INVOKABLE [[nodiscard]] QVariantMap pluginStorageValues(const QString& pluginId) const;
@@ -251,6 +285,9 @@ signals:
     void onlineDownloadChanged();
     void accountPlaylistsChanged();
     void accountPlaylistTracksChanged();
+    void activeOnlineTrackChanged();
+    void cloudLikesChanged();
+    void cloudActionChanged();
 
 private:
     struct LoadedRuntime {
@@ -268,6 +305,8 @@ private:
         bool hasResolveStreamFn = false;
         bool hasAccountPlaylistsFn = false;
         bool hasAccountPlaylistTracksFn = false;
+        bool hasAccountLikeFn = false;
+        bool hasAccountPlaylistEditFn = false;
     };
 
     int runPluginHookAsync(
@@ -328,6 +367,16 @@ private:
     QString m_activeCloudPlaylistName;
     QString m_activeCloudPlaylistSource;
     QString m_activeCloudPlaylistCover;
+    QString m_activeCloudPlaylistPluginId;
+    bool m_activeCloudPlaylistEditable = false;
+
+    QVariantMap m_activeOnlineTrack;
+    QHash<QString, QSet<QString>> m_cloudLikedIds;
+    int m_cloudLikesVersion = 0;
+    std::uint64_t m_cloudActionGen = 0;
+    bool m_cloudActionRunning = false;
+    bool m_cloudActionOk = false;
+    QString m_cloudActionMessage;
 };
 
 } // namespace opus::ui

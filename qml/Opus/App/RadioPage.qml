@@ -15,6 +15,18 @@ Item {
     property real tabOpacity: 1.0
     property real tabSlideY: 0.0
     property bool cloudPlaylistsAutoTried: false
+    property var cloudCollectTrack: null
+
+    function openCloudCollectDialog(track) {
+        if (!track)
+            return;
+        page.cloudCollectTrack = track;
+        if (PluginManager.accountPlaylists.length === 0 && !PluginManager.accountPlaylistsLoading
+            && PluginManager.hasAccountPlaylistPlugins) {
+            page.cloudPlaylistsAutoTried = true;
+            PluginManager.loadAccountPlaylists();
+        }
+    }
 
     ParallelAnimation {
         id: tabSwitchAnim
@@ -1527,6 +1539,48 @@ Item {
                     }
                 }
 
+                // Live feedback banner for cloud like / add-to-playlist actions
+                Rectangle {
+                    visible: PluginManager.cloudActionMessage !== ""
+                    width: parent.width
+                    height: 40
+                    radius: Theme.radius.r10
+                    color: PluginManager.cloudActionOk
+                        ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.14)
+                        : Qt.rgba(Theme.color.danger.r, Theme.color.danger.g, Theme.color.danger.b, 0.14)
+                    border.width: 1
+                    border.color: PluginManager.cloudActionOk
+                        ? Qt.rgba(Theme.color.accent.r, Theme.color.accent.g, Theme.color.accent.b, 0.36)
+                        : Qt.rgba(Theme.color.danger.r, Theme.color.danger.g, Theme.color.danger.b, 0.36)
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s12
+                        anchors.right: cloudBannerDismiss.left
+                        anchors.rightMargin: Theme.spacing.s8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: PluginManager.cloudActionMessage
+                        textStyle: Theme.typography.captionStrong
+                        color: PluginManager.cloudActionOk ? Theme.color.accent : Theme.color.danger
+                        elide: Text.ElideRight
+                    }
+
+                    IconButton {
+                        id: cloudBannerDismiss
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.s8
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !PluginManager.cloudActionRunning
+                        width: 24
+                        height: 24
+                        iconSize: 13
+                        iconName: "close"
+                        iconColor: Theme.color.labelTertiary
+                        accessibleName: qsTr("Dismiss")
+                        onClicked: PluginManager.clearCloudActionStatus()
+                    }
+                }
+
                 Column {
                     visible: PluginManager.onlineTrackResults.length > 0
                     width: parent.width
@@ -1569,6 +1623,15 @@ Item {
                             readonly property bool downloaded: PluginManager.downloadedCatalogVersion >= 0
                                 && PluginManager.isOnlineTrackDownloaded(
                                     String(onlineRow.modelData.title ?? ""), String(onlineRow.modelData.artist ?? ""))
+                            readonly property string rowPluginId: String(onlineRow.modelData.pluginId ?? "")
+                            readonly property string rowTrackId: String(onlineRow.modelData.id ?? "")
+                            readonly property bool canCloudLike: rowPluginId !== "" && rowTrackId !== ""
+                                && PluginManager.pluginSupportsCloudLike(rowPluginId)
+                            readonly property bool canCloudCollect: rowPluginId !== "" && rowTrackId !== ""
+                                && PluginManager.pluginSupportsCloudPlaylistEdit(rowPluginId)
+                            readonly property bool cloudLiked: canCloudLike
+                                && PluginManager.cloudLikesVersion >= 0
+                                && PluginManager.isCloudTrackLiked(rowPluginId, rowTrackId)
                             width: parent.width
                             height: 62
                             radius: Theme.radius.r12
@@ -1649,6 +1712,30 @@ Item {
                                 anchors.rightMargin: Theme.spacing.s12
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: Theme.spacing.s6
+
+                                IconButton {
+                                    visible: onlineRow.canCloudLike
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 34
+                                    height: 34
+                                    iconSize: 16
+                                    iconName: onlineRow.cloudLiked ? "heartFilled" : "heart"
+                                    iconColor: onlineRow.cloudLiked ? Theme.color.danger : Theme.color.labelSecondary
+                                    accessibleName: onlineRow.cloudLiked ? qsTr("Unlike on Cloud") : qsTr("Like on Cloud")
+                                    onClicked: PluginManager.toggleCloudTrackLike(onlineRow.modelData)
+                                }
+
+                                IconButton {
+                                    visible: onlineRow.canCloudCollect
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 34
+                                    height: 34
+                                    iconSize: 16
+                                    iconName: "plus"
+                                    iconColor: Theme.color.labelSecondary
+                                    accessibleName: qsTr("Add to Cloud Playlist")
+                                    onClicked: page.openCloudCollectDialog(onlineRow.modelData)
+                                }
 
                                 IconButton {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1917,6 +2004,15 @@ Item {
                                 readonly property bool downloaded: PluginManager.downloadedCatalogVersion >= 0
                                     && PluginManager.isOnlineTrackDownloaded(
                                         String(plTrackRow.modelData.title ?? ""), String(plTrackRow.modelData.artist ?? ""))
+                                readonly property string rowPluginId: String(plTrackRow.modelData.pluginId ?? "")
+                                readonly property string rowTrackId: String(plTrackRow.modelData.id ?? "")
+                                readonly property bool canCloudLike: rowPluginId !== "" && rowTrackId !== ""
+                                    && PluginManager.pluginSupportsCloudLike(rowPluginId)
+                                readonly property bool canCloudCollect: rowPluginId !== "" && rowTrackId !== ""
+                                    && PluginManager.pluginSupportsCloudPlaylistEdit(rowPluginId)
+                                readonly property bool cloudLiked: canCloudLike
+                                    && PluginManager.cloudLikesVersion >= 0
+                                    && PluginManager.isCloudTrackLiked(rowPluginId, rowTrackId)
                                 width: parent.width
                                 height: 58
                                 radius: Theme.radius.r12
@@ -1995,6 +2091,43 @@ Item {
                                     spacing: Theme.spacing.s6
 
                                     IconButton {
+                                        visible: plTrackRow.canCloudLike
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 32
+                                        height: 32
+                                        iconSize: 15
+                                        iconName: plTrackRow.cloudLiked ? "heartFilled" : "heart"
+                                        iconColor: plTrackRow.cloudLiked ? Theme.color.danger : Theme.color.labelSecondary
+                                        accessibleName: plTrackRow.cloudLiked ? qsTr("Unlike on Cloud") : qsTr("Like on Cloud")
+                                        onClicked: PluginManager.toggleCloudTrackLike(plTrackRow.modelData)
+                                    }
+
+                                    IconButton {
+                                        visible: plTrackRow.canCloudCollect
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 32
+                                        height: 32
+                                        iconSize: 15
+                                        iconName: "plus"
+                                        iconColor: Theme.color.labelSecondary
+                                        accessibleName: qsTr("Add to Cloud Playlist")
+                                        onClicked: page.openCloudCollectDialog(plTrackRow.modelData)
+                                    }
+
+                                    IconButton {
+                                        visible: PluginManager.activeCloudPlaylistEditable && plTrackRow.canCloudCollect
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 32
+                                        height: 32
+                                        iconSize: 14
+                                        iconName: "close"
+                                        iconColor: Theme.color.labelTertiary
+                                        accessibleName: qsTr("Remove from Cloud Playlist")
+                                        onClicked: PluginManager.removeTrackFromCloudPlaylist(
+                                            plTrackRow.modelData, PluginManager.activeCloudPlaylistId)
+                                    }
+
+                                    IconButton {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 32
                                         height: 32
@@ -2022,6 +2155,193 @@ Item {
                                         onClicked: PluginManager.playOnlineTrackList(
                                             PluginManager.accountPlaylistTracks, plTrackRow.index,
                                             PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Cloud Playlist Picker Modal ("Collect to Cloud Playlist")
+    Rectangle {
+        id: cloudCollectModal
+        visible: page.cloudCollectTrack !== null
+        anchors.fill: parent
+        z: 60
+        color: Qt.rgba(0, 0, 0, 0.48)
+
+        readonly property string targetPluginId: page.cloudCollectTrack
+            ? String(page.cloudCollectTrack.pluginId ?? "") : ""
+        readonly property var targetPlaylists: {
+            void PluginManager.accountPlaylists;
+            return targetPluginId !== "" ? PluginManager.editableAccountPlaylists(targetPluginId) : [];
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: page.cloudCollectTrack = null
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(440, parent.width - 48)
+            height: Math.min(500, parent.height - 96)
+            radius: Theme.radius.r16
+            color: Theme.color.surfaceElevated
+            border.width: 1
+            border.color: Theme.color.separator
+
+            MouseArea { anchors.fill: parent }
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: Theme.spacing.s16
+                spacing: Theme.spacing.s12
+
+                Item {
+                    width: parent.width
+                    height: 30
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.right: collectCloseBtn.left
+                        anchors.rightMargin: Theme.spacing.s8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Add to Cloud Playlist")
+                        textStyle: Theme.typography.headline
+                        elide: Text.ElideRight
+                    }
+
+                    IconButton {
+                        id: collectCloseBtn
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        iconSize: 14
+                        iconName: "close"
+                        iconColor: Theme.color.labelSecondary
+                        accessibleName: qsTr("Close")
+                        onClicked: page.cloudCollectTrack = null
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    visible: page.cloudCollectTrack !== null
+                    text: page.cloudCollectTrack
+                        ? (String(page.cloudCollectTrack.title ?? "")
+                           + (String(page.cloudCollectTrack.artist ?? "") !== ""
+                              ? (" — " + String(page.cloudCollectTrack.artist ?? "")) : ""))
+                        : ""
+                    textStyle: Theme.typography.caption
+                    color: Theme.color.labelSecondary
+                    elide: Text.ElideRight
+                }
+
+                Label {
+                    width: parent.width
+                    visible: PluginManager.accountPlaylistsLoading
+                    text: qsTr("Loading your cloud playlists…")
+                    textStyle: Theme.typography.caption
+                    color: Theme.color.labelTertiary
+                }
+
+                Label {
+                    width: parent.width
+                    visible: !PluginManager.accountPlaylistsLoading && cloudCollectModal.targetPlaylists.length === 0
+                    wrapMode: Text.WordWrap
+                    text: qsTr("No editable cloud playlists found. Make sure your account Cookie is configured and click Refresh.")
+                    textStyle: Theme.typography.caption
+                    color: Theme.color.labelTertiary
+                }
+
+                Flickable {
+                    id: collectPlFlick
+                    width: parent.width
+                    height: Math.max(80, parent.height - 96)
+                    contentWidth: width
+                    contentHeight: collectPlCol.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    WheelScroller { target: collectPlFlick }
+
+                    Column {
+                        id: collectPlCol
+                        width: parent.width
+                        spacing: Theme.spacing.s6
+
+                        Repeater {
+                            model: cloudCollectModal.targetPlaylists
+
+                            delegate: Rectangle {
+                                id: collectPlRow
+                                required property var modelData
+                                width: parent.width
+                                height: 50
+                                radius: Theme.radius.r10
+                                color: collectPlArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceSunken
+
+                                Artwork {
+                                    id: collectPlCov
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Theme.spacing.s8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 34
+                                    height: 34
+                                    radius: Theme.radius.r6
+                                    source: String(collectPlRow.modelData.coverUrl ?? "")
+                                }
+
+                                Column {
+                                    anchors.left: collectPlCov.right
+                                    anchors.leftMargin: Theme.spacing.s10
+                                    anchors.right: collectPlFavIcon.visible ? collectPlFavIcon.left : parent.right
+                                    anchors.rightMargin: Theme.spacing.s10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 1
+
+                                    Label {
+                                        width: parent.width
+                                        text: String(collectPlRow.modelData.name ?? "")
+                                        textStyle: Theme.typography.body
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Label {
+                                        width: parent.width
+                                        text: qsTr("%1 tracks").arg(Number(collectPlRow.modelData.trackCount ?? 0))
+                                        textStyle: Theme.typography.micro
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+
+                                Icon {
+                                    id: collectPlFavIcon
+                                    visible: Boolean(collectPlRow.modelData.isFavorite)
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: "heartFilled"
+                                    size: 14
+                                    color: Theme.color.danger
+                                }
+
+                                MouseArea {
+                                    id: collectPlArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        const trk = page.cloudCollectTrack;
+                                        page.cloudCollectTrack = null;
+                                        if (trk) {
+                                            PluginManager.addTrackToCloudPlaylist(trk, collectPlRow.modelData);
+                                        }
                                     }
                                 }
                             }

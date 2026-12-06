@@ -19,6 +19,7 @@ Item {
     property bool cinemaMode: false
     property bool orbStageMode: false
     property bool coverHiddenForTransition: false
+    property bool cloudCollectOpen: false
     readonly property bool immersiveStage: cinemaMode || orbStageMode
 
     /// Maps the live screen-space cover artwork rectangle into `targetItem` coordinates
@@ -1026,6 +1027,111 @@ Item {
                             } else if (!PluginManager.onlineDownloading) {
                                 PluginManager.downloadCurrentOnlineTrack(
                                     PlaybackController, LyricsModel, AppSettings.networkProxyUrl);
+                            }
+                        }
+                    }
+                }
+
+                // Cloud account like pill (syncs to NetEase / QQ / Kugou "Liked Songs")
+                Rectangle {
+                    id: onlineCloudLikePill
+                    readonly property string activePluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
+                    readonly property string activeTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
+                    readonly property bool supported: onlineDownloadPill.isOnlineStream
+                        && activePluginId !== "" && activeTrackId !== ""
+                        && PluginManager.pluginSupportsCloudLike(activePluginId)
+                    readonly property bool liked: supported
+                        && PluginManager.cloudLikesVersion >= 0
+                        && PluginManager.isCloudTrackLiked(activePluginId, activeTrackId)
+                    visible: supported
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: cloudLikeRow.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: liked
+                        ? Qt.rgba(Theme.color.danger.r, Theme.color.danger.g, Theme.color.danger.b, 0.24)
+                        : cloudLikeArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                    border.width: liked ? 1 : 0
+                    border.color: Qt.rgba(Theme.color.danger.r, Theme.color.danger.g, Theme.color.danger.b, 0.52)
+
+                    Row {
+                        id: cloudLikeRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacing.s4
+
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: onlineCloudLikePill.liked ? "heartFilled" : "heart"
+                            size: 13
+                            color: onlineCloudLikePill.liked ? Theme.color.danger : Theme.darkPalette.labelSecondary
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: onlineCloudLikePill.liked ? qsTr("Liked") : qsTr("Like")
+                            textStyle: Theme.typography.captionStrong
+                            color: onlineCloudLikePill.liked ? Theme.color.danger : Theme.darkPalette.labelPrimary
+                        }
+                    }
+
+                    MouseArea {
+                        id: cloudLikeArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: PluginManager.toggleCloudTrackLike(PluginManager.activeOnlineTrack)
+                    }
+                }
+
+                // Cloud account add-to-playlist pill (syncs directly to user's cloud playlists)
+                Rectangle {
+                    id: onlineCloudCollectPill
+                    readonly property string activePluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
+                    readonly property string activeTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
+                    visible: onlineDownloadPill.isOnlineStream
+                        && activePluginId !== "" && activeTrackId !== ""
+                        && PluginManager.pluginSupportsCloudPlaylistEdit(activePluginId)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: cloudCollectRow.implicitWidth + 2 * Theme.spacing.s12
+                    height: 30
+                    radius: height / 2
+                    color: overlay.cloudCollectOpen
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                        : cloudCollectArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                    border.width: overlay.cloudCollectOpen ? 1 : 0
+                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.50)
+
+                    Row {
+                        id: cloudCollectRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacing.s4
+
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "plus"
+                            size: 13
+                            color: overlay.cloudCollectOpen ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Collect")
+                            textStyle: Theme.typography.captionStrong
+                            color: overlay.cloudCollectOpen ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                        }
+                    }
+
+                    MouseArea {
+                        id: cloudCollectArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            overlay.cloudCollectOpen = true;
+                            if (PluginManager.accountPlaylists.length === 0
+                                && !PluginManager.accountPlaylistsLoading
+                                && PluginManager.hasAccountPlaylistPlugins) {
+                                PluginManager.loadAccountPlaylists();
                             }
                         }
                     }
@@ -6610,6 +6716,234 @@ Item {
             open: overlay.lyricsStudioOpen
             stageAccent: overlay.stageAccent
             onClosed: overlay.lyricsStudioOpen = false
+        }
+
+        // Cloud account action toast inside Now Playing (like / collect feedback)
+        Rectangle {
+            visible: overlay.open && PluginManager.cloudActionMessage !== ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: Theme.spacing.s20
+            z: 24
+            height: 36
+            width: Math.min(parent.width - 48, npCloudToastLbl.implicitWidth + 56)
+            radius: 18
+            color: Qt.rgba(0.11, 0.11, 0.14, 0.90)
+            border.width: 1
+            border.color: PluginManager.cloudActionOk
+                ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.55)
+                : Qt.rgba(Theme.color.danger.r, Theme.color.danger.g, Theme.color.danger.b, 0.65)
+
+            Label {
+                id: npCloudToastLbl
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spacing.s16
+                anchors.right: npCloudToastClose.left
+                anchors.rightMargin: Theme.spacing.s8
+                anchors.verticalCenter: parent.verticalCenter
+                text: PluginManager.cloudActionMessage
+                textStyle: Theme.typography.captionStrong
+                color: PluginManager.cloudActionOk ? Theme.darkPalette.labelPrimary : Theme.color.danger
+                elide: Text.ElideRight
+            }
+
+            IconButton {
+                id: npCloudToastClose
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacing.s8
+                anchors.verticalCenter: parent.verticalCenter
+                visible: !PluginManager.cloudActionRunning
+                width: 24
+                height: 24
+                iconSize: 12
+                iconName: "close"
+                iconColor: Theme.darkPalette.labelSecondary
+                accessibleName: qsTr("Dismiss")
+                onClicked: PluginManager.clearCloudActionStatus()
+            }
+        }
+
+        // Dark-glass Cloud Playlist Picker Modal inside Now Playing
+        Rectangle {
+            id: npCloudCollectModal
+            visible: overlay.open && overlay.cloudCollectOpen
+            anchors.fill: parent
+            z: 22
+            color: Qt.rgba(0, 0, 0, 0.56)
+
+            readonly property string targetPluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
+            readonly property var targetPlaylists: {
+                void PluginManager.accountPlaylists;
+                return targetPluginId !== "" ? PluginManager.editableAccountPlaylists(targetPluginId) : [];
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: overlay.cloudCollectOpen = false
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(430, parent.width - 48)
+                height: Math.min(480, parent.height - 96)
+                radius: Theme.radius.r16
+                color: Qt.rgba(0.11, 0.11, 0.14, 0.96)
+                border.width: 1
+                border.color: Qt.rgba(1, 1, 1, 0.14)
+
+                MouseArea { anchors.fill: parent }
+
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: Theme.spacing.s16
+                    spacing: Theme.spacing.s12
+
+                    Item {
+                        width: parent.width
+                        height: 30
+
+                        Label {
+                            anchors.left: parent.left
+                            anchors.right: npCollectClose.left
+                            anchors.rightMargin: Theme.spacing.s8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Add to Cloud Playlist")
+                            textStyle: Theme.typography.headline
+                            color: Theme.darkPalette.labelPrimary
+                            elide: Text.ElideRight
+                        }
+
+                        IconButton {
+                            id: npCollectClose
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 28
+                            height: 28
+                            iconSize: 14
+                            iconName: "close"
+                            iconColor: Theme.darkPalette.labelSecondary
+                            accessibleName: qsTr("Close")
+                            onClicked: overlay.cloudCollectOpen = false
+                        }
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: PlaybackController.title
+                            + (PlaybackController.artist !== "" ? (" — " + PlaybackController.artist) : "")
+                        textStyle: Theme.typography.caption
+                        color: Theme.darkPalette.labelSecondary
+                        elide: Text.ElideRight
+                    }
+
+                    Label {
+                        width: parent.width
+                        visible: PluginManager.accountPlaylistsLoading
+                        text: qsTr("Loading your cloud playlists…")
+                        textStyle: Theme.typography.caption
+                        color: Theme.darkPalette.labelTertiary
+                    }
+
+                    Label {
+                        width: parent.width
+                        visible: !PluginManager.accountPlaylistsLoading && npCloudCollectModal.targetPlaylists.length === 0
+                        wrapMode: Text.WordWrap
+                        text: qsTr("No editable cloud playlists found. Configure your account Cookie in Settings → Plugins.")
+                        textStyle: Theme.typography.caption
+                        color: Theme.darkPalette.labelTertiary
+                    }
+
+                    Flickable {
+                        id: npCollectFlick
+                        width: parent.width
+                        height: Math.max(80, parent.height - 96)
+                        contentWidth: width
+                        contentHeight: npCollectCol.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        WheelScroller { target: npCollectFlick }
+
+                        Column {
+                            id: npCollectCol
+                            width: parent.width
+                            spacing: Theme.spacing.s6
+
+                            Repeater {
+                                model: npCloudCollectModal.targetPlaylists
+
+                                delegate: Rectangle {
+                                    id: npCollectRow
+                                    required property var modelData
+                                    width: parent.width
+                                    height: 48
+                                    radius: Theme.radius.r10
+                                    color: npCollectRowArea.containsMouse
+                                        ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.05)
+
+                                    Artwork {
+                                        id: npCollectCov
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Theme.spacing.s8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 32
+                                        height: 32
+                                        radius: Theme.radius.r6
+                                        source: String(npCollectRow.modelData.coverUrl ?? "")
+                                    }
+
+                                    Column {
+                                        anchors.left: npCollectCov.right
+                                        anchors.leftMargin: Theme.spacing.s10
+                                        anchors.right: npCollectFav.visible ? npCollectFav.left : parent.right
+                                        anchors.rightMargin: Theme.spacing.s10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 1
+
+                                        Label {
+                                            width: parent.width
+                                            text: String(npCollectRow.modelData.name ?? "")
+                                            textStyle: Theme.typography.body
+                                            color: Theme.darkPalette.labelPrimary
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Label {
+                                            width: parent.width
+                                            text: qsTr("%1 tracks").arg(Number(npCollectRow.modelData.trackCount ?? 0))
+                                            textStyle: Theme.typography.micro
+                                            color: Theme.darkPalette.labelTertiary
+                                        }
+                                    }
+
+                                    Icon {
+                                        id: npCollectFav
+                                        visible: Boolean(npCollectRow.modelData.isFavorite)
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: Theme.spacing.s12
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: "heartFilled"
+                                        size: 14
+                                        color: Theme.color.danger
+                                    }
+
+                                    MouseArea {
+                                        id: npCollectRowArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            overlay.cloudCollectOpen = false;
+                                            PluginManager.addTrackToCloudPlaylist(
+                                                PluginManager.activeOnlineTrack, npCollectRow.modelData);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

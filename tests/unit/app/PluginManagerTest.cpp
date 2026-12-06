@@ -367,5 +367,130 @@ TEST(PluginManagerTest, LoadsAccountPlaylistsTracksAndMd5Helper) {
     PluginManager::setPluginsDirForTests({});
 }
 
+TEST(PluginManagerTest, SupportsCloudTrackLikeAndPlaylistEditLifecycle) {
+    ensureApp();
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PluginManager::setPluginsDirForTests(tmp.path());
+
+    const QString plDir = tmp.filePath(QStringLiteral("cloud-rw"));
+    ASSERT_TRUE(QDir().mkpath(plDir));
+    {
+        QFile mf(QDir(plDir).filePath(QStringLiteral("manifest.json")));
+        ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
+        mf.write(R"json({
+            "id": "cloud-rw",
+            "name": "Cloud RW",
+            "version": "1.0.0",
+            "entry": "main.js",
+            "permissions": ["storage"]
+        })json");
+    }
+    {
+        QFile js(QDir(plDir).filePath(QStringLiteral("main.js")));
+        ASSERT_TRUE(js.open(QIODevice::WriteOnly));
+        js.write(R"js(
+            function listAccountPlaylists() {
+                return {
+                    ok: true,
+                    accountName: "u1",
+                    likedTrackIds: ["100"],
+                    playlists: [
+                        { id: "sub1", name: "Subscribed", trackCount: 5, canEdit: false, isFavorite: false },
+                        { id: "own1", name: "Custom List", trackCount: 3, canEdit: true, isFavorite: false },
+                        { id: "fav1", name: "Liked Songs", trackCount: 1, canEdit: true, isFavorite: true }
+                    ]
+                };
+            }
+            function loadAccountPlaylistTracks(pl) {
+                return {
+                    ok: true,
+                    name: pl.name,
+                    tracks: [{ id: "100", title: "Existing Song", artist: "A" }]
+                };
+            }
+            function toggleAccountLike(req) {
+                if (req.trackId === "fail-id") {
+                    return { ok: false, error: "auth expired" };
+                }
+                return { ok: true, liked: !!req.like, message: req.like ? "liked" : "unliked" };
+            }
+            function modifyAccountPlaylistTrack(req) {
+                if (req.op === "add" && req.trackId === "100") {
+                    return { ok: true, alreadyExists: true, message: "duplicate" };
+                }
+                return { ok: true, message: req.op + ":" + req.playlistId + ":" + req.trackId };
+            }
+        )js");
+    }
+
+    PluginManager mgr;
+    mgr.setPluginEnabled(QStringLiteral("cloud-rw"), true);
+    EXPECT_TRUE(mgr.pluginSupportsCloudLike(QStringLiteral("cloud-rw")));
+    EXPECT_TRUE(mgr.pluginSupportsCloudPlaylistEdit(QStringLiteral("cloud-rw")));
+
+    auto waitDone = [&](auto isBusy, auto signal) {
+        QEventLoop loop;
+        QObject::connect(&mgr, signal, &loop, [&]() {
+            if (!isBusy()) {
+                loop.quit();
+            }
+        });
+        QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+        if (isBusy()) {
+            loop.exec();
+        }
+    };
+
+    mgr.loadAccountPlaylists();
+    waitDone([&] { return mgr.accountPlaylistsLoading(); }, &PluginManager::accountPlaylistsChanged);
+
+    EXPECT_TRUE(mgr.isCloudTrackLiked(QStringLiteral("cloud-rw"), QStringLiteral("100")));
+    EXPECT_FALSE(mgr.isCloudTrackLiked(QStringLiteral("cloud-rw"), QStringLiteral("200")));
+
+    // Editable playlists filter excludes subscribed playlists and puts favorite playlist first.
+    const QVariantList editable = mgr.editableAccountPlaylists(QStringLiteral("cloud-rw"));
+    ASSERT_EQ(editable.size(), 2);
+    EXPECT_EQ(editable.at(0).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("fav1"));
+    EXPECT_EQ(editable.at(1).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("own1"));
+
+    // Toggle like on a new track succeeds and updates liked state.
+    const QVariantMap trk200{{QStringLiteral("pluginId"), QStringLiteral("cloud-rw")},
+                             {QStringLiteral("id"), QStringLiteral("200")},
+                             {QStringLiteral("title"), QStringLiteral("New Track")}};
+    mgr.toggleCloudTrackLike(trk200);
+    EXPECT_TRUE(mgr.isCloudTrackLiked(QStringLiteral("cloud-rw"), QStringLiteral("200"))); // optimistic
+    waitDone([&] { return mgr.cloudActionRunning(); }, &PluginManager::cloudActionChanged);
+    EXPECT_TRUE(mgr.cloudActionOk());
+    EXPECT_TRUE(mgr.isCloudTrackLiked(QStringLiteral("cloud-rw"), QStringLiteral("200")));
+
+    // Failed like rolls back optimistic state cleanly.
+    const QVariantMap trkFail{{QStringLiteral("pluginId"), QStringLiteral("cloud-rw")},
+                              {QStringLiteral("id"), QStringLiteral("fail-id")},
+                              {QStringLiteral("title"), QStringLiteral("Fail Track")}};
+    mgr.toggleCloudTrackLike(trkFail);
+    waitDone([&] { return mgr.cloudActionRunning(); }, &PluginManager::cloudActionChanged);
+    EXPECT_FALSE(mgr.cloudActionOk());
+    EXPECT_FALSE(mgr.isCloudTrackLiked(QStringLiteral("cloud-rw"), QStringLiteral("fail-id")));
+
+    // Open editable playlist, add track, then remove track.
+    mgr.openAccountPlaylist(editable.at(1).toMap());
+    waitDone([&] { return mgr.accountPlaylistTracksLoading(); }, &PluginManager::accountPlaylistTracksChanged);
+    EXPECT_TRUE(mgr.activeCloudPlaylistEditable());
+    ASSERT_EQ(mgr.accountPlaylistTracks().size(), 1);
+
+    mgr.addTrackToCloudPlaylist(trk200, editable.at(1).toMap());
+    waitDone([&] { return mgr.cloudActionRunning(); }, &PluginManager::cloudActionChanged);
+    EXPECT_TRUE(mgr.cloudActionOk());
+    EXPECT_EQ(mgr.accountPlaylistTracks().size(), 2);
+
+    mgr.removeTrackFromCloudPlaylist(trk200, QStringLiteral("own1"));
+    waitDone([&] { return mgr.cloudActionRunning(); }, &PluginManager::cloudActionChanged);
+    EXPECT_TRUE(mgr.cloudActionOk());
+    EXPECT_EQ(mgr.accountPlaylistTracks().size(), 1);
+
+    PluginManager::setPluginsDirForTests({});
+}
+
 } // namespace
 } // namespace opus::ui
