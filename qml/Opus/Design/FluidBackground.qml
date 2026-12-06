@@ -34,8 +34,10 @@ Item {
         return raw;
     }
 
+    readonly property string resolvedSource: bg.resolveBackdropUrl(bg.source.toString())
+
     function applySource(): void {
-        const next = bg.resolveBackdropUrl(bg.source.toString());
+        const next = bg.resolvedSource;
         const cur = activeArt();
         if (next === cur.source.toString() && cur.status === Image.Ready)
             return;
@@ -57,7 +59,7 @@ Item {
         cur.z = 1;
         nextBuf.opacity = 0.0;
         nextBuf.source = next;
-        if (nextBuf.status === Image.Ready)
+        if (nextBuf.status === Image.Ready && nextBuf.source.toString() === next)
             bg.commitStandby();
     }
 
@@ -81,7 +83,7 @@ Item {
     }
 
     function handleArtStatus(buf: Image, isA: bool): void {
-        const want = bg.source.toString();
+        const want = bg.resolvedSource;
         if (isA === bg.activeIsA) {
             if (buf.status === Image.Ready && buf.source.toString() === want) {
                 buf.opacity = 1.0;
@@ -106,13 +108,13 @@ Item {
     }
 
     Component.onCompleted: {
-        artA.source = bg.source;
+        artA.source = bg.resolvedSource;
         if (artA.status === Image.Ready) {
             artA.opacity = 1.0;
             bg.hasArt = true;
         }
     }
-    onSourceChanged: bg.applySource()
+    onResolvedSourceChanged: bg.applySource()
 
     // Single GUI-thread FrameAnimation drives all 3 slow drift layers without Qt Quick
     // render-thread RotationAnimator (which halves refresh rate under Qt 6.11 D3D11
