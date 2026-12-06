@@ -382,6 +382,9 @@ private:
     void unloadPluginRuntime(const QString& id);
     void unloadAllRuntimes();
     void syncDownloadsIntoLibrary();
+    void ensureDownloadedIndex() const;
+    [[nodiscard]] QString findLocalLibraryTrackPathFast(const QString& title, const QString& artist,
+                                                        double durationSec = 0.0) const;
     void resetOnlinePlaybackContext();
     void syncOnlineOrderModes();
     void advanceOnlineQueue(int delta, bool fromAutoEnd);
@@ -427,6 +430,8 @@ private:
     QString m_onlineDownloadPath;
     bool m_onlineDownloadOk = false;
     int m_downloadedCatalogVersion = 0;
+    mutable int m_downloadedIndexVersion = -1;
+    mutable QHash<QString, QString> m_downloadedFilesByBase;
 
     QVariantList m_onlineQueue;
     int m_onlineQueueIndex = -1;

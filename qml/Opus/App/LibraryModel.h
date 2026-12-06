@@ -304,7 +304,8 @@ public:
     /// Fuzzy-matches an imported track hint (`title`, `artist`, optional `durationSec`) against the
     /// loaded local library, preferring lossless / highest-quality copies. Returns empty if no match.
     [[nodiscard]] QString matchTrackHint(const QString& title, const QString& artist,
-                                         double durationSec = 0.0, bool allowSwappedOrder = false) const;
+                                         double durationSec = 0.0, bool allowSwappedOrder = false,
+                                         bool allowSubstringFallback = true) const;
     /// Searches other local library tracks matching `title` (ignoring rhythm-game version suffixes,
     /// spacing, and punctuation) for existing bound, sidecar (.ttml/.yrc/.lrc), or embedded lyrics.
     /// Strictly read-only & 100% offline.
@@ -363,6 +364,7 @@ private:
     void invalidateLookupIndexes() const;
     void ensureCompanionIndex() const;
     void ensureLyricTitleIndex() const;
+    void ensureTrackMatchIndex() const;
     void rebuildOsuCollections(const std::vector<std::pair<QString, QStringList>>& rawCollections);
     void rebuildLibraryHealth();
     void refreshLoudnessCountAsync();
@@ -415,6 +417,14 @@ private:
     mutable QHash<QString, std::vector<std::size_t>> m_companionByNormTitle;
     mutable bool m_lyricTitleIndexBuilt = false;
     mutable QHash<QString, std::vector<std::size_t>> m_entriesByLyricTitle;
+    struct TrackMatchMeta {
+        QString normTitle;
+        QString normArtist;
+        unsigned qualMask = 0;
+    };
+    mutable bool m_trackMatchIndexBuilt = false;
+    mutable std::vector<TrackMatchMeta> m_trackMatchMeta;
+    mutable QHash<QString, std::vector<std::size_t>> m_entriesByMatchTitle;
     std::uint64_t m_sharedLyricsGeneration = 0;
     /// Set on destruction: a scan in flight stops at the next file instead of holding up exit.
     std::shared_ptr<std::atomic_bool> m_cancel = std::make_shared<std::atomic_bool>(false);

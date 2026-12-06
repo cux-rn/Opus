@@ -2311,23 +2311,64 @@ bool downloadAudioStreamWorker(const QString& urlStr, const QString& title, cons
 
 } // namespace
 
+void PluginManager::ensureDownloadedIndex() const {
+    if (m_downloadedIndexVersion == m_downloadedCatalogVersion) {
+        return;
+    }
+    m_downloadedFilesByBase.clear();
+    const QDir dir(downloadsDirPath());
+    if (dir.exists()) {
+        static const QSet<QString> kAudioExts = {
+            QStringLiteral("flac"), QStringLiteral("mp3"),  QStringLiteral("m4a"),
+            QStringLiteral("ogg"),  QStringLiteral("opus"), QStringLiteral("wav"),
+            QStringLiteral("aac"),
+        };
+        for (const QFileInfo& fi : dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot)) {
+            if (fi.size() > 0 && kAudioExts.contains(fi.suffix().toLower())) {
+                const QString key = fi.completeBaseName().toCaseFolded();
+                if (!m_downloadedFilesByBase.contains(key)) {
+                    m_downloadedFilesByBase.insert(key, QDir::fromNativeSeparators(fi.absoluteFilePath()));
+                }
+            }
+        }
+    }
+    m_downloadedIndexVersion = m_downloadedCatalogVersion;
+}
+
 QString PluginManager::findDownloadedTrackPath(const QString& title, const QString& artist) const {
-    return findExistingDownloadedFile(title, artist);
+    if (title.trimmed().isEmpty()) {
+        return {};
+    }
+    ensureDownloadedIndex();
+    return m_downloadedFilesByBase.value(downloadBaseLabel(title, artist).toCaseFolded());
+}
+
+QString PluginManager::findLocalLibraryTrackPathFast(const QString& title, const QString& artist,
+                                                     double durationSec) const {
+    if (m_library) {
+        const QString libMatch =
+            m_library->matchTrackHint(title, artist, durationSec, /*allowSwappedOrder=*/false,
+                                      /*allowSubstringFallback=*/false);
+        if (!libMatch.isEmpty()) {
+            return libMatch;
+        }
+    }
+    return findDownloadedTrackPath(title, artist);
 }
 
 QString PluginManager::findLocalLibraryTrackPath(const QString& title, const QString& artist,
                                                  double durationSec) const {
     if (m_library) {
-        const QString libMatch = m_library->matchTrackHint(title, artist, durationSec, false);
+        const QString libMatch = m_library->matchTrackHint(title, artist, durationSec, false, true);
         if (!libMatch.isEmpty() && QFileInfo::exists(libMatch)) {
             return libMatch;
         }
     }
-    return findExistingDownloadedFile(title, artist);
+    return findDownloadedTrackPath(title, artist);
 }
 
 bool PluginManager::isOnlineTrackDownloaded(const QString& title, const QString& artist) const {
-    return !findExistingDownloadedFile(title, artist).isEmpty();
+    return !findDownloadedTrackPath(title, artist).isEmpty();
 }
 
 void PluginManager::syncDownloadsIntoLibrary() {
@@ -2955,7 +2996,7 @@ void PluginManager::openAccountPlaylist(const QVariantMap& playlist) {
         m_accountPlaylistTracks.reserve(cachedTracks.size());
         for (const QVariant& tv : cachedTracks) {
             QVariantMap tm = tv.toMap();
-            const QString localMatch = findLocalLibraryTrackPath(
+            const QString localMatch = findLocalLibraryTrackPathFast(
                 tm.value(QStringLiteral("title")).toString(),
                 tm.value(QStringLiteral("artist")).toString(),
                 tm.value(QStringLiteral("duration"), 0.0).toDouble());
@@ -3045,7 +3086,7 @@ void PluginManager::openAccountPlaylist(const QVariantMap& playlist) {
                         enriched.reserve(tracks.size());
                         for (const QVariant& tv : tracks) {
                             QVariantMap tm = tv.toMap();
-                            const QString localMatch = self->findLocalLibraryTrackPath(
+                            const QString localMatch = self->findLocalLibraryTrackPathFast(
                                 tm.value(QStringLiteral("title")).toString(),
                                 tm.value(QStringLiteral("artist")).toString(),
                                 tm.value(QStringLiteral("duration"), 0.0).toDouble());
@@ -3756,21 +3797,24 @@ void PluginManager::saveCloudPlaylistTracksCache(const QString& pluginId, const 
         return;
     }
     const QString dirPath = cloudCacheDirPath();
-    if (!QDir().mkpath(dirPath)) {
-        return;
-    }
-    QJsonArray arr;
-    for (const QVariant& v : tracks) {
-        QVariantMap m = v.toMap();
-        m.remove(QStringLiteral("localPath")); // Re-evaluated dynamically against current local library.
-        arr.append(QJsonObject::fromVariantMap(m));
-    }
     const QString key = streamCacheKey(pluginId, playlistId);
-    QSaveFile out(QDir(dirPath).filePath(QStringLiteral("pl_") + key + QStringLiteral(".json")));
-    if (out.open(QIODevice::WriteOnly)) {
-        out.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
-        out.commit();
-    }
+    // Write large playlist JSON (1,000+ songs) off the UI thread so opening a playlist never stalls.
+    QThreadPool::globalInstance()->start([dirPath, key, tracks]() {
+        if (!QDir().mkpath(dirPath)) {
+            return;
+        }
+        QJsonArray arr;
+        for (const QVariant& v : tracks) {
+            QVariantMap m = v.toMap();
+            m.remove(QStringLiteral("localPath")); // Re-evaluated dynamically against current local library.
+            arr.append(QJsonObject::fromVariantMap(m));
+        }
+        QSaveFile out(QDir(dirPath).filePath(QStringLiteral("pl_") + key + QStringLiteral(".json")));
+        if (out.open(QIODevice::WriteOnly)) {
+            out.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
+            out.commit();
+        }
+    });
 }
 
 QString PluginManager::pluginQualityTag(const QString& pluginId) const {
