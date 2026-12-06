@@ -532,5 +532,47 @@ TEST_F(AppSettingsFixture, TargetFpsNormalizesPersistsAndComputesPacerInterval) 
     EXPECT_EQ(reloaded.targetFps(), 0);
 }
 
+TEST_F(AppSettingsFixture, SongCategoriesAndOrbBeatSyncPersistAndReset) {
+    AppSettings settings;
+    EXPECT_TRUE(settings.showFolderCategories());
+    EXPECT_EQ(settings.enabledBuiltinCategories(),
+              (QStringList{QStringLiteral("lossless"), QStringLiteral("unheard")}));
+    EXPECT_TRUE(settings.customSongCategories().isEmpty());
+    EXPECT_TRUE(settings.orbBeatSync());
+
+    settings.setShowFolderCategories(false);
+    EXPECT_TRUE(settings.toggleBuiltinCategory(QStringLiteral("highBpm")));
+    EXPECT_FALSE(settings.toggleBuiltinCategory(QStringLiteral("unheard")));
+    const QString catId = settings.addCustomSongCategory(QStringLiteral("Ballads"), QStringLiteral("bpm:60..100"));
+    ASSERT_FALSE(catId.isEmpty());
+    EXPECT_EQ(AppSettings::customSongCategoryQuery(catId), QStringLiteral("bpm:60..100"));
+
+    settings.setOrbBeatSync(false);
+    EXPECT_FALSE(settings.orbBeatSync());
+
+    AppSettings::setFilePathForTests(m_path);
+    const auto lang = AppSettings::initStartup({}, {});
+    (void)lang;
+    AppSettings reloaded;
+    EXPECT_FALSE(reloaded.showFolderCategories());
+    EXPECT_EQ(reloaded.enabledBuiltinCategories(),
+              (QStringList{QStringLiteral("lossless"), QStringLiteral("highBpm")}));
+    ASSERT_EQ(reloaded.customSongCategories().size(), 1);
+    EXPECT_EQ(AppSettings::customSongCategoryQuery(catId), QStringLiteral("bpm:60..100"));
+    EXPECT_FALSE(reloaded.orbBeatSync());
+
+    EXPECT_TRUE(reloaded.removeCustomSongCategory(catId));
+    EXPECT_TRUE(reloaded.customSongCategories().isEmpty());
+    EXPECT_TRUE(AppSettings::customSongCategoryQuery(catId).isEmpty());
+
+    reloaded.resetSongCategories();
+    EXPECT_TRUE(reloaded.showFolderCategories());
+    EXPECT_EQ(reloaded.enabledBuiltinCategories(),
+              (QStringList{QStringLiteral("lossless"), QStringLiteral("unheard")}));
+
+    reloaded.resetVisualEffects();
+    EXPECT_TRUE(reloaded.orbBeatSync());
+}
+
 } // namespace
 } // namespace opus::ui

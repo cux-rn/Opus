@@ -35,6 +35,8 @@ Item {
     /// User-customizable visual knobs (persisted in AppSettings).
     property real spectrumScale: 1.0
     property real beatIntensity: 1.0
+    /// True = pulse on BPM timing grid; false = calm organic breathing orb (ideal for ballads / ambient).
+    property bool beatSync: true
     property real rotationSpeed: 1.0
     property real outerRotationSpeed: 1.0
     property int outerRotationDirection: -1
@@ -73,6 +75,9 @@ Item {
 
     // Smooth sub-bass / kick warmth tracker (adds punch weight without ever muting or double-triggering beats)
     property real kickWarmth: 0.0
+    // Serene breathing mode oscillator phase (radians) & smoothed loudness envelope
+    property real breathPhase: 0.0
+    property real smoothBreathRms: 0.0
 
     // Beat ripple state (driven as a feathered additive light band inside OrbVisualiserItem)
     property real rippleElapsedMs: 1e9
@@ -240,139 +245,172 @@ Item {
             // 1. Advance osu!lazer 200-bar x 5-round GPU radial visualiser
             visualiser.step(dtMs);
 
-            // 2. BeatSyncedContainer.Update(): exact TimingPoint beat grid + 42 ms rate-adjusted
-            //    anticipation wind-up + user visual offset so impact lands DEAD-ON the heard drum hit!
-            if (orb.playing) {
-                const rate = Math.max(0.25, orb.playbackRate);
-                const earlyMs = 42.0 * rate;
-                const currentTrackTime = orb.trackPositionMs + orb.beatOffsetMs + earlyMs;
-
-                let tpTime = 0.0;
-                let beatLen = 500.0; // TimingControlPoint.DEFAULT (120 BPM)
-                let meter = 4;
-                const pts = orb.timingPoints;
-                if (pts && pts.length > 0) {
-                    let chosen = pts[0];
-                    for (let i = 0; i < pts.length; ++i) {
-                        if (Number(pts[i].timeMs) <= currentTrackTime)
-                            chosen = pts[i];
-                        else
-                            break;
-                    }
-                    tpTime = Number(chosen.timeMs) || 0.0;
-                    beatLen = Number(chosen.beatLengthMs) || 500.0;
-                    meter = Math.max(1, Number(chosen.meter) || 4);
-                }
-                while (beatLen > 0.0 && beatLen < 50.0)
-                    beatLen *= 2.0;
-                if (beatLen <= 0.0 || !isFinite(beatLen))
-                    beatLen = 500.0;
-
-                let beatIdx = Math.floor((currentTrackTime - tpTime) / beatLen);
-                let timeSinceLastBeat = (currentTrackTime - tpTime) - beatIdx * beatLen;
-                if (timeSinceLastBeat < 0.0)
-                    timeSinceLastBeat += beatLen;
-
-                // Measure low-end bass warmth (32-85 Hz) to add tactile weight to drum beats
-                // without ever spawning off-grid melody bounces or muting mastered drums.
-                let kickE = 0.0;
-                const spec = orb.bands;
-                if (spec && spec.length >= 5) {
-                    kickE = (Number(spec[0]) * 1.2 + Number(spec[1]) * 1.3
-                        + Number(spec[2]) * 1.1 + Number(spec[3]) * 0.8 + Number(spec[4]) * 0.6) / 5.0;
-                }
-                const kWarm = 1.0 - Math.exp(-dtMs / 65.0);
-                orb.kickWarmth += (kickE - orb.kickWarmth) * kWarm;
-
-                // Pure osu!lazer BeatSyncedContainer heartbeat: every grid beat triggers cleanly
-                // once per beat with authentic loudness + low-end punch scaling.
-                const sameTp = Math.abs(tpTime - orb.lastTpTimeMs) < 0.01;
-                if (!sameTp || beatIdx !== orb.lastBeatIndex) {
-                    if (beatIdx >= 0 && timeSinceLastBeat < beatLen * 0.45) {
-                        const maxAmp = Math.max(orb.peakLevel, orb.rmsLevel);
-                        const bassLift = Math.min(0.24, orb.kickWarmth * 0.28);
-                        const ampAdj = maxAmp < 0.015
-                            ? 0.0
-                            : Math.min(1.0, 0.42 + maxAmp * 0.68 + bassLift);
-                        const isDownbeat = (beatIdx % meter) === 0;
-                        if (ampAdj > 0.01) {
-                            orb.triggerBeat(beatLen, earlyMs, timeSinceLastBeat, ampAdj, orb.kiaiBoost, isDownbeat);
-                        }
-                    }
-                    orb.lastBeatIndex = beatIdx;
-                    orb.lastTpTimeMs = tpTime;
-                }
-
-                // Continuous loudness-damped amplitude compression (OsuLogo.Update, line 373)
-                const maxAmp = Math.max(orb.peakLevel, orb.rmsLevel);
-                const targetAmpScale = 1.0 - Math.max(0.0, maxAmp - 0.40) * 0.038;
-                const damp = Math.pow(0.90, dtMs / 16.6667);
-                orb.ampScale = targetAmpScale + (orb.ampScale - targetAmpScale) * damp;
-            } else {
-                const damp = Math.pow(0.88, dtMs / 16.6667);
-                orb.ampScale = 1.0 + (orb.ampScale - 1.0) * damp;
-            }
-
-            // 3. Evaluate OsuLogo.logoBeatContainer curve & fire on-beat radial explosion at exact beat instant:
-            //    0..earlyMs -> inward compression to (1 - depth)
-            //    earlyMs (EXACT BEAT) -> launch shockwave, bar burst, peak caps, orbital surge + OutQuint rebound!
-            const depth = (orb.stageMode ? 0.068 : 0.056) * orb.beatAmpAdjust * Math.max(0.0, orb.beatIntensity) * (orb.kiaiBoost ? 1.22 : 1.0);
-            if (orb.beatElapsedMs < orb.activeEarlyMs + orb.activeBeatLenMs * 2.0) {
-                orb.beatElapsedMs += dtMs;
-                if (orb.beatElapsedMs <= orb.activeEarlyMs) {
-                    const u = Math.max(0.0, Math.min(1.0, orb.beatElapsedMs / orb.activeEarlyMs));
-                    const easeOut = 1.0 - (1.0 - u) * (1.0 - u);
-                    orb.beatScale = 1.0 - depth * easeOut;
-                } else {
-                    if (orb.pendingImpact) {
-                        orb.fireOnBeatImpact(orb.beatElapsedMs - orb.activeEarlyMs);
-                    }
-                    const u = Math.max(0.0, Math.min(1.0, (orb.beatElapsedMs - orb.activeEarlyMs) / (orb.activeBeatLenMs * 2.0)));
-                    const easeOutQuint = 1.0 - Math.pow(1.0 - u, 5.0);
-                    orb.beatScale = (1.0 - depth) + depth * easeOutQuint;
-                }
-            } else {
-                if (orb.pendingImpact) {
-                    orb.fireOnBeatImpact(0.0);
-                }
-                orb.beatScale = 1.0;
-            }
-
-            // 4. Evaluate feathered additive beat shockwave & continuous Gaussian beat glow
-            if (orb.rippleElapsedMs < orb.rippleDurationMs) {
-                orb.rippleElapsedMs += dtMs;
-                const u = Math.max(0.0, Math.min(1.0, orb.rippleElapsedMs / orb.rippleDurationMs));
-                orb.rippleProgress = u;
-                orb.rippleIntensity = orb.rippleAmp;
-            } else {
+            // 2. BeatSyncedContainer.Update() vs Calm Breathing Orb mode:
+            if (!orb.beatSync) {
+                // Organic 4.6-second breathing cycle with subtle RMS vocal warmth; zero erratic BPM kicks.
+                orb.pendingImpact = false;
+                orb.beatElapsedMs = 1e9;
+                orb.rippleElapsedMs = 1e9;
                 orb.rippleProgress = -1.0;
                 orb.rippleIntensity = 0.0;
-            }
-
-            const targetGlow = Math.min(1.0, Math.max(0.0, (1.0 - orb.beatScale) * 14.0) + orb.peakLevel * 0.45);
-            orb.beatGlow += (targetGlow - orb.beatGlow) * (1.0 - Math.exp(-dtMs * 0.018));
-
-            // 5. Evaluate Kiai / click additive white flash & visualiser Kiai alpha surge
-            if (orb.flashElapsedMs < orb.flashDurationMs) {
-                orb.flashElapsedMs += dtMs;
-                const u = Math.max(0.0, Math.min(1.0, orb.flashElapsedMs / orb.flashDurationMs));
-                orb.flashAlpha = orb.flashPeakAlpha * Math.pow(1.0 - u, 2.4);
-            } else {
+                orb.flashElapsedMs = 1e9;
                 orb.flashAlpha = 0.0;
-            }
 
-            const baseVisAlpha = orb.kiaiBoost ? 0.94 : 0.78;
-            if (orb.kiaiBoost && orb.beatElapsedMs < orb.activeEarlyMs + orb.activeBeatLenMs) {
-                const peakVis = Math.min(1.0, 1.0 * orb.beatAmpAdjust);
-                if (orb.beatElapsedMs <= orb.activeEarlyMs) {
-                    const u = Math.max(0.0, Math.min(1.0, orb.beatElapsedMs / orb.activeEarlyMs));
-                    orb.visAlpha = baseVisAlpha + (peakVis - baseVisAlpha) * u;
+                const kRms = 1.0 - Math.exp(-dtMs / 320.0);
+                orb.smoothBreathRms += ((orb.playing ? orb.rmsLevel : 0.0) - orb.smoothBreathRms) * kRms;
+
+                const kEase = 1.0 - Math.exp(-dtMs / 180.0);
+                if (orb.playing) {
+                    orb.breathPhase = (orb.breathPhase + dtMs * 0.001 * (2.0 * Math.PI / 4.6)) % (2.0 * Math.PI);
+                    const breathWave = 0.5 - 0.5 * Math.cos(orb.breathPhase);
+                    const span = (orb.stageMode ? 0.044 : 0.034) * Math.max(0.35, Math.min(1.4, orb.beatIntensity));
+                    const targetBeatScale = 1.0 + (breathWave - 0.5) * span;
+                    const targetAmpScale = 1.0 + Math.min(0.018, orb.smoothBreathRms * 0.024);
+                    const targetGlow = Math.min(0.85, 0.16 + breathWave * 0.36 + orb.smoothBreathRms * 0.24);
+                    const targetVis = 0.62 + breathWave * 0.20;
+                    orb.beatScale += (targetBeatScale - orb.beatScale) * kEase;
+                    orb.ampScale += (targetAmpScale - orb.ampScale) * kEase;
+                    orb.beatGlow += (targetGlow - orb.beatGlow) * kEase;
+                    orb.visAlpha += (targetVis - orb.visAlpha) * kEase;
                 } else {
-                    const u = Math.max(0.0, Math.min(1.0, (orb.beatElapsedMs - orb.activeEarlyMs) / orb.activeBeatLenMs));
-                    orb.visAlpha = peakVis + (baseVisAlpha - peakVis) * u;
+                    orb.beatScale += (1.0 - orb.beatScale) * kEase;
+                    orb.ampScale += (1.0 - orb.ampScale) * kEase;
+                    orb.beatGlow += (0.12 - orb.beatGlow) * kEase;
+                    orb.visAlpha += (0.64 - orb.visAlpha) * kEase;
                 }
             } else {
-                orb.visAlpha += (baseVisAlpha - orb.visAlpha) * (1.0 - Math.exp(-dtMs * 0.008));
+                if (orb.playing) {
+                    const rate = Math.max(0.25, orb.playbackRate);
+                    const earlyMs = 42.0 * rate;
+                    const currentTrackTime = orb.trackPositionMs + orb.beatOffsetMs + earlyMs;
+
+                    let tpTime = 0.0;
+                    let beatLen = 500.0; // TimingControlPoint.DEFAULT (120 BPM)
+                    let meter = 4;
+                    const pts = orb.timingPoints;
+                    if (pts && pts.length > 0) {
+                        let chosen = pts[0];
+                        for (let i = 0; i < pts.length; ++i) {
+                            if (Number(pts[i].timeMs) <= currentTrackTime)
+                                chosen = pts[i];
+                            else
+                                break;
+                        }
+                        tpTime = Number(chosen.timeMs) || 0.0;
+                        beatLen = Number(chosen.beatLengthMs) || 500.0;
+                        meter = Math.max(1, Number(chosen.meter) || 4);
+                    }
+                    while (beatLen > 0.0 && beatLen < 50.0)
+                        beatLen *= 2.0;
+                    if (beatLen <= 0.0 || !isFinite(beatLen))
+                        beatLen = 500.0;
+
+                    let beatIdx = Math.floor((currentTrackTime - tpTime) / beatLen);
+                    let timeSinceLastBeat = (currentTrackTime - tpTime) - beatIdx * beatLen;
+                    if (timeSinceLastBeat < 0.0)
+                        timeSinceLastBeat += beatLen;
+
+                    // Measure low-end bass warmth (32-85 Hz) to add tactile weight to drum beats
+                    // without ever spawning off-grid melody bounces or muting mastered drums.
+                    let kickE = 0.0;
+                    const spec = orb.bands;
+                    if (spec && spec.length >= 5) {
+                        kickE = (Number(spec[0]) * 1.2 + Number(spec[1]) * 1.3
+                            + Number(spec[2]) * 1.1 + Number(spec[3]) * 0.8 + Number(spec[4]) * 0.6) / 5.0;
+                    }
+                    const kWarm = 1.0 - Math.exp(-dtMs / 65.0);
+                    orb.kickWarmth += (kickE - orb.kickWarmth) * kWarm;
+
+                    // Pure osu!lazer BeatSyncedContainer heartbeat: every grid beat triggers cleanly
+                    // once per beat with authentic loudness + low-end punch scaling.
+                    const sameTp = Math.abs(tpTime - orb.lastTpTimeMs) < 0.01;
+                    if (!sameTp || beatIdx !== orb.lastBeatIndex) {
+                        if (beatIdx >= 0 && timeSinceLastBeat < beatLen * 0.45) {
+                            const maxAmp = Math.max(orb.peakLevel, orb.rmsLevel);
+                            const bassLift = Math.min(0.24, orb.kickWarmth * 0.28);
+                            const ampAdj = maxAmp < 0.015
+                                ? 0.0
+                                : Math.min(1.0, 0.42 + maxAmp * 0.68 + bassLift);
+                            const isDownbeat = (beatIdx % meter) === 0;
+                            if (ampAdj > 0.01) {
+                                orb.triggerBeat(beatLen, earlyMs, timeSinceLastBeat, ampAdj, orb.kiaiBoost, isDownbeat);
+                            }
+                        }
+                        orb.lastBeatIndex = beatIdx;
+                        orb.lastTpTimeMs = tpTime;
+                    }
+
+                    // Continuous loudness-damped amplitude compression (OsuLogo.Update, line 373)
+                    const maxAmp = Math.max(orb.peakLevel, orb.rmsLevel);
+                    const targetAmpScale = 1.0 - Math.max(0.0, maxAmp - 0.40) * 0.038;
+                    const damp = Math.pow(0.90, dtMs / 16.6667);
+                    orb.ampScale = targetAmpScale + (orb.ampScale - targetAmpScale) * damp;
+                } else {
+                    const damp = Math.pow(0.88, dtMs / 16.6667);
+                    orb.ampScale = 1.0 + (orb.ampScale - 1.0) * damp;
+                }
+
+                // 3. Evaluate OsuLogo.logoBeatContainer curve & fire on-beat radial explosion at exact beat instant:
+                //    0..earlyMs -> inward compression to (1 - depth)
+                //    earlyMs (EXACT BEAT) -> launch shockwave, bar burst, peak caps, orbital surge + OutQuint rebound!
+                const depth = (orb.stageMode ? 0.068 : 0.056) * orb.beatAmpAdjust * Math.max(0.0, orb.beatIntensity) * (orb.kiaiBoost ? 1.22 : 1.0);
+                if (orb.beatElapsedMs < orb.activeEarlyMs + orb.activeBeatLenMs * 2.0) {
+                    orb.beatElapsedMs += dtMs;
+                    if (orb.beatElapsedMs <= orb.activeEarlyMs) {
+                        const u = Math.max(0.0, Math.min(1.0, orb.beatElapsedMs / orb.activeEarlyMs));
+                        const easeOut = 1.0 - (1.0 - u) * (1.0 - u);
+                        orb.beatScale = 1.0 - depth * easeOut;
+                    } else {
+                        if (orb.pendingImpact) {
+                            orb.fireOnBeatImpact(orb.beatElapsedMs - orb.activeEarlyMs);
+                        }
+                        const u = Math.max(0.0, Math.min(1.0, (orb.beatElapsedMs - orb.activeEarlyMs) / (orb.activeBeatLenMs * 2.0)));
+                        const easeOutQuint = 1.0 - Math.pow(1.0 - u, 5.0);
+                        orb.beatScale = (1.0 - depth) + depth * easeOutQuint;
+                    }
+                } else {
+                    if (orb.pendingImpact) {
+                        orb.fireOnBeatImpact(0.0);
+                    }
+                    orb.beatScale = 1.0;
+                }
+
+                // 4. Evaluate feathered additive beat shockwave & continuous Gaussian beat glow
+                if (orb.rippleElapsedMs < orb.rippleDurationMs) {
+                    orb.rippleElapsedMs += dtMs;
+                    const u = Math.max(0.0, Math.min(1.0, orb.rippleElapsedMs / orb.rippleDurationMs));
+                    orb.rippleProgress = u;
+                    orb.rippleIntensity = orb.rippleAmp;
+                } else {
+                    orb.rippleProgress = -1.0;
+                    orb.rippleIntensity = 0.0;
+                }
+
+                const targetGlow = Math.min(1.0, Math.max(0.0, (1.0 - orb.beatScale) * 14.0) + orb.peakLevel * 0.45);
+                orb.beatGlow += (targetGlow - orb.beatGlow) * (1.0 - Math.exp(-dtMs * 0.018));
+
+                // 5. Evaluate Kiai / click additive white flash & visualiser Kiai alpha surge
+                if (orb.flashElapsedMs < orb.flashDurationMs) {
+                    orb.flashElapsedMs += dtMs;
+                    const u = Math.max(0.0, Math.min(1.0, orb.flashElapsedMs / orb.flashDurationMs));
+                    orb.flashAlpha = orb.flashPeakAlpha * Math.pow(1.0 - u, 2.4);
+                } else {
+                    orb.flashAlpha = 0.0;
+                }
+
+                const baseVisAlpha = orb.kiaiBoost ? 0.94 : 0.78;
+                if (orb.kiaiBoost && orb.beatElapsedMs < orb.activeEarlyMs + orb.activeBeatLenMs) {
+                    const peakVis = Math.min(1.0, 1.0 * orb.beatAmpAdjust);
+                    if (orb.beatElapsedMs <= orb.activeEarlyMs) {
+                        const u = Math.max(0.0, Math.min(1.0, orb.beatElapsedMs / orb.activeEarlyMs));
+                        orb.visAlpha = baseVisAlpha + (peakVis - baseVisAlpha) * u;
+                    } else {
+                        const u = Math.max(0.0, Math.min(1.0, (orb.beatElapsedMs - orb.activeEarlyMs) / orb.activeBeatLenMs));
+                        orb.visAlpha = peakVis + (baseVisAlpha - peakVis) * u;
+                    }
+                } else {
+                    orb.visAlpha += (baseVisAlpha - orb.visAlpha) * (1.0 - Math.exp(-dtMs * 0.008));
+                }
             }
 
             if (orb.impactElapsedMs < 260.0) {

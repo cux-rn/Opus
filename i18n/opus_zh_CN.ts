@@ -238,6 +238,10 @@
         <translation>定位当前 #%1</translation>
     </message>
     <message>
+        <source>Categories</source>
+        <translation>自定义分类</translation>
+    </message>
+    <message>
         <source>Albums</source>
         <translation>专辑</translation>
     </message>
@@ -320,6 +324,54 @@
     <message>
         <source>Follow Screen</source>
         <translation>跟随屏幕</translation>
+    </message>
+    <message>
+        <source>Songs page categories</source>
+        <translation>歌曲页顶部分类标签</translation>
+    </message>
+    <message>
+        <source>Choose which category tabs appear above your Songs list. Folders you add above appear automatically; rhythm-game sources only show when present.</source>
+        <translation>自定义歌曲列表上方显示的分类标签。上方已添加的音乐目录会自动生成分类；音游来源仅在曲库中实际存在对应歌曲时才显示。</translation>
+    </message>
+    <message>
+        <source>Follow added library folders automatically</source>
+        <translation>自动跟随上方已添加的目录</translation>
+    </message>
+    <message>
+        <source>Built-in filter tabs (click to show or hide)</source>
+        <translation>内置筛选分类（点击开启或隐藏）</translation>
+    </message>
+    <message>
+        <source>Unheard</source>
+        <translation>未听过</translation>
+    </message>
+    <message>
+        <source>Rated 4★+</source>
+        <translation>4★ 以上</translation>
+    </message>
+    <message>
+        <source>180+ BPM</source>
+        <translation>180+ BPM</translation>
+    </message>
+    <message>
+        <source>Custom categories (keyword, artist:, ext:, bpm:, #tag)</source>
+        <translation>自定义分类（支持关键词、artist:、ext:、bpm:、#标签）</translation>
+    </message>
+    <message>
+        <source>Remove category</source>
+        <translation>移除分类</translation>
+    </message>
+    <message>
+        <source>Name (e.g. Ballads)</source>
+        <translation>分类名称（如：抒情慢歌）</translation>
+    </message>
+    <message>
+        <source>Rule (e.g. ext:flac, artist:Aimer, bpm:60..100)</source>
+        <translation>筛选规则（如：ext:flac、artist:周杰伦、bpm:60..100）</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
     </message>
 </context>
 <context>
@@ -1420,6 +1472,10 @@
         <translation>定位当前 #%1</translation>
     </message>
     <message>
+        <source>Categories</source>
+        <translation>自定义分类</translation>
+    </message>
+    <message>
         <source>Click the heart on any song to keep it here.</source>
         <translation>点任意一首歌的红心，就会收藏在这里。</translation>
     </message>
@@ -1528,6 +1584,18 @@
     <message>
         <source>Close Now Playing</source>
         <translation>关闭正在播放</translation>
+    </message>
+    <message>
+        <source>Pulse Mode</source>
+        <translation>圆球律动模式</translation>
+    </message>
+    <message>
+        <source>BPM Beat</source>
+        <translation>随 BPM 跳动</translation>
+    </message>
+    <message>
+        <source>Breathing</source>
+        <translation>柔和呼吸</translation>
     </message>
     <message>
         <source>Hitsounds</source>
@@ -2631,6 +2699,10 @@ Title - Artist
         <translation>定位当前 #%1</translation>
     </message>
     <message>
+        <source>Categories</source>
+        <translation>自定义分类</translation>
+    </message>
+    <message>
         <source>Radio</source>
         <translation>电台</translation>
     </message>
@@ -2916,6 +2988,54 @@ Title - Artist
     <message>
         <source>Follow Screen</source>
         <translation>跟随屏幕</translation>
+    </message>
+    <message>
+        <source>Songs page categories</source>
+        <translation>歌曲页顶部分类标签</translation>
+    </message>
+    <message>
+        <source>Choose which category tabs appear above your Songs list. Folders you add above appear automatically; rhythm-game sources only show when present.</source>
+        <translation>自定义歌曲列表上方显示的分类标签。上方已添加的音乐目录会自动生成分类；音游来源仅在曲库中实际存在对应歌曲时才显示。</translation>
+    </message>
+    <message>
+        <source>Follow added library folders automatically</source>
+        <translation>自动跟随上方已添加的目录</translation>
+    </message>
+    <message>
+        <source>Built-in filter tabs (click to show or hide)</source>
+        <translation>内置筛选分类（点击开启或隐藏）</translation>
+    </message>
+    <message>
+        <source>Unheard</source>
+        <translation>未听过</translation>
+    </message>
+    <message>
+        <source>Rated 4★+</source>
+        <translation>4★ 以上</translation>
+    </message>
+    <message>
+        <source>180+ BPM</source>
+        <translation>180+ BPM</translation>
+    </message>
+    <message>
+        <source>Custom categories (keyword, artist:, ext:, bpm:, #tag)</source>
+        <translation>自定义分类（支持关键词、artist:、ext:、bpm:、#标签）</translation>
+    </message>
+    <message>
+        <source>Remove category</source>
+        <translation>移除分类</translation>
+    </message>
+    <message>
+        <source>Name (e.g. Ballads)</source>
+        <translation>分类名称（如：抒情慢歌）</translation>
+    </message>
+    <message>
+        <source>Rule (e.g. ext:flac, artist:Aimer, bpm:60..100)</source>
+        <translation>筛选规则（如：ext:flac、artist:周杰伦、bpm:60..100）</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
     </message>
     <message>
         <source>Close</source>
@@ -4651,6 +4771,10 @@ Title - Artist
     <message>
         <source>Locate #%1</source>
         <translation>定位当前 #%1</translation>
+    </message>
+    <message>
+        <source>Categories</source>
+        <translation>自定义分类</translation>
     </message>
     <message>
         <source>%1h %2m</source>

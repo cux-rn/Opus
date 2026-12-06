@@ -182,6 +182,7 @@ public:
     void setFilter(const QString& filter);
     [[nodiscard]] QString quickFilter() const { return m_quickFilter; }
     void setQuickFilter(const QString& quickFilter);
+    Q_INVOKABLE void refreshQuickFilter();
     [[nodiscard]] bool hideDuplicates() const { return m_hideDuplicates; }
     void setHideDuplicates(bool hide);
     [[nodiscard]] QString sortBy() const { return m_sortBy; }
@@ -326,6 +327,7 @@ public:
     void setEntriesForTests(std::vector<Entry> entries);
     /// Whether `entry` matches the search text (the scope is not considered).
     [[nodiscard]] bool matchesFilter(const Entry& entry) const;
+    [[nodiscard]] static bool matchesParsedQuery(const Entry& entry, const library::SmartQuery& query);
 
     /// Grouping key of `entry` for `kind`: case-folded artist, or album + artist. Empty when the
     /// entry belongs to no such group (no album tag, say).
@@ -382,6 +384,8 @@ private:
     QString m_filter;
     std::unique_ptr<library::SmartQuery> m_parsedQuery;
     QString m_quickFilter;
+    std::unique_ptr<library::SmartQuery> m_parsedQuickQuery;
+    QString m_quickDirPrefix;
     bool m_hideDuplicates = false;
     QString m_sortBy = QStringLiteral("title");
     bool m_sortDescending = false;

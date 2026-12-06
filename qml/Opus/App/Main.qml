@@ -635,6 +635,9 @@ Window {
                     function onFileInfoRequested(path, title, artist, album, source, mapper, bpm) {
                         root.openFileInfo(path, title, artist, album, source, mapper, bpm);
                     }
+                    function onCustomizeCategoriesRequested() {
+                        sidebar.select("settings");
+                    }
                     function onOsuExportNoticeChanged() {
                         const page = songsLoader.item as SongsPage;
                         if (page && page.osuExportNotice === "")

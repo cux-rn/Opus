@@ -168,6 +168,101 @@ Item {
     signal savedViewDeleted()
     signal goToGroupRequested(string kind, string path)
     signal fileInfoRequested(string path, string title, string artist, string album, string source, string mapper, real bpm)
+    signal customizeCategoriesRequested()
+
+    function shortFolderChipLabel(path: string, musicFolders: var): string {
+        const clean = path.replace(/\\/g, "/").replace(/\/+$/, "");
+        const parts = clean.split("/").filter(p => p.length > 0);
+        if (parts.length === 0)
+            return path;
+        const base = parts[parts.length - 1];
+        let dup = 0;
+        for (let i = 0; i < musicFolders.length; ++i) {
+            const p = String(musicFolders[i].path ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+            const ps = p.split("/").filter(x => x.length > 0);
+            if (ps.length > 0 && ps[ps.length - 1].toLowerCase() === base.toLowerCase())
+                dup += 1;
+        }
+        if (dup > 1 && parts.length >= 2)
+            return parts[parts.length - 2] + "/" + base;
+        return base;
+    }
+
+    readonly property var quickFilterItems: {
+        const items = [{ id: "", label: qsTr("All") }];
+        const h = LibraryModel.libraryHealth;
+        const folders = LibraryModel.folderEntries;
+
+        if (AppSettings.showFolderCategories) {
+            // 1. Rhythm-game sources appear ONLY when the user's library actually contains tracks from them.
+            if (Number(h.osuStableCount ?? 0) > 0)
+                items.push({ id: "osu", label: "osu!" });
+            if (Number(h.lazerCount ?? 0) > 0)
+                items.push({ id: "lazer", label: "osu! lazer" });
+            if (Number(h.malodyCount ?? 0) > 0)
+                items.push({ id: "malody", label: "Malody" });
+            if (Number(h.stepmaniaCount ?? 0) > 0)
+                items.push({ id: "stepmania", label: "StepMania" });
+            if (Number(h.quaverCount ?? 0) > 0)
+                items.push({ id: "quaver", label: "Quaver" });
+            if (Number(h.taikoCount ?? 0) > 0)
+                items.push({ id: "taiko", label: "Taiko" });
+            if (Number(h.gdCount ?? 0) > 0)
+                items.push({ id: "gd", label: "Geometry Dash" });
+
+            // 2. Plain music folders follow the directories added in Settings -> Library.
+            const musicFolders = [];
+            for (let i = 0; i < folders.length; ++i) {
+                if (String(folders[i].kind ?? "") === "music")
+                    musicFolders.push(folders[i]);
+            }
+            for (let i = 0; i < musicFolders.length; ++i) {
+                const p = String(musicFolders[i].path ?? "");
+                if (p !== "") {
+                    items.push({ id: "dir:" + p, label: page.shortFolderChipLabel(p, musicFolders) });
+                }
+            }
+        }
+
+        // 3. Enabled built-in smart categories (configurable in Settings -> Library).
+        const builtins = AppSettings.enabledBuiltinCategories;
+        const hasBuiltin = function(id) {
+            for (let i = 0; i < builtins.length; ++i) {
+                if (builtins[i] === id)
+                    return true;
+            }
+            return false;
+        };
+        if (hasBuiltin("lossless") && (Number(h.losslessCount ?? 0) > 0 || LibraryModel.quickFilter === "lossless"))
+            items.push({ id: "lossless", label: qsTr("Lossless") });
+        if (hasBuiltin("unheard"))
+            items.push({ id: "unheard", label: qsTr("Unheard") });
+        if (hasBuiltin("topRated"))
+            items.push({ id: "topRated", label: qsTr("Rated 4★+") });
+        if (hasBuiltin("highBpm"))
+            items.push({ id: "highBpm", label: qsTr("180+ BPM") });
+        if (hasBuiltin("visuals"))
+            items.push({ id: "visuals", label: qsTr("Video / SB") });
+
+        // 4. User-defined custom categories from Settings -> Library.
+        const custom = AppSettings.customSongCategories;
+        for (let i = 0; i < custom.length; ++i) {
+            const c = custom[i];
+            const cid = String(c.id ?? "");
+            const cname = String(c.name ?? "");
+            if (cid !== "" && cname !== "") {
+                items.push({ id: "custom:" + cid, label: cname });
+            }
+        }
+        return items;
+    }
+
+    Connections {
+        target: AppSettings
+        function onSongCategoriesChanged(): void {
+            LibraryModel.refreshQuickFilter();
+        }
+    }
 
     function formatTotalDuration(seconds: real): string {
         if (!(seconds > 0))
@@ -223,16 +318,16 @@ Item {
     function suggestedViewName(): string {
         const q = LibraryModel.filter.trim();
         const qf = LibraryModel.quickFilter;
-        const qfLabel = qf === "osu" ? "osu!"
-            : qf === "lazer" ? "osu! lazer"
-            : qf === "malody" ? "Malody"
-            : qf === "folder" ? qsTr("Music")
-            : qf === "lossless" ? qsTr("Lossless")
-            : qf === "highBpm" ? qsTr("180+ BPM")
-            : qf === "visuals" ? qsTr("Video / SB")
-            : qf === "topRated" ? qsTr("Rated 4★+")
-            : qf === "unheard" ? qsTr("Unheard")
-            : "";
+        let qfLabel = "";
+        if (qf !== "") {
+            const items = page.quickFilterItems;
+            for (let i = 0; i < items.length; ++i) {
+                if (items[i].id === qf) {
+                    qfLabel = items[i].label;
+                    break;
+                }
+            }
+        }
         if (q !== "" && qfLabel !== "")
             return q + " · " + qfLabel;
         return q !== "" ? q : qfLabel;
@@ -962,7 +1057,7 @@ Item {
             }
         }
 
-        // Quick smart filter strip on the main Songs page (source, lossless, high BPM, video/storyboard)
+        // Dynamic folder-following & customizable quick filter strip on the main Songs page
         Flow {
             width: parent.width
             topPadding: Theme.spacing.s8
@@ -970,18 +1065,7 @@ Item {
             visible: LibraryModel.scopeKind === ""
 
             Repeater {
-                model: [
-                    { id: "", label: qsTr("All") },
-                    { id: "osu", label: "osu!" },
-                    { id: "lazer", label: "osu! lazer" },
-                    { id: "malody", label: "Malody" },
-                    { id: "folder", label: qsTr("Music") },
-                    { id: "lossless", label: qsTr("Lossless") },
-                    { id: "highBpm", label: qsTr("180+ BPM") },
-                    { id: "visuals", label: qsTr("Video / SB") },
-                    { id: "topRated", label: qsTr("Rated 4★+") },
-                    { id: "unheard", label: qsTr("Unheard") }
-                ]
+                model: page.quickFilterItems
 
                 delegate: Rectangle {
                     id: qfChip
@@ -1008,6 +1092,43 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: LibraryModel.quickFilter = qfChip.modelData.id
                     }
+                }
+            }
+
+            // Quick jump to Settings -> Library to toggle built-ins or add custom categories
+            Rectangle {
+                width: manageCatRow.implicitWidth + 2 * Theme.spacing.s12
+                height: 26
+                radius: height / 2
+                color: manageCatArea.containsMouse ? Theme.color.fillHover : "transparent"
+                border.width: 1
+                border.color: Theme.color.separator
+
+                Row {
+                    id: manageCatRow
+                    anchors.centerIn: parent
+                    spacing: Theme.spacing.s4
+
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "plus"
+                        size: 12
+                        color: Theme.color.labelSecondary
+                    }
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Categories")
+                        textStyle: Theme.typography.caption
+                        color: Theme.color.labelSecondary
+                    }
+                }
+
+                MouseArea {
+                    id: manageCatArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: page.customizeCategoriesRequested()
                 }
             }
 

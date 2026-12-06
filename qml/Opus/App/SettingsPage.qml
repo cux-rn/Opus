@@ -533,6 +533,304 @@ Item {
                     color: Theme.color.labelSecondary
                 }
 
+                // Songs Page Category Filter Tabs (dynamic folder-following + optional built-ins + custom queries)
+                Rectangle {
+                    id: songCategoriesCard
+                    width: parent.width
+                    height: songCatCol.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: songCatCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.margins: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Item {
+                            width: parent.width
+                            height: Math.max(catTitleCol.implicitHeight, resetCatBtn.implicitHeight)
+
+                            Column {
+                                id: catTitleCol
+                                anchors.left: parent.left
+                                anchors.right: resetCatBtn.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: qsTr("Songs page categories")
+                                    textStyle: Theme.typography.body
+                                }
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: qsTr("Choose which category tabs appear above your Songs list. Folders you add above appear automatically; rhythm-game sources only show when present.")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelSecondary
+                                }
+                            }
+
+                            Button {
+                                id: resetCatBtn
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                variant: "plain"
+                                text: qsTr("Reset")
+                                onClicked: AppSettings.resetSongCategories()
+                            }
+                        }
+
+                        // Follow added folders toggle
+                        Item {
+                            width: parent.width
+                            height: Math.max(followDirLbl.implicitHeight, followDirToggle.implicitHeight)
+
+                            Label {
+                                id: followDirLbl
+                                anchors.left: parent.left
+                                anchors.right: followDirToggle.left
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                wrapMode: Text.WordWrap
+                                elide: Text.ElideNone
+                                text: qsTr("Follow added library folders automatically")
+                                textStyle: Theme.typography.callout
+                                color: Theme.color.labelPrimary
+                            }
+
+                            Toggle {
+                                id: followDirToggle
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                checked: AppSettings.showFolderCategories
+                                accessibleName: qsTr("Follow added library folders automatically")
+                                onToggled: checked => AppSettings.showFolderCategories = checked
+                            }
+                        }
+
+                        // Built-in optional smart category chips
+                        Column {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Label {
+                                width: parent.width
+                                text: qsTr("Built-in filter tabs (click to show or hide)")
+                                textStyle: Theme.typography.caption
+                                color: Theme.color.labelSecondary
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spacing.s8
+
+                                Repeater {
+                                    model: [
+                                        { id: "lossless", label: qsTr("Lossless") },
+                                        { id: "unheard", label: qsTr("Unheard") },
+                                        { id: "topRated", label: qsTr("Rated 4★+") },
+                                        { id: "highBpm", label: qsTr("180+ BPM") },
+                                        { id: "visuals", label: qsTr("Video / SB") }
+                                    ]
+                                    delegate: Rectangle {
+                                        id: builtinCatPill
+                                        required property var modelData
+                                        readonly property bool active: {
+                                            const list = AppSettings.enabledBuiltinCategories;
+                                            for (let i = 0; i < list.length; ++i) {
+                                                if (list[i] === builtinCatPill.modelData.id)
+                                                    return true;
+                                            }
+                                            return false;
+                                        }
+                                        height: 28
+                                        width: builtinCatLbl.implicitWidth + 2 * Theme.spacing.s12
+                                        radius: height / 2
+                                        color: active ? Theme.color.fillSelected
+                                            : builtinCatArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
+                                        border.width: 1
+                                        border.color: active ? Theme.color.accent : Theme.color.separator
+
+                                        Label {
+                                            id: builtinCatLbl
+                                            anchors.centerIn: parent
+                                            text: (builtinCatPill.active ? "✓ " : "+ ") + builtinCatPill.modelData.label
+                                            textStyle: builtinCatPill.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                            color: builtinCatPill.active ? Theme.color.accent : Theme.color.labelSecondary
+                                        }
+                                        MouseArea {
+                                            id: builtinCatArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: AppSettings.toggleBuiltinCategory(builtinCatPill.modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // User-defined custom categories
+                        Column {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Label {
+                                width: parent.width
+                                text: qsTr("Custom categories (keyword, artist:, ext:, bpm:, #tag)")
+                                textStyle: Theme.typography.caption
+                                color: Theme.color.labelSecondary
+                            }
+
+                            Flow {
+                                visible: AppSettings.customSongCategories.length > 0
+                                width: parent.width
+                                spacing: Theme.spacing.s8
+
+                                Repeater {
+                                    model: AppSettings.customSongCategories
+                                    delegate: Rectangle {
+                                        id: customCatTag
+                                        required property var modelData
+                                        height: 28
+                                        width: customCatRow.implicitWidth + 2 * Theme.spacing.s12
+                                        radius: height / 2
+                                        color: Theme.color.fillSelected
+                                        border.width: 1
+                                        border.color: Theme.color.accent
+
+                                        Row {
+                                            id: customCatRow
+                                            anchors.centerIn: parent
+                                            spacing: Theme.spacing.s8
+
+                                            Label {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: String(customCatTag.modelData.name ?? "")
+                                                    + " · " + String(customCatTag.modelData.query ?? "")
+                                                textStyle: Theme.typography.captionStrong
+                                                color: Theme.color.accent
+                                            }
+                                            IconButton {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 18
+                                                height: 18
+                                                iconSize: 11
+                                                iconName: "close"
+                                                iconColor: Theme.color.accent
+                                                accessibleName: qsTr("Remove category")
+                                                onClicked: AppSettings.removeCustomSongCategory(
+                                                    String(customCatTag.modelData.id ?? ""))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row {
+                                width: parent.width
+                                spacing: Theme.spacing.s8
+
+                                Rectangle {
+                                    width: Math.max(120, Math.floor((parent.width - addCatBtn.width - 2 * Theme.spacing.s8) * 0.38))
+                                    height: 34
+                                    radius: Theme.radius.r8
+                                    color: Theme.color.surfaceRaised
+                                    border.width: 1
+                                    border.color: customCatNameInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                    TextInput {
+                                        id: customCatNameInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Theme.spacing.s12
+                                        anchors.rightMargin: Theme.spacing.s12
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: Theme.color.labelPrimary
+                                        selectionColor: Theme.color.fillSelected
+                                        selectedTextColor: Theme.color.labelPrimary
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.typography.caption.size
+                                        selectByMouse: true
+                                        clip: true
+
+                                        Label {
+                                            anchors.fill: parent
+                                            verticalAlignment: Text.AlignVCenter
+                                            visible: customCatNameInput.text.length === 0
+                                            text: qsTr("Name (e.g. Ballads)")
+                                            textStyle: Theme.typography.caption
+                                            color: Theme.color.labelTertiary
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: Math.max(140, parent.width - addCatBtn.width - 2 * Theme.spacing.s8
+                                        - Math.max(120, Math.floor((parent.width - addCatBtn.width - 2 * Theme.spacing.s8) * 0.38)))
+                                    height: 34
+                                    radius: Theme.radius.r8
+                                    color: Theme.color.surfaceRaised
+                                    border.width: 1
+                                    border.color: customCatQueryInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                    TextInput {
+                                        id: customCatQueryInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Theme.spacing.s12
+                                        anchors.rightMargin: Theme.spacing.s12
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: Theme.color.labelPrimary
+                                        selectionColor: Theme.color.fillSelected
+                                        selectedTextColor: Theme.color.labelPrimary
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.typography.caption.size
+                                        selectByMouse: true
+                                        clip: true
+                                        onAccepted: {
+                                            if (customCatNameInput.text.trim() !== "" && customCatQueryInput.text.trim() !== "") {
+                                                AppSettings.addCustomSongCategory(
+                                                    customCatNameInput.text, customCatQueryInput.text);
+                                                customCatNameInput.text = "";
+                                                customCatQueryInput.text = "";
+                                            }
+                                        }
+
+                                        Label {
+                                            anchors.fill: parent
+                                            verticalAlignment: Text.AlignVCenter
+                                            visible: customCatQueryInput.text.length === 0
+                                            text: qsTr("Rule (e.g. ext:flac, artist:Aimer, bpm:60..100)")
+                                            textStyle: Theme.typography.caption
+                                            color: Theme.color.labelTertiary
+                                        }
+                                    }
+                                }
+
+                                Button {
+                                    id: addCatBtn
+                                    width: 76
+                                    height: 34
+                                    variant: "primary"
+                                    enabled: customCatNameInput.text.trim() !== "" && customCatQueryInput.text.trim() !== ""
+                                    text: qsTr("Add")
+                                    onClicked: {
+                                        AppSettings.addCustomSongCategory(
+                                            customCatNameInput.text, customCatQueryInput.text);
+                                        customCatNameInput.text = "";
+                                        customCatQueryInput.text = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Library Health Report card (FEATURE_MATRIX §5)
                 Rectangle {
                     id: healthCard

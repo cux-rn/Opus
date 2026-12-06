@@ -5,6 +5,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QRandomGenerator>
@@ -63,6 +64,9 @@ struct SettingsState {
     bool closeToTray = false;
     bool reducedEffects = false;
     int targetFps = 0; // 0 = Native VSync (follow monitor), 120, 60, or 30
+    bool showFolderCategories = true;
+    QStringList enabledBuiltinCategories = {QStringLiteral("lossless"), QStringLiteral("unheard")};
+    QVariantList customSongCategories;
     bool micaBackdrop = true;
     bool globalHotkeys = true;
     bool gamepadControl = true;
@@ -95,6 +99,7 @@ struct SettingsState {
     double orbStageScale = 1.0;
     double orbSpectrumScale = 1.0;
     double orbBeatIntensity = 1.0;
+    bool orbBeatSync = true;
     double orbRotationSpeed = 1.0;
     double orbOuterRingSpeed = 1.0;
     int orbOuterRingDirection = -1;
@@ -437,6 +442,47 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.reducedEffects = settings.value(QStringLiteral("ui/reducedEffects"), false).toBool();
     s.targetFps = normalizeTargetFps(settings.value(QStringLiteral("ui/targetFps"), 0).toInt());
     g_targetFps.store(s.targetFps, std::memory_order_release);
+    s.showFolderCategories = settings.value(QStringLiteral("library/showFolderCategories"), true).toBool();
+    if (settings.contains(QStringLiteral("library/enabledBuiltinCategories"))) {
+        const QStringList rawBuiltins =
+            settings.value(QStringLiteral("library/enabledBuiltinCategories")).toStringList();
+        QStringList cleanBuiltins;
+        static const QSet<QString> kValidBuiltins = {
+            QStringLiteral("lossless"), QStringLiteral("unheard"), QStringLiteral("topRated"),
+            QStringLiteral("highBpm"),  QStringLiteral("visuals"),
+        };
+        for (const QString& id : rawBuiltins) {
+            const QString trimmed = id.trimmed();
+            if (kValidBuiltins.contains(trimmed) && !cleanBuiltins.contains(trimmed)) {
+                cleanBuiltins.append(trimmed);
+            }
+        }
+        s.enabledBuiltinCategories = cleanBuiltins;
+    } else {
+        s.enabledBuiltinCategories = {QStringLiteral("lossless"), QStringLiteral("unheard")};
+    }
+    s.customSongCategories.clear();
+    const QByteArray rawCats =
+        settings.value(QStringLiteral("library/customSongCategories")).toString().toUtf8();
+    if (!rawCats.isEmpty()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(rawCats);
+        if (doc.isArray()) {
+            const QJsonArray arr = doc.array();
+            for (const QJsonValue& val : arr) {
+                const QJsonObject obj = val.toObject();
+                const QString id = obj.value(QStringLiteral("id")).toString().trimmed();
+                const QString name = obj.value(QStringLiteral("name")).toString().trimmed();
+                const QString query = obj.value(QStringLiteral("query")).toString().trimmed();
+                if (!id.isEmpty() && !name.isEmpty() && !query.isEmpty()) {
+                    s.customSongCategories.append(QVariantMap{
+                        {QStringLiteral("id"), id},
+                        {QStringLiteral("name"), name},
+                        {QStringLiteral("query"), query},
+                    });
+                }
+            }
+        }
+    }
     s.micaBackdrop = settings.value(QStringLiteral("ui/micaBackdrop"), true).toBool();
     s.globalHotkeys = settings.value(QStringLiteral("ui/globalHotkeys"), true).toBool();
     s.gamepadControl = settings.value(QStringLiteral("ui/gamepadControl"), true).toBool();
@@ -493,6 +539,7 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
         std::clamp(settings.value(QStringLiteral("visuals/orbSpectrumScale"), 1.0).toDouble(), 0.50, 1.60);
     s.orbBeatIntensity =
         std::clamp(settings.value(QStringLiteral("visuals/orbBeatIntensity"), 1.0).toDouble(), 0.0, 1.60);
+    s.orbBeatSync = settings.value(QStringLiteral("visuals/orbBeatSync"), true).toBool();
     s.orbRotationSpeed =
         std::clamp(settings.value(QStringLiteral("visuals/orbRotationSpeed"), 1.0).toDouble(), 0.0, 2.50);
     s.orbOuterRingSpeed =
@@ -588,6 +635,9 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.reducedEffects = false;
     s.targetFps = 0;
     g_targetFps.store(0, std::memory_order_release);
+    s.showFolderCategories = true;
+    s.enabledBuiltinCategories = {QStringLiteral("lossless"), QStringLiteral("unheard")};
+    s.customSongCategories.clear();
     s.micaBackdrop = true;
     s.globalHotkeys = true;
     s.gamepadControl = true;
@@ -620,6 +670,7 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.orbStageScale = 1.0;
     s.orbSpectrumScale = 1.0;
     s.orbBeatIntensity = 1.0;
+    s.orbBeatSync = true;
     s.orbRotationSpeed = 1.0;
     s.orbOuterRingSpeed = 1.0;
     s.orbOuterRingDirection = -1;
@@ -958,6 +1009,141 @@ void AppSettings::setTargetFps(int fps) {
     settings.setValue(QStringLiteral("ui/targetFps"), normalized);
     settings.sync();
     emit targetFpsChanged();
+}
+
+bool AppSettings::showFolderCategories() const {
+    return state().showFolderCategories;
+}
+
+void AppSettings::setShowFolderCategories(bool enabled) {
+    if (enabled == state().showFolderCategories) {
+        return;
+    }
+    state().showFolderCategories = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("library/showFolderCategories"), enabled);
+    settings.sync();
+    emit songCategoriesChanged();
+}
+
+QStringList AppSettings::enabledBuiltinCategories() const {
+    return state().enabledBuiltinCategories;
+}
+
+void AppSettings::setEnabledBuiltinCategories(const QStringList& ids) {
+    static const QSet<QString> kValidBuiltins = {
+        QStringLiteral("lossless"), QStringLiteral("unheard"), QStringLiteral("topRated"),
+        QStringLiteral("highBpm"),  QStringLiteral("visuals"),
+    };
+    QStringList cleaned;
+    for (const QString& id : ids) {
+        const QString trimmed = id.trimmed();
+        if (kValidBuiltins.contains(trimmed) && !cleaned.contains(trimmed)) {
+            cleaned.append(trimmed);
+        }
+    }
+    if (cleaned == state().enabledBuiltinCategories) {
+        return;
+    }
+    state().enabledBuiltinCategories = cleaned;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("library/enabledBuiltinCategories"), cleaned);
+    settings.sync();
+    emit songCategoriesChanged();
+}
+
+bool AppSettings::toggleBuiltinCategory(const QString& id) {
+    QStringList current = state().enabledBuiltinCategories;
+    const QString trimmed = id.trimmed();
+    const bool nowEnabled = !current.contains(trimmed);
+    if (nowEnabled) {
+        current.append(trimmed);
+    } else {
+        current.removeAll(trimmed);
+    }
+    setEnabledBuiltinCategories(current);
+    return state().enabledBuiltinCategories.contains(trimmed);
+}
+
+QVariantList AppSettings::customSongCategories() const {
+    return state().customSongCategories;
+}
+
+QString AppSettings::addCustomSongCategory(const QString& name, const QString& query) {
+    const QString cleanName = name.trimmed();
+    const QString cleanQuery = query.trimmed();
+    if (cleanName.isEmpty() || cleanQuery.isEmpty()) {
+        return {};
+    }
+    const QString id = QString::number(QRandomGenerator::global()->generate64(), 16);
+    state().customSongCategories.append(QVariantMap{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), cleanName},
+        {QStringLiteral("query"), cleanQuery},
+    });
+    QJsonArray arr;
+    for (const QVariant& item : state().customSongCategories) {
+        arr.append(QJsonObject::fromVariantMap(item.toMap()));
+    }
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("library/customSongCategories"),
+                      QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+    settings.sync();
+    emit songCategoriesChanged();
+    return id;
+}
+
+bool AppSettings::removeCustomSongCategory(const QString& id) {
+    const QString target = id.trimmed();
+    if (target.isEmpty()) {
+        return false;
+    }
+    bool removed = false;
+    QVariantList next;
+    for (const QVariant& item : state().customSongCategories) {
+        if (item.toMap().value(QStringLiteral("id")).toString() == target) {
+            removed = true;
+            continue;
+        }
+        next.append(item);
+    }
+    if (!removed) {
+        return false;
+    }
+    state().customSongCategories = next;
+    QJsonArray arr;
+    for (const QVariant& item : state().customSongCategories) {
+        arr.append(QJsonObject::fromVariantMap(item.toMap()));
+    }
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("library/customSongCategories"),
+                      QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+    settings.sync();
+    emit songCategoriesChanged();
+    return true;
+}
+
+void AppSettings::resetSongCategories() {
+    state().showFolderCategories = true;
+    state().enabledBuiltinCategories = {QStringLiteral("lossless"), QStringLiteral("unheard")};
+    state().customSongCategories.clear();
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("library/showFolderCategories"), true);
+    settings.setValue(QStringLiteral("library/enabledBuiltinCategories"), state().enabledBuiltinCategories);
+    settings.remove(QStringLiteral("library/customSongCategories"));
+    settings.sync();
+    emit songCategoriesChanged();
+}
+
+QString AppSettings::customSongCategoryQuery(const QString& id) {
+    const QString target = id.trimmed();
+    for (const QVariant& item : state().customSongCategories) {
+        const QVariantMap m = item.toMap();
+        if (m.value(QStringLiteral("id")).toString() == target) {
+            return m.value(QStringLiteral("query")).toString();
+        }
+    }
+    return {};
 }
 
 bool AppSettings::micaBackdrop() const {
@@ -1918,6 +2104,21 @@ void AppSettings::setOrbBeatIntensity(double intensity) {
     emit visualEffectsChanged();
 }
 
+bool AppSettings::orbBeatSync() const {
+    return state().orbBeatSync;
+}
+
+void AppSettings::setOrbBeatSync(bool enabled) {
+    if (enabled == state().orbBeatSync) {
+        return;
+    }
+    state().orbBeatSync = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("visuals/orbBeatSync"), enabled);
+    settings.sync();
+    emit visualEffectsChanged();
+}
+
 double AppSettings::orbRotationSpeed() const {
     return state().orbRotationSpeed;
 }
@@ -2427,6 +2628,7 @@ void AppSettings::resetVisualEffects() {
     s.orbStageScale = 1.0;
     s.orbSpectrumScale = 1.0;
     s.orbBeatIntensity = 1.0;
+    s.orbBeatSync = true;
     s.orbRotationSpeed = 1.0;
     s.orbOuterRingSpeed = 1.0;
     s.orbOuterRingDirection = -1;
@@ -2462,6 +2664,7 @@ void AppSettings::resetVisualEffects() {
     settings.setValue(QStringLiteral("visuals/orbStageScale"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbSpectrumScale"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbBeatIntensity"), 1.0);
+    settings.setValue(QStringLiteral("visuals/orbBeatSync"), true);
     settings.setValue(QStringLiteral("visuals/orbRotationSpeed"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbOuterRingSpeed"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbOuterRingDirection"), -1);
@@ -2667,6 +2870,7 @@ bool AppSettings::importSettingsIni(const QUrl& fileUrl) {
     emit closeToTrayChanged();
     emit reducedEffectsChanged();
     emit targetFpsChanged();
+    emit songCategoriesChanged();
     emit micaBackdropChanged();
     emit globalHotkeysChanged();
     emit gamepadControlChanged();

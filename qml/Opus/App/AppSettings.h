@@ -37,6 +37,14 @@ class AppSettings : public QObject {
     Q_PROPERTY(bool reducedEffects READ reducedEffects WRITE setReducedEffects NOTIFY reducedEffectsChanged)
     /// Display render frame rate cap in FPS: 0 = Native VSync (follow monitor), 120, 60, or 30.
     Q_PROPERTY(int targetFps READ targetFps WRITE setTargetFps NOTIFY targetFpsChanged)
+    /// Automatically show Songs-page category chips matching added library folders & detected sources.
+    Q_PROPERTY(bool showFolderCategories READ showFolderCategories WRITE setShowFolderCategories NOTIFY
+                   songCategoriesChanged)
+    /// Built-in Songs-page filter chips enabled by the user (default: lossless, unheard).
+    Q_PROPERTY(QStringList enabledBuiltinCategories READ enabledBuiltinCategories WRITE
+                   setEnabledBuiltinCategories NOTIFY songCategoriesChanged)
+    /// User-defined Songs-page category chips (`{ id, name, query }`), evaluated via SmartQuery.
+    Q_PROPERTY(QVariantList customSongCategories READ customSongCategories NOTIFY songCategoriesChanged)
     Q_PROPERTY(bool micaBackdrop READ micaBackdrop WRITE setMicaBackdrop NOTIFY micaBackdropChanged)
     Q_PROPERTY(bool globalHotkeys READ globalHotkeys WRITE setGlobalHotkeys NOTIFY globalHotkeysChanged)
     Q_PROPERTY(bool gamepadControl READ gamepadControl WRITE setGamepadControl NOTIFY gamepadControlChanged)
@@ -105,6 +113,8 @@ class AppSettings : public QObject {
     /// Beat bounce & climax punch intensity multiplier in [0.0, 1.60] (default 1.0).
     Q_PROPERTY(
         double orbBeatIntensity READ orbBeatIntensity WRITE setOrbBeatIntensity NOTIFY visualEffectsChanged)
+    /// True = pulse on BPM timing grid; false = calm organic breathing orb (ideal for ballads / ambient).
+    Q_PROPERTY(bool orbBeatSync READ orbBeatSync WRITE setOrbBeatSync NOTIFY visualEffectsChanged)
     /// Legacy master rotation multiplier in [0.0, 2.50] (default 1.0; kept for backwards compatibility).
     Q_PROPERTY(
         double orbRotationSpeed READ orbRotationSpeed WRITE setOrbRotationSpeed NOTIFY visualEffectsChanged)
@@ -250,6 +260,16 @@ public:
     void setTargetFps(int fps);
     [[nodiscard]] static int normalizeTargetFps(int fps);
     [[nodiscard]] static int framePacerIntervalUs(int fps);
+    [[nodiscard]] bool showFolderCategories() const;
+    void setShowFolderCategories(bool enabled);
+    [[nodiscard]] QStringList enabledBuiltinCategories() const;
+    void setEnabledBuiltinCategories(const QStringList& ids);
+    Q_INVOKABLE bool toggleBuiltinCategory(const QString& id);
+    [[nodiscard]] QVariantList customSongCategories() const;
+    Q_INVOKABLE QString addCustomSongCategory(const QString& name, const QString& query);
+    Q_INVOKABLE bool removeCustomSongCategory(const QString& id);
+    Q_INVOKABLE void resetSongCategories();
+    [[nodiscard]] static QString customSongCategoryQuery(const QString& id);
     [[nodiscard]] bool micaBackdrop() const;
     void setMicaBackdrop(bool enabled);
     [[nodiscard]] bool globalHotkeys() const;
@@ -333,6 +353,8 @@ public:
     void setOrbSpectrumScale(double scale);
     [[nodiscard]] double orbBeatIntensity() const;
     void setOrbBeatIntensity(double intensity);
+    [[nodiscard]] bool orbBeatSync() const;
+    void setOrbBeatSync(bool enabled);
     [[nodiscard]] double orbRotationSpeed() const;
     void setOrbRotationSpeed(double speed);
     [[nodiscard]] double orbOuterRingSpeed() const;
@@ -439,6 +461,7 @@ signals:
     void closeToTrayChanged();
     void reducedEffectsChanged();
     void targetFpsChanged();
+    void songCategoriesChanged();
     void micaBackdropChanged();
     void globalHotkeysChanged();
     void gamepadControlChanged();

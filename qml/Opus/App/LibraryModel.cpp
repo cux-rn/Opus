@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "LibraryModel.h"
 
+#include "AppSettings.h"
 #include "Fonts.h"
 #include "UserLibrary.h"
 #include "opus/audio/AudioHash.h"
@@ -897,15 +898,28 @@ bool isLosslessPath(const QString& path) {
            lower.endsWith(QLatin1String(".dff"));
 }
 
-bool matchesQuickFilter(const LibraryModel::Entry& e, const QString& quickFilter) {
+bool matchesQuickFilter(const LibraryModel::Entry& e, const QString& quickFilter,
+                        const QString& quickDirPrefix, const library::SmartQuery* customQuery) {
     if (quickFilter.isEmpty()) {
         return true;
     }
-    if (quickFilter == QLatin1String("osu")) {
-        return e.source == QLatin1String("osu") || e.source == QLatin1String("lazer");
+    if (quickFilter.startsWith(QLatin1String("dir:"))) {
+        if (quickDirPrefix.isEmpty()) {
+            return true;
+        }
+        const QString normPath = QDir::fromNativeSeparators(e.path);
+        return normPath.startsWith(quickDirPrefix, Qt::CaseInsensitive);
     }
-    if (quickFilter == QLatin1String("lazer") || quickFilter == QLatin1String("malody") ||
-        quickFilter == QLatin1String("folder")) {
+    if (quickFilter.startsWith(QLatin1String("custom:"))) {
+        if (customQuery == nullptr || customQuery->isEmpty()) {
+            return true;
+        }
+        return LibraryModel::matchesParsedQuery(e, *customQuery);
+    }
+    if (quickFilter == QLatin1String("osu") || quickFilter == QLatin1String("lazer") ||
+        quickFilter == QLatin1String("malody") || quickFilter == QLatin1String("stepmania") ||
+        quickFilter == QLatin1String("quaver") || quickFilter == QLatin1String("taiko") ||
+        quickFilter == QLatin1String("gd") || quickFilter == QLatin1String("folder")) {
         return e.source == quickFilter;
     }
     if (quickFilter == QLatin1String("lossless")) {
@@ -946,8 +960,44 @@ void LibraryModel::setQuickFilter(const QString& quickFilter) {
         return;
     }
     m_quickFilter = quickFilter;
+    m_parsedQuickQuery.reset();
+    m_quickDirPrefix.clear();
+    if (m_quickFilter.startsWith(QLatin1String("dir:"))) {
+        QString dir = QDir::fromNativeSeparators(m_quickFilter.mid(4).trimmed());
+        while (dir.endsWith(QLatin1Char('/')) && dir.size() > 1) {
+            dir.chop(1);
+        }
+        if (!dir.isEmpty()) {
+            m_quickDirPrefix = dir + QLatin1Char('/');
+        }
+    } else if (m_quickFilter.startsWith(QLatin1String("custom:"))) {
+        const QString q = AppSettings::customSongCategoryQuery(m_quickFilter.mid(7)).trimmed();
+        if (!q.isEmpty()) {
+            m_parsedQuickQuery = std::make_unique<library::SmartQuery>(library::parseSmartQuery(toUtf8(q)));
+        }
+    }
     emit quickFilterChanged();
     refilter();
+}
+
+void LibraryModel::refreshQuickFilter() {
+    if (m_quickFilter.isEmpty()) {
+        return;
+    }
+    if (m_quickFilter.startsWith(QLatin1String("custom:"))) {
+        const QString q = AppSettings::customSongCategoryQuery(m_quickFilter.mid(7)).trimmed();
+        if (q.isEmpty()) {
+            setQuickFilter({});
+            return;
+        }
+        m_parsedQuickQuery = std::make_unique<library::SmartQuery>(library::parseSmartQuery(toUtf8(q)));
+        refilter();
+    } else if (m_quickFilter.startsWith(QLatin1String("dir:"))) {
+        const QString target = m_quickFilter.mid(4);
+        if (!folders().contains(target, Qt::CaseInsensitive)) {
+            setQuickFilter({});
+        }
+    }
 }
 
 void LibraryModel::setHideDuplicates(bool hide) {
@@ -1025,6 +1075,12 @@ void LibraryModel::addFolder(const QUrl& folder) {
 void LibraryModel::removeFolder(const QString& folder) {
     m_chartFolders.removeAll(folder);
     m_musicFolders.removeAll(folder);
+    if (m_quickFilter.startsWith(QLatin1String("dir:")) &&
+        m_quickFilter.mid(4).compare(folder, Qt::CaseInsensitive) == 0) {
+        m_quickFilter.clear();
+        m_quickDirPrefix.clear();
+        emit quickFilterChanged();
+    }
     saveSettings();
     updateWatchedFolders();
     emit foldersChanged();
@@ -1739,6 +1795,8 @@ void LibraryModel::markDuplicatePreferences(std::vector<Entry>& entries) {
 void LibraryModel::rebuildLibraryHealth() {
     const int total = static_cast<int>(m_entries.size());
     int lossless = 0;
+    int osuStable = 0;
+    int lazer = 0;
     int osu = 0;
     int malody = 0;
     int stepmania = 0;
@@ -1757,7 +1815,11 @@ void LibraryModel::rebuildLibraryHealth() {
         if (isLosslessPath(e.path)) {
             ++lossless;
         }
-        if (e.source == QLatin1String("osu") || e.source == QLatin1String("lazer")) {
+        if (e.source == QLatin1String("osu")) {
+            ++osuStable;
+            ++osu;
+        } else if (e.source == QLatin1String("lazer")) {
+            ++lazer;
             ++osu;
         } else if (e.source == QLatin1String("malody")) {
             ++malody;
@@ -1832,6 +1894,8 @@ void LibraryModel::rebuildLibraryHealth() {
         {QStringLiteral("lossyCount"), total - lossless},
         {QStringLiteral("losslessPercent"), losslessPct},
         {QStringLiteral("osuCount"), osu},
+        {QStringLiteral("osuStableCount"), osuStable},
+        {QStringLiteral("lazerCount"), lazer},
         {QStringLiteral("malodyCount"), malody},
         {QStringLiteral("stepmaniaCount"), stepmania},
         {QStringLiteral("quaverCount"), quaver},
@@ -2281,8 +2345,8 @@ QVariantMap LibraryModel::exportPlaylistToOsuCollectionDb(const QString& collect
                        {QStringLiteral("replacedExisting"), exported->replacedExisting}};
 }
 
-bool LibraryModel::matchesFilter(const Entry& entry) const {
-    if (!m_parsedQuery || m_parsedQuery->isEmpty()) {
+bool LibraryModel::matchesParsedQuery(const Entry& entry, const library::SmartQuery& query) {
+    if (query.isEmpty()) {
         return true;
     }
     const std::string searchKeyUtf8 = toUtf8(entry.searchKey);
@@ -2291,14 +2355,14 @@ bool LibraryModel::matchesFilter(const Entry& entry) const {
     const std::string albumUtf8 = toUtf8(entry.album.toLower());
     const std::string mapperUtf8 = toUtf8(entry.mapper.toLower());
     const std::string pathUtf8 =
-        (!m_parsedQuery->pathTerms.empty() || !m_parsedQuery->excludedPathTerms.empty())
+        (!query.pathTerms.empty() || !query.excludedPathTerms.empty())
             ? toUtf8(QDir::fromNativeSeparators(entry.path).toLower())
             : std::string{};
     const std::string sourceUtf8 = toUtf8(entry.source.toLower());
     const int dot = entry.path.lastIndexOf(QLatin1Char('.'));
     const std::string extUtf8 = dot >= 0 ? toUtf8(entry.path.mid(dot + 1).toLower()) : std::string{};
     const std::string tagsUtf8 =
-        (!m_parsedQuery->tagTerms.empty() || !m_parsedQuery->excludedTagTerms.empty())
+        (!query.tagTerms.empty() || !query.excludedTagTerms.empty())
             ? UserLibrary::trackTagsJoinedLower(entry.path)
             : std::string{};
 
@@ -2321,7 +2385,7 @@ bool LibraryModel::matchesFilter(const Entry& entry) const {
     view.bpm = entry.bpm;
     view.starRating = entry.starRating;
     view.duration = entry.duration;
-    if (m_parsedQuery->addedAgeRange || m_parsedQuery->excludedAddedAgeRange) {
+    if (query.addedAgeRange || query.excludedAddedAgeRange) {
         if (entry.addedAt > 0) {
             const std::int64_t nowSec = QDateTime::currentSecsSinceEpoch();
             view.addedAgeSeconds = static_cast<double>(std::max<std::int64_t>(0, nowSec - entry.addedAt));
@@ -2330,17 +2394,24 @@ bool LibraryModel::matchesFilter(const Entry& entry) const {
         }
     }
     view.fileSize = entry.fileSize;
-    view.rating = m_parsedQuery->ratingRange ? UserLibrary::trackRatingValue(entry.path) : 0;
-    view.playCount = m_parsedQuery->playCountRange ? UserLibrary::trackPlayCountValue(entry.path) : 0;
-    view.lossless = m_parsedQuery->losslessFilter ? isLosslessPath(entry.path) : false;
-    view.loved = m_parsedQuery->lovedFilter ? UserLibrary::pathIsLoved(entry.path) : false;
+    view.rating = query.ratingRange ? UserLibrary::trackRatingValue(entry.path) : 0;
+    view.playCount = query.playCountRange ? UserLibrary::trackPlayCountValue(entry.path) : 0;
+    view.lossless = query.losslessFilter ? isLosslessPath(entry.path) : false;
+    view.loved = query.lovedFilter ? UserLibrary::pathIsLoved(entry.path) : false;
     view.hasVideo = entry.hasVideo;
     view.hasStoryboard = !entry.storyboardPath.isEmpty();
     view.isDuplicate = entry.isDuplicate;
     view.hasArtwork = !entry.artwork.isEmpty();
     view.hasRates = entry.speedVersions > 0;
     view.isCue = entry.cueStart > 0.0 || entry.cueEnd > 0.0;
-    return m_parsedQuery->matches(view);
+    return query.matches(view);
+}
+
+bool LibraryModel::matchesFilter(const Entry& entry) const {
+    if (!m_parsedQuery || m_parsedQuery->isEmpty()) {
+        return true;
+    }
+    return matchesParsedQuery(entry, *m_parsedQuery);
 }
 
 QString LibraryModel::groupKey(const Entry& entry, const QString& kind) {
@@ -2533,7 +2604,7 @@ void LibraryModel::refilter() {
         if (mostPlayedOnly && UserLibrary::trackPlayCount(entry.path) <= 0) {
             continue;
         }
-        if (applyQuick && !matchesQuickFilter(entry, m_quickFilter)) {
+        if (applyQuick && !matchesQuickFilter(entry, m_quickFilter, m_quickDirPrefix, m_parsedQuickQuery.get())) {
             continue;
         }
         if (osuColOnly && !osuCollectionTracks.contains(normalizeTrackKey(entry.path))) {

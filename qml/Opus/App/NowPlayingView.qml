@@ -551,6 +551,7 @@ Item {
         property real squarePrevDrum: 0.0
         property real squarePrevMid: 0.0
         property real squareWaveTime: 0.0
+        property real squareBreathPhase: 0.0
         property real squareMidEnergy: 0.0
         property real squareHighEnergy: 0.0
 
@@ -626,22 +627,33 @@ Item {
                     const pureKickFlux = (kickE >= midMelE * 0.85 && kickFlux >= midFlux * 0.90) ? kickFlux : 0.0;
 
                     const intensity = Math.max(0.0, AppSettings.orbBeatIntensity);
-                    stage.squareBeatKick = Math.min(1.0, env * ampAdj * intensity);
-                    // Crisp beat attack with graceful release so Rounded Square / Vinyl / Prism
-                    // always pulse cleanly on every beat with authentic osu!lazer responsiveness.
-                    const rawPulse = Math.min(1.0, stage.squareBeatKick * 0.84 + overlay.bassEnergy * 0.34 * Math.min(1.3, intensity));
-                    const k = rawPulse > stage.squareBeatPulse
-                        ? (1.0 - Math.exp(-dtMs * 0.032))
-                        : (1.0 - Math.exp(-dtMs * 0.009));
-                    stage.squareBeatPulse += (rawPulse - stage.squareBeatPulse) * k;
+                    if (!AppSettings.orbBeatSync) {
+                        // Serene 4.6-second organic breathing pulse for ballads & ambient tracks.
+                        stage.squareBreathPhase = (stage.squareBreathPhase + dtMs * 0.001 * (2.0 * Math.PI / 4.6)) % (2.0 * Math.PI);
+                        const breathWave = 0.5 - 0.5 * Math.cos(stage.squareBreathPhase);
+                        const targetBreath = Math.min(0.85, (0.14 + breathWave * 0.36 + rmsAvg * 0.24) * Math.max(0.35, Math.min(1.3, intensity)));
+                        const kb = 1.0 - Math.exp(-dtMs / 180.0);
+                        stage.squareBeatKick += (targetBreath - stage.squareBeatKick) * kb;
+                        stage.squareBeatPulse += (targetBreath - stage.squareBeatPulse) * kb;
+                        stage.squareImpact += (0.0 - stage.squareImpact) * kb;
+                    } else {
+                        stage.squareBeatKick = Math.min(1.0, env * ampAdj * intensity);
+                        // Crisp beat attack with graceful release so Rounded Square / Vinyl / Prism
+                        // always pulse cleanly on every beat with authentic osu!lazer responsiveness.
+                        const rawPulse = Math.min(1.0, stage.squareBeatKick * 0.84 + overlay.bassEnergy * 0.34 * Math.min(1.3, intensity));
+                        const k = rawPulse > stage.squareBeatPulse
+                            ? (1.0 - Math.exp(-dtMs * 0.032))
+                            : (1.0 - Math.exp(-dtMs * 0.009));
+                        stage.squareBeatPulse += (rawPulse - stage.squareBeatPulse) * k;
 
-                    const climaxLift = Math.min(1.0, Math.max(0.0, (rmsAvg - 0.36) * 1.45)
-                        + (PlaybackController.kiaiActive ? 0.34 : 0.0));
-                    const rawImpact = Math.min(1.0, (pureKickFlux * 3.2 + climaxLift * stage.squareBeatKick * 0.52) * intensity);
-                    const ki = rawImpact > stage.squareImpact
-                        ? (1.0 - Math.exp(-dtMs * 0.048))
-                        : (1.0 - Math.exp(-dtMs * 0.0085));
-                    stage.squareImpact += (rawImpact - stage.squareImpact) * ki;
+                        const climaxLift = Math.min(1.0, Math.max(0.0, (rmsAvg - 0.36) * 1.45)
+                            + (PlaybackController.kiaiActive ? 0.34 : 0.0));
+                        const rawImpact = Math.min(1.0, (pureKickFlux * 3.2 + climaxLift * stage.squareBeatKick * 0.52) * intensity);
+                        const ki = rawImpact > stage.squareImpact
+                            ? (1.0 - Math.exp(-dtMs * 0.048))
+                            : (1.0 - Math.exp(-dtMs * 0.0085));
+                        stage.squareImpact += (rawImpact - stage.squareImpact) * ki;
+                    }
 
                     // Smooth mid/high band envelopes & wave clock for the Rounded Square filament border.
                     let rawMid = 0.0;
@@ -1844,6 +1856,7 @@ Item {
                             stageMode: false
                             spectrumScale: AppSettings.orbSpectrumScale
                             beatIntensity: AppSettings.orbBeatIntensity
+                            beatSync: AppSettings.orbBeatSync
                             rotationSpeed: 1.0
                             outerRotationSpeed: AppSettings.orbOuterRingSpeed
                             outerRotationDirection: AppSettings.orbOuterRingDirection
@@ -4116,6 +4129,57 @@ Item {
                         }
                     }
 
+                    // Pulse Mode: BPM Beat Sync vs Calm Breathing Orb (ideal for ballads / ambient)
+                    Column {
+                        width: parent.width
+                        spacing: Theme.spacing.s4
+
+                        Label {
+                            text: qsTr("Pulse Mode")
+                            textStyle: Theme.typography.caption
+                            color: Theme.darkPalette.labelPrimary
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Repeater {
+                                model: [
+                                    { sync: true, label: qsTr("BPM Beat") },
+                                    { sync: false, label: qsTr("Breathing") }
+                                ]
+                                delegate: Rectangle {
+                                    id: pulseModePill
+                                    required property var modelData
+                                    readonly property bool active: AppSettings.orbBeatSync === pulseModePill.modelData.sync
+                                    width: Math.floor((visualMenuCol.width - Theme.spacing.s4) / 2)
+                                    height: 28
+                                    radius: Theme.radius.r8
+                                    color: active
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                                        : pulseModeArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                                    border.width: active ? 1 : 0
+                                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.50)
+
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: pulseModePill.modelData.label
+                                        textStyle: pulseModePill.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                        color: pulseModePill.active ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                    }
+                                    MouseArea {
+                                        id: pulseModeArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: AppSettings.orbBeatSync = pulseModePill.modelData.sync
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Beat Punch / Intensity slider (0% .. 160%)
                     Column {
                         width: parent.width
@@ -5988,6 +6052,7 @@ Item {
                 stageMode: true
                 spectrumScale: AppSettings.orbSpectrumScale
                 beatIntensity: AppSettings.orbBeatIntensity
+                beatSync: AppSettings.orbBeatSync
                 rotationSpeed: 1.0
                 outerRotationSpeed: AppSettings.orbOuterRingSpeed
                 outerRotationDirection: AppSettings.orbOuterRingDirection
