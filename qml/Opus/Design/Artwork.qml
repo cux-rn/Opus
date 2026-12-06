@@ -26,14 +26,16 @@ Item {
     }
     readonly property bool isProviderUrl: art.resolvedUrl.startsWith("image://cover/")
     readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
-    readonly property int physWidth: Math.max(1, Math.ceil(art.width * art.dpr))
-    readonly property int physHeight: Math.max(1, Math.ceil(art.height * art.dpr))
+    readonly property real layoutW: art.width > 1 ? art.width : art.implicitWidth
+    readonly property real layoutH: art.height > 1 ? art.height : art.implicitHeight
+    readonly property int physWidth: Math.max(1, Math.ceil(art.layoutW * art.dpr))
+    readonly property int physHeight: Math.max(1, Math.ceil(art.layoutH * art.dpr))
     readonly property int decodeWidth: art.isProviderUrl
-        ? Math.ceil(art.width)
-        : (art.width >= 96 ? Math.max(art.physWidth, 1200) : art.physWidth)
+        ? Math.ceil(art.layoutW)
+        : (art.layoutW >= 96 ? Math.max(art.physWidth, 1200) : art.physWidth)
     readonly property int decodeHeight: art.isProviderUrl
-        ? Math.ceil(art.height)
-        : (art.height >= 96 ? Math.max(art.physHeight, 1200) : art.physHeight)
+        ? Math.ceil(art.layoutH)
+        : (art.layoutH >= 96 ? Math.max(art.physHeight, 1200) : art.physHeight)
 
     property bool activeIsA: true
     property string committedUrl: ""
@@ -41,9 +43,10 @@ Item {
     readonly property bool loaded: art.crossfade ? art.hasReadyBuffer : (imgA.status === Image.Ready)
     // Covers from "image://cover/" arrive pre-rounded; remote HTTP/HTTPS or raw file URLs need
     // a GPU rounded/circular mask (e.g. Beat Orb circle, Now Playing rounded square, PlayerBar).
-    readonly property bool needsClientMask: art.radius > 0.5 && (
-        (imgA.opacity > 0.01 && imgA.source.toString() !== "" && !imgA.source.toString().startsWith("image://cover/"))
-        || (imgB.opacity > 0.01 && imgB.source.toString() !== "" && !imgB.source.toString().startsWith("image://cover/")))
+    // Pre-arm based on URL (not image opacity) so MultiEffect & FBO are ready BEFORE the image
+    // finishes loading, avoiding invisible-FBO stalls on BeatOrb / NowPlayingView.
+    readonly property bool needsClientMask: art.radius > 0.5 && art.resolvedUrl !== "" && !art.isProviderUrl
+    readonly property bool maskReady: art.needsClientMask && clientMaskLoader.status === Loader.Ready
 
     implicitWidth: 36
     implicitHeight: 36
@@ -295,11 +298,11 @@ Item {
     Item {
         id: artImages
         anchors.fill: parent
-        visible: !art.needsClientMask
-        layer.enabled: art.needsClientMask
+        visible: !art.maskReady
+        layer.enabled: art.maskReady
         layer.smooth: true
         layer.mipmap: true
-        layer.textureSize: art.needsClientMask ? Qt.size(art.physWidth, art.physHeight) : Qt.size(0, 0)
+        layer.textureSize: art.maskReady ? Qt.size(art.physWidth, art.physHeight) : Qt.size(0, 0)
 
         Image {
             id: imgA

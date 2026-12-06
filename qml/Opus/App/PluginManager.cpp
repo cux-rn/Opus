@@ -465,8 +465,13 @@ void PluginManager::attachHost(PlaybackController* playback, LibraryModel* libra
             const QString path = m_playback->currentPath();
             if (!path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
                 !path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
-                if (!m_onlineTrackResolving) {
+                const bool isActiveCloudLocal =
+                    !m_playingCloudQueueLocalPath.isEmpty() &&
+                    QDir::fromNativeSeparators(path).compare(
+                        QDir::fromNativeSeparators(m_playingCloudQueueLocalPath), Qt::CaseInsensitive) == 0;
+                if (!m_onlineTrackResolving && !isActiveCloudLocal) {
                     const bool hadQueue = !m_onlineQueue.isEmpty();
+                    m_playingCloudQueueLocalPath.clear();
                     m_onlineQueue.clear();
                     m_onlineQueueIndex = -1;
                     m_playback->setOnlineQueueActive(false);
@@ -1267,6 +1272,13 @@ void PluginManager::searchOnlineTracks(const QString& keyword) {
                 const QString customSrc = m.value(QStringLiteral("source")).toString().trimmed();
                 m.insert(QStringLiteral("pluginId"), pluginId);
                 m.insert(QStringLiteral("source"), customSrc.isEmpty() ? pluginName : customSrc);
+                const QString localMatch = findLocalLibraryTrackPath(
+                    m.value(QStringLiteral("title")).toString(),
+                    m.value(QStringLiteral("artist")).toString(),
+                    m.value(QStringLiteral("duration"), 0.0).toDouble());
+                if (!localMatch.isEmpty()) {
+                    m.insert(QStringLiteral("localPath"), localMatch);
+                }
                 m_onlineTrackResults.append(m);
                 added = true;
             }
@@ -1312,6 +1324,31 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
     const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
 
     const double directBpm = track.value(QStringLiteral("bpm"), 0.0).toDouble();
+
+    // Local-first playback: if the user already has this song in their local Opus library (e.g.
+    // pre-downloaded via NetEase/QQ desktop client or Opus Downloads), play the local lossless file
+    // immediately with 0 ms network latency while keeping the cloud playlist queue & cloud actions live.
+    QString localPath = track.value(QStringLiteral("localPath")).toString().trimmed();
+    if (localPath.isEmpty() || !QFileInfo::exists(localPath)) {
+        localPath = findLocalLibraryTrackPath(title, artist, durationSec);
+    }
+    if (!localPath.isEmpty() && QFileInfo::exists(localPath)) {
+        ++m_onlineResolveGen;
+        if (m_onlineResolveCancel) {
+            m_onlineResolveCancel->store(true, std::memory_order_release);
+        }
+        m_playingCloudQueueLocalPath = localPath;
+        m_activeOnlineTrack = track;
+        emit activeOnlineTrackChanged();
+        m_onlineTrackResolving = false;
+        m_onlineTracksError.clear();
+        m_onlineAutoSkipStreak = 0;
+        emit onlineTracksChanged();
+        playback->setOnlineQueueActive(!m_onlineQueue.isEmpty());
+        playback->playLocalTrackInCloudQueue(m_library.data(), localPath);
+        return;
+    }
+    m_playingCloudQueueLocalPath.clear();
 
     auto startStream = [this, track](PlaybackController* pb, LyricsModel* lm, const QString& url,
                                      const QString& t, const QString& a, const QString& alb,
@@ -1920,6 +1957,17 @@ QString PluginManager::findDownloadedTrackPath(const QString& title, const QStri
     return findExistingDownloadedFile(title, artist);
 }
 
+QString PluginManager::findLocalLibraryTrackPath(const QString& title, const QString& artist,
+                                                 double durationSec) const {
+    if (m_library) {
+        const QString libMatch = m_library->matchTrackHint(title, artist, durationSec, false);
+        if (!libMatch.isEmpty() && QFileInfo::exists(libMatch)) {
+            return libMatch;
+        }
+    }
+    return findExistingDownloadedFile(title, artist);
+}
+
 bool PluginManager::isOnlineTrackDownloaded(const QString& title, const QString& artist) const {
     return !findExistingDownloadedFile(title, artist).isEmpty();
 }
@@ -2514,7 +2562,20 @@ void PluginManager::openAccountPlaylist(const QVariantMap& playlist) {
                         return;
                     }
                     self->m_accountPlaylistTracksLoading = false;
-                    self->m_accountPlaylistTracks = tracks;
+                    QVariantList enriched;
+                    enriched.reserve(tracks.size());
+                    for (const QVariant& tv : tracks) {
+                        QVariantMap tm = tv.toMap();
+                        const QString localMatch = self->findLocalLibraryTrackPath(
+                            tm.value(QStringLiteral("title")).toString(),
+                            tm.value(QStringLiteral("artist")).toString(),
+                            tm.value(QStringLiteral("duration"), 0.0).toDouble());
+                        if (!localMatch.isEmpty()) {
+                            tm.insert(QStringLiteral("localPath"), localMatch);
+                        }
+                        enriched.append(tm);
+                    }
+                    self->m_accountPlaylistTracks = std::move(enriched);
                     if (tracks.isEmpty() && !err.isEmpty()) {
                         self->m_accountPlaylistsError = err;
                         emit self->accountPlaylistsChanged();

@@ -3919,8 +3919,8 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
     const QString proxy = proxyUrl.trimmed();
     m_streamHttpProxyUrl = proxy;
 
-    // Immediately commit the new online track's metadata (title, artist, cover) to UI state so
-    // artwork and labels stay 100% in lockstep while FFmpeg opens the remote stream.
+    // Immediately commit the new online track's metadata (title, artist, cover, BPM/beat grid)
+    // to UI state so artwork, labels, and Beat Orb stay 100% in lockstep while FFmpeg opens.
     m_state.generation = generation;
     m_state.index = 0;
     m_state.position = 0.0;
@@ -3930,6 +3930,7 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
     m_trackWaveform.clear();
     clearLoop();
     updateCoverAccentAsync();
+    updateKiaiIntervalsAsync(/*emitCompanionTrackChanged=*/false);
     updateTrackWaveformAsync();
     emit trackWaveformChanged();
     emit trackChanged();
@@ -3940,6 +3941,63 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
         m_engine,
         [e = m_engine, items = std::move(items), generation, proxy]() mutable {
             e->setHttpProxyUrl(proxy);
+            e->playQueue(std::move(items), 0, generation);
+        },
+        Qt::QueuedConnection);
+}
+
+void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const QString& localPath) {
+    const QString cleaned = localPath.trimmed();
+    if (cleaned.isEmpty()) {
+        return;
+    }
+    const QString normTarget = QDir::fromNativeSeparators(cleaned).toCaseFolded();
+
+    m_queue.clear();
+    std::vector<PlaybackEngine::QueueItem> items;
+    double initialDuration = 0.0;
+
+    if (library != nullptr) {
+        const auto& all = library->entries();
+        for (const LibraryModel::Entry& e : all) {
+            if (QDir::fromNativeSeparators(e.path).toCaseFolded() == normTarget) {
+                m_queue.push_back({e.path, e.title, e.artist, LibraryModel::artworkUrl(e), e.artwork,
+                                   e.embeddedArtwork, e.cueStart, e.cueEnd, e.videoPath, e.videoOffsetMs,
+                                   e.storyboardPath, e.duration, e.previewTimeMs, e.bpm, e.album});
+                items.push_back({e.path, e.cueStart, e.cueEnd, e.album, e.bpm, e.duration});
+                initialDuration = std::max(0.0, e.duration);
+                break;
+            }
+        }
+    }
+    if (m_queue.empty()) {
+        const QFileInfo fi(cleaned);
+        m_queue.push_back({cleaned, fi.completeBaseName(), QString(), QUrl(), QString(), false, 0.0, -1.0,
+                           {}, 0, {}, 0.0, -1, 0.0, QString()});
+        items.push_back({cleaned, 0.0, -1.0});
+    }
+
+    const int generation = ++m_generation;
+    m_pendingLocalSteps.store(0, std::memory_order_release);
+    m_state.generation = generation;
+    m_state.index = 0;
+    m_state.position = 0.0;
+    m_state.duration = initialDuration;
+    m_state.error.clear();
+    m_state.liveStreamTitle.clear();
+    m_trackWaveform.clear();
+    clearLoop();
+    updateCoverAccentAsync();
+    updateKiaiIntervalsAsync(/*emitCompanionTrackChanged=*/false);
+    updateTrackWaveformAsync();
+    emit trackWaveformChanged();
+    emit trackChanged();
+    emit stateChanged();
+    emit upNextChanged();
+
+    QMetaObject::invokeMethod(
+        m_engine,
+        [e = m_engine, items = std::move(items), generation]() mutable {
             e->playQueue(std::move(items), 0, generation);
         },
         Qt::QueuedConnection);

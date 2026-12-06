@@ -546,6 +546,9 @@ public:
                                      const QString& coverUrl = {}, double durationSec = 0.0,
                                      const QString& proxyUrl = {}, double hintBpm = 0.0,
                                      const QString& album = {});
+    /// Plays a matched local library/downloaded file while keeping an active cloud playlist queue
+    /// (Next/Prev and end-of-track advance continue through PluginManager's cloud queue).
+    void playLocalTrackInCloudQueue(LibraryModel* library, const QString& localPath);
     /// Marks whether an external online playlist/search queue owns Next/Previous navigation.
     void setOnlineQueueActive(bool active) { m_onlineQueueActive = active; }
     [[nodiscard]] int latestGeneration() const noexcept {

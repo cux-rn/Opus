@@ -1039,7 +1039,7 @@ Item {
                     id: onlineCloudLikePill
                     readonly property string activePluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
                     readonly property string activeTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
-                    readonly property bool supported: onlineDownloadPill.isOnlineStream
+                    readonly property bool supported: PlaybackController.hasTrack
                         && activePluginId !== "" && activeTrackId !== ""
                         && PluginManager.pluginSupportsCloudLike(activePluginId)
                     readonly property bool liked: supported
@@ -1090,7 +1090,7 @@ Item {
                     id: onlineCloudCollectPill
                     readonly property string activePluginId: String(PluginManager.activeOnlineTrack.pluginId ?? "")
                     readonly property string activeTrackId: String(PluginManager.activeOnlineTrack.id ?? "")
-                    visible: onlineDownloadPill.isOnlineStream
+                    visible: PlaybackController.hasTrack
                         && activePluginId !== "" && activeTrackId !== ""
                         && PluginManager.pluginSupportsCloudPlaylistEdit(activePluginId)
                     anchors.verticalCenter: parent.verticalCenter

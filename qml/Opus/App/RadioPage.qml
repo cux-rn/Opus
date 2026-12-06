@@ -1615,7 +1615,9 @@ Item {
                             required property var modelData
                             required property int index
                             readonly property string rowUrl: String(onlineRow.modelData.streamUrl ?? "")
+                            readonly property string rowLocalPath: String(onlineRow.modelData.localPath ?? "")
                             readonly property bool playing: (rowUrl !== "" && PlaybackController.currentPath === rowUrl)
+                                || (rowLocalPath !== "" && PlaybackController.currentPath === rowLocalPath)
                                 || (PlaybackController.hasTrack
                                     && (PlaybackController.currentPath.startsWith("http://") || PlaybackController.currentPath.startsWith("https://"))
                                     && PlaybackController.title === String(onlineRow.modelData.title ?? "")
@@ -1623,6 +1625,7 @@ Item {
                             readonly property bool downloaded: PluginManager.downloadedCatalogVersion >= 0
                                 && PluginManager.isOnlineTrackDownloaded(
                                     String(onlineRow.modelData.title ?? ""), String(onlineRow.modelData.artist ?? ""))
+                            readonly property bool hasLocalFile: rowLocalPath !== "" || downloaded
                             readonly property string rowPluginId: String(onlineRow.modelData.pluginId ?? "")
                             readonly property string rowTrackId: String(onlineRow.modelData.id ?? "")
                             readonly property bool canCloudLike: rowPluginId !== "" && rowTrackId !== ""
@@ -1692,6 +1695,8 @@ Item {
                                         const src = String(onlineRow.modelData.source ?? "");
                                         if (src !== "")
                                             parts.push(src);
+                                        if (onlineRow.hasLocalFile)
+                                            parts.push(qsTr("Local"));
                                         const badge = String(onlineRow.modelData.badge ?? "");
                                         if (badge !== "")
                                             parts.push(badge);
@@ -1743,13 +1748,13 @@ Item {
                                     height: 34
                                     iconSize: 16
                                     iconName: "download"
-                                    iconColor: onlineRow.downloaded ? Theme.color.accent : Theme.color.labelSecondary
-                                    enabled: onlineRow.downloaded || !PluginManager.onlineDownloading
-                                    accessibleName: onlineRow.downloaded ? qsTr("Open Folder") : qsTr("Download")
+                                    iconColor: onlineRow.hasLocalFile ? Theme.color.accent : Theme.color.labelSecondary
+                                    enabled: onlineRow.hasLocalFile || !PluginManager.onlineDownloading
+                                    accessibleName: onlineRow.hasLocalFile ? qsTr("Already in Local Library") : qsTr("Download")
                                     onClicked: {
                                         if (onlineRow.downloaded) {
                                             PluginManager.openDownloadsDirectory();
-                                        } else {
+                                        } else if (!onlineRow.hasLocalFile) {
                                             PluginManager.downloadOnlineTrack(
                                                 onlineRow.modelData, AppSettings.networkProxyUrl);
                                         }
@@ -1996,7 +2001,9 @@ Item {
                                 required property var modelData
                                 required property int index
                                 readonly property string rowUrl: String(plTrackRow.modelData.streamUrl ?? "")
+                                readonly property string rowLocalPath: String(plTrackRow.modelData.localPath ?? "")
                                 readonly property bool playing: (rowUrl !== "" && PlaybackController.currentPath === rowUrl)
+                                    || (rowLocalPath !== "" && PlaybackController.currentPath === rowLocalPath)
                                     || (PlaybackController.hasTrack
                                         && (PlaybackController.currentPath.startsWith("http://") || PlaybackController.currentPath.startsWith("https://"))
                                         && PlaybackController.title === String(plTrackRow.modelData.title ?? "")
@@ -2004,6 +2011,7 @@ Item {
                                 readonly property bool downloaded: PluginManager.downloadedCatalogVersion >= 0
                                     && PluginManager.isOnlineTrackDownloaded(
                                         String(plTrackRow.modelData.title ?? ""), String(plTrackRow.modelData.artist ?? ""))
+                                readonly property bool hasLocalFile: rowLocalPath !== "" || downloaded
                                 readonly property string rowPluginId: String(plTrackRow.modelData.pluginId ?? "")
                                 readonly property string rowTrackId: String(plTrackRow.modelData.id ?? "")
                                 readonly property bool canCloudLike: rowPluginId !== "" && rowTrackId !== ""
@@ -2069,6 +2077,8 @@ Item {
                                             const al = String(plTrackRow.modelData.album ?? "");
                                             if (al !== "")
                                                 parts.push(al);
+                                            if (plTrackRow.hasLocalFile)
+                                                parts.push(qsTr("Local"));
                                             const badge = String(plTrackRow.modelData.badge ?? "");
                                             if (badge !== "")
                                                 parts.push(badge);
@@ -2133,13 +2143,13 @@ Item {
                                         height: 32
                                         iconSize: 15
                                         iconName: "download"
-                                        iconColor: plTrackRow.downloaded ? Theme.color.accent : Theme.color.labelSecondary
-                                        enabled: plTrackRow.downloaded || !PluginManager.onlineDownloading
-                                        accessibleName: plTrackRow.downloaded ? qsTr("Open Folder") : qsTr("Download")
+                                        iconColor: plTrackRow.hasLocalFile ? Theme.color.accent : Theme.color.labelSecondary
+                                        enabled: plTrackRow.hasLocalFile || !PluginManager.onlineDownloading
+                                        accessibleName: plTrackRow.hasLocalFile ? qsTr("Already in Local Library") : qsTr("Download")
                                         onClicked: {
                                             if (plTrackRow.downloaded) {
                                                 PluginManager.openDownloadsDirectory();
-                                            } else {
+                                            } else if (!plTrackRow.hasLocalFile) {
                                                 PluginManager.downloadOnlineTrack(
                                                     plTrackRow.modelData, AppSettings.networkProxyUrl);
                                             }

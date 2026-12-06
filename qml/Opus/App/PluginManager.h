@@ -250,6 +250,11 @@ public:
     /// Returns the existing downloaded local file path in `Music/Opus Downloads/` if already saved, or "".
     Q_INVOKABLE [[nodiscard]] QString findDownloadedTrackPath(const QString& title,
                                                               const QString& artist) const;
+    /// Searches the entire scanned local library (plus `Music/Opus Downloads/`) for an already-present
+    /// local file matching `(title, artist, durationSec)`, preferring lossless copies.
+    Q_INVOKABLE [[nodiscard]] QString findLocalLibraryTrackPath(const QString& title,
+                                                                const QString& artist,
+                                                                double durationSec = 0.0) const;
     /// True if a matching audio file for `(title, artist)` already exists in `Music/Opus Downloads/`.
     Q_INVOKABLE [[nodiscard]] bool isOnlineTrackDownloaded(const QString& title,
                                                            const QString& artist) const;
@@ -377,6 +382,7 @@ private:
     int m_onlineQueueIndex = -1;
     QPointer<LyricsModel> m_onlineQueueLyrics;
     QString m_onlineQueueProxy;
+    QString m_playingCloudQueueLocalPath;
     std::shared_ptr<std::atomic_bool> m_onlineResolveCancel;
     int m_onlineAutoSkipStreak = 0;
     QThreadPool m_resolvePool;
