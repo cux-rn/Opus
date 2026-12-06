@@ -55,7 +55,7 @@ Item {
         : Math.max(28, Math.min(48, Math.round(view.width * 0.048)))
     readonly property int lyricSize: Math.max(14, Math.min(68, Math.round(baseLyricSize * Math.max(0.75, Math.min(1.50, fontScale)))))
     readonly property int subSize: Math.round(lyricSize * (compactStyle ? 0.72 : 0.55))
-    readonly property real maxLineWidth: Math.max(240, Math.min(view.width - 2 * Theme.spacing.s32, lyricSize * 18))
+    readonly property real maxLineWidth: Math.max(120, Math.min(view.width - Theme.spacing.s48, lyricSize * 18))
 
     signal seekRequested(real seconds)
     /// Right-clicking a synced lyric line aligns the entire lyric track so that line hits `now`.
@@ -300,9 +300,9 @@ Item {
                     return Math.max(0.0, Math.min(1.0, (view.position - lineItem.startSeconds) / span));
                 }
 
-                x: view.centeredStyle ? Math.max(Theme.spacing.s16, Math.round((view.width - width) / 2)) : Theme.spacing.s24
+                x: view.centeredStyle ? Math.max(Theme.spacing.s16, Math.round((view.width - width) / 2)) : Theme.spacing.s16
                 y: ySpring.value
-                width: view.maxLineWidth + Theme.spacing.s16
+                width: Math.max(120, Math.min(view.width - 2 * Theme.spacing.s16, view.maxLineWidth + Theme.spacing.s16))
                 height: lineItem.isInterlude ? (lineItem.isActive ? 40 : 0) : textColumn.implicitHeight
                 visible: (y + height >= -120 && y <= view.height + 120) && (!lineItem.isInterlude || lineItem.isActive || opacity > 0.01)
                 transformOrigin: view.centeredStyle ? Item.Center : Item.Left
@@ -434,7 +434,7 @@ Item {
                         font.weight: Font.Medium
                         font.letterSpacing: 0.25
                         lineHeight: 1.25
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         color: Theme.darkPalette.labelSecondary
                         opacity: lineItem.isActive ? 0.92 : 0.72
@@ -455,13 +455,14 @@ Item {
                                 required property var modelData
                                 readonly property string segText: String(rubyUnit.modelData.text ?? "")
                                 readonly property string segRomaji: String(rubyUnit.modelData.romaji ?? "")
-                                width: Math.max(rubyReading.implicitWidth, rubyBase.implicitWidth)
+                                width: Math.min(textColumn.width, Math.max(rubyReading.implicitWidth, rubyBase.implicitWidth))
                                 spacing: 1
 
                                 Text {
                                     id: rubyReading
                                     width: parent.width
                                     horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
                                     text: rubyUnit.segRomaji !== "" ? rubyUnit.segRomaji : " "
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Math.max(10, Math.round(view.subSize * 0.72))
@@ -476,6 +477,7 @@ Item {
                                     id: rubyBase
                                     width: parent.width
                                     horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
                                     text: rubyUnit.segText
                                     font.family: lineItem.textFont !== "" ? lineItem.textFont : Fonts.familyFor(lineItem.text)
                                     font.pixelSize: view.lyricSize
@@ -509,8 +511,9 @@ Item {
                                     return 1.0;
                                 }
                                 readonly property bool longNote: (endS - startS) >= 1.0
+                                readonly property bool oversizedToken: wordMeasure.implicitWidth > textColumn.width && textColumn.width > 0
 
-                                width: wordBase.implicitWidth
+                                width: oversizedToken ? textColumn.width : wordMeasure.implicitWidth
                                 height: wordBase.implicitHeight
                                 transformOrigin: Item.Bottom
                                 scale: longNote && progress > 0.0 && progress < 1.0 && !Motion.reduceMotion
@@ -520,8 +523,23 @@ Item {
                                         ? -(view.lyricSize * 0.04) * Math.min(1.0, wordItem.progress * 4.0) : 0
                                 }
 
+                                // Hidden single-line metrics probe so normal words stay exact width while
+                                // oversized whole-phrase karaoke tokens wrap safely within textColumn.width.
+                                Text {
+                                    id: wordMeasure
+                                    visible: false
+                                    text: wordItem.modelData.text
+                                    font.family: lineItem.textFont !== "" ? lineItem.textFont : Fonts.familyFor(lineItem.text)
+                                    font.pixelSize: view.lyricSize
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: -0.5
+                                    textFormat: Text.PlainText
+                                }
+
                                 Text {
                                     id: wordBase
+                                    width: wordItem.width
+                                    wrapMode: wordItem.oversizedToken ? Text.Wrap : Text.NoWrap
                                     text: wordItem.modelData.text
                                     font.family: lineItem.textFont !== "" ? lineItem.textFont : Fonts.familyFor(lineItem.text)
                                     font.pixelSize: view.lyricSize
@@ -535,10 +553,12 @@ Item {
 
                                 Item {
                                     clip: true
-                                    width: wordBase.implicitWidth * wordItem.progress
+                                    width: wordItem.width * wordItem.progress
                                     height: wordBase.implicitHeight
 
                                     Text {
+                                        width: wordItem.width
+                                        wrapMode: wordItem.oversizedToken ? Text.Wrap : Text.NoWrap
                                         text: wordItem.modelData.text
                                         font.family: lineItem.textFont !== "" ? lineItem.textFont : Fonts.familyFor(lineItem.text)
                                         font.pixelSize: view.lyricSize
@@ -563,7 +583,7 @@ Item {
                         font.weight: Font.Bold
                         font.letterSpacing: -0.5
                         lineHeight: 1.25
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         color: Theme.darkPalette.labelPrimary
                     }
@@ -577,7 +597,7 @@ Item {
                         font.pixelSize: view.subSize
                         font.weight: Font.Medium
                         lineHeight: 1.3
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         color: Theme.darkPalette.labelPrimary
                         opacity: 0.65
@@ -637,9 +657,9 @@ Item {
 
         Column {
             id: unsyncedColumn
-            x: Theme.spacing.s32
+            x: Theme.spacing.s24
             y: Theme.spacing.s40
-            width: view.maxLineWidth
+            width: Math.max(120, Math.min(view.width - 2 * Theme.spacing.s24, view.maxLineWidth))
             spacing: Theme.spacing.s16
 
             Repeater {
@@ -655,7 +675,7 @@ Item {
                     font.pixelSize: Math.max(22, Math.round(view.lyricSize * 0.72))
                     font.weight: Font.DemiBold
                     lineHeight: 1.35
-                    wrapMode: Text.WordWrap
+                    wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     color: Theme.darkPalette.labelPrimary
                     opacity: 0.85

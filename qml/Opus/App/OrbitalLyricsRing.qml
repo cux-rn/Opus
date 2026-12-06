@@ -573,6 +573,8 @@ Item {
                     text: rc.primaryStr
                     font.family: rc.primaryFnt !== "" ? rc.primaryFnt : Theme.fontFamily
                     font.pixelSize: rc.pxSize
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 22
                     font.weight: Font.Bold
                     font.letterSpacing: 1.5
                     color: "#FFFFFF"
@@ -596,6 +598,8 @@ Item {
                 text: rc.transStr
                 font.family: rc.transFnt !== "" ? rc.transFnt : Theme.fontFamily
                 font.pixelSize: rc.subPxSize
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 16
                 font.weight: Font.Medium
                 font.letterSpacing: 1.0
                 color: Qt.rgba(1, 1, 1, 0.78)

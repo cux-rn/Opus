@@ -136,8 +136,9 @@ Window {
         ? Qt.lighter(PlaybackController.coverAccent, 1.18) : Theme.darkPalette.accent
     readonly property bool controlsShown: !AppSettings.desktopLyricsLocked && hoverHandler.hovered
 
-    width: 920
-    height: Math.max(148, Math.round(AppSettings.desktopLyricsFontSize * 3.85 + (romajiText !== "" ? 28 : 0) + 52))
+    readonly property int baseWinHeight: Math.max(148, Math.round(AppSettings.desktopLyricsFontSize * 3.85 + (romajiText !== "" ? 28 : 0) + 52))
+    width: Math.min(1040, Math.max(520, (Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920) - 48))
+    height: Math.max(baseWinHeight, lyricStack.implicitHeight + 64)
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     color: "transparent"
     visible: AppSettings.desktopLyricsOpen
@@ -555,6 +556,8 @@ Window {
                     width: parent.width
                     visible: win.romajiText.length > 0
                     horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
                     text: win.romajiText
                     font.family: Theme.fontFamily
@@ -576,7 +579,7 @@ Window {
                         anchors.centerIn: parent
                         transformOrigin: Item.Center
                         scale: implicitWidth > parent.width && implicitWidth > 0
-                            ? Math.max(0.55, parent.width / implicitWidth)
+                            ? Math.max(0.32, parent.width / implicitWidth)
                             : 1.0
 
                         Repeater {
@@ -629,17 +632,22 @@ Window {
                     }
                 }
 
-                // Standard synced / fallback primary line
+                // Standard synced / fallback primary line (auto-fits & wraps cleanly so long lines never overflow)
                 Text {
                     width: parent.width
                     visible: !win.isInterlude && !win.hasWords
                     horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.max(15, Math.round(AppSettings.desktopLyricsFontSize * 0.62))
                     text: win.primaryText
                     font.family: win.primaryFont
                     font.pixelSize: AppSettings.desktopLyricsFontSize
                     font.weight: Font.Bold
                     font.letterSpacing: -0.3
+                    lineHeight: 1.18
                     textFormat: Text.PlainText
                     color: "#FFFFFF"
                 }
@@ -649,11 +657,16 @@ Window {
                     width: parent.width
                     visible: !win.isInterlude && win.subText.length > 0
                     horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 12
                     text: win.subText
                     font.family: win.subFont
                     font.pixelSize: Math.max(13, Math.round(AppSettings.desktopLyricsFontSize * (win.subIsNextPreview ? 0.56 : 0.60)))
                     font.weight: Font.Medium
+                    lineHeight: 1.2
                     textFormat: Text.PlainText
                     color: win.subIsNextPreview
                         ? Qt.rgba(0.88, 0.92, 1.0, 0.56)

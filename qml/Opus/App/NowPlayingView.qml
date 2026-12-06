@@ -6169,13 +6169,14 @@ Item {
                                 required property var modelData
                                 readonly property string segText: String(cRuby.modelData.text ?? "")
                                 readonly property string segRomaji: String(cRuby.modelData.romaji ?? "")
-                                width: Math.max(cRubyTop.implicitWidth, cRubyBot.implicitWidth)
+                                width: Math.min(cinemaSubCol.width, Math.max(cRubyTop.implicitWidth, cRubyBot.implicitWidth))
                                 spacing: 1
 
                                 Text {
                                     id: cRubyTop
                                     width: parent.width
                                     horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
                                     text: cRuby.segRomaji !== "" ? cRuby.segRomaji : " "
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 12
@@ -6187,6 +6188,7 @@ Item {
                                     id: cRubyBot
                                     width: parent.width
                                     horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
                                     text: cRuby.segText
                                     font.family: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
                                     font.pixelSize: 22
@@ -6208,9 +6210,9 @@ Item {
                         anchors.horizontalCenterOffset: 1
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.verticalCenterOffset: 1
-                        width: Math.min(parent.width, implicitWidth)
+                        width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         text: cinemaSubtitle.romajiText
                         font.family: Theme.fontFamily
                         font.pixelSize: 13
@@ -6222,9 +6224,9 @@ Item {
                         id: subRomajiText
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(parent.width, implicitWidth)
+                        width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         text: cinemaSubtitle.romajiText
                         font.family: Theme.fontFamily
                         font.pixelSize: 13
@@ -6244,9 +6246,9 @@ Item {
                         anchors.horizontalCenterOffset: 1
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.verticalCenterOffset: 2
-                        width: Math.min(parent.width, implicitWidth)
+                        width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         text: cinemaSubtitle.primaryText
                         font.family: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
                         font.pixelSize: 22
@@ -6257,9 +6259,9 @@ Item {
                         id: subPrimaryText
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(parent.width, implicitWidth)
+                        width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         text: cinemaSubtitle.primaryText
                         font.family: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
                         font.pixelSize: 22
@@ -6278,9 +6280,9 @@ Item {
                         anchors.horizontalCenterOffset: 1
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.verticalCenterOffset: 1
-                        width: Math.min(parent.width, implicitWidth)
+                        width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         text: cinemaSubtitle.transText
                         font.family: String(cinemaSubtitle.activeLine.translationFont ?? Theme.fontFamily)
                         font.pixelSize: 15
@@ -6291,9 +6293,9 @@ Item {
                         id: subTransText
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(parent.width, implicitWidth)
+                        width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         text: cinemaSubtitle.transText
                         font.family: String(cinemaSubtitle.activeLine.translationFont ?? Theme.fontFamily)
                         font.pixelSize: 15
