@@ -1822,6 +1822,14 @@
         <translation>保存完了：%1</translation>
     </message>
     <message>
+        <source>Already downloaded: %1</source>
+        <translation>ダウンロード済み：%1</translation>
+    </message>
+    <message>
+        <source>Embedding cover &amp; tags…</source>
+        <translation>アートワークとタグを書き込み中…</translation>
+    </message>
+    <message>
         <source>Lyrics Style</source>
         <translation>歌詞スタイル</translation>
     </message>
@@ -1848,6 +1856,30 @@
     <message>
         <source>Clear Bound Lyrics</source>
         <translation>紐付け済み歌詞を解除</translation>
+    </message>
+    <message>
+        <source>TR</source>
+        <translation>訳</translation>
+    </message>
+    <message>
+        <source>Translating…</source>
+        <translation>翻訳中…</translation>
+    </message>
+    <message>
+        <source>Lyrics Translation</source>
+        <translation>歌詞の翻訳を表示</translation>
+    </message>
+    <message>
+        <source>Translate Lyrics Online</source>
+        <translation>歌詞をオンライン翻訳</translation>
+    </message>
+    <message>
+        <source>Re-translate Online</source>
+        <translation>オンライン再翻訳</translation>
+    </message>
+    <message>
+        <source>Translating online…</source>
+        <translation>オンライン翻訳中…</translation>
     </message>
     <message>
         <source>Japanese Romaji</source>
@@ -2809,6 +2841,10 @@ Title - Artist
     <message>
         <source>%1 · %2 tracks</source>
         <translation>%1 · %2 曲</translation>
+    </message>
+    <message>
+        <source>Play All</source>
+        <translation>すべて再生</translation>
     </message>
 </context>
 <context>
@@ -5683,6 +5719,13 @@ Title - Artist
     </message>
 </context>
 <context>
+    <name>opus::ui::LyricsModel</name>
+    <message>
+        <source>Lyrics are already in the target language or could not be translated.</source>
+        <translation>歌詞はすでに対象言語であるか、翻訳を取得できませんでした。</translation>
+    </message>
+</context>
+<context>
     <name>opus::ui::PluginManager</name>
     <message>
         <source>No playable online tracks matched this query.</source>
@@ -5783,6 +5826,14 @@ Title - Artist
     <message>
         <source>Saved to %1</source>
         <translation>保存完了：%1</translation>
+    </message>
+    <message>
+        <source>Already downloaded: %1</source>
+        <translation>ダウンロード済み：%1</translation>
+    </message>
+    <message>
+        <source>Embedding cover &amp; tags…</source>
+        <translation>アートワークとタグを書き込み中…</translation>
     </message>
     <message>
         <source>Download failed.</source>

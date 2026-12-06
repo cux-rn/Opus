@@ -38,10 +38,13 @@ Item {
     property string styleMode: "immersive"
     /// User font scale multiplier in [0.75, 1.50] (default 1.0).
     property real fontScale: 1.0
+    /// Show bilingual translations underneath each lyric line when available.
+    property bool showTranslation: true
     /// Show Japanese Romaji sing-along guide above Japanese lyric lines when available.
     property bool showRomaji: false
     /// Align each Romaji reading directly above its matching Japanese word (Ruby/Furigana layout).
     property bool romajiAligned: true
+    onShowTranslationChanged: view.scheduleLayout()
     onShowRomajiChanged: view.scheduleLayout()
     onRomajiAlignedChanged: view.scheduleLayout()
 
@@ -567,7 +570,7 @@ Item {
 
                     Text {
                         width: parent.width
-                        visible: lineItem.translation.length > 0
+                        visible: view.showTranslation && lineItem.translation.length > 0
                         text: lineItem.translation
                         horizontalAlignment: view.centeredStyle ? Text.AlignHCenter : Text.AlignLeft
                         font.family: lineItem.translationFont !== "" ? lineItem.translationFont : Fonts.familyFor(lineItem.translation)

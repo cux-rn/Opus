@@ -69,6 +69,7 @@ struct SettingsState {
     QString lyricsStyle = QStringLiteral("immersive");
     double lyricsFontScale = 1.0;
     bool nowPlayingLyricsOpen = true;
+    bool showLyricsTranslation = true;
     bool showRomajiLyrics = false;
     bool romajiAligned = true;
     QString coverStyle = QStringLiteral("square");
@@ -327,6 +328,7 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.lyricsFontScale =
         std::clamp(settings.value(QStringLiteral("ui/lyricsFontScale"), 1.0).toDouble(), 0.75, 1.50);
     s.nowPlayingLyricsOpen = settings.value(QStringLiteral("ui/nowPlayingLyricsOpen"), true).toBool();
+    s.showLyricsTranslation = settings.value(QStringLiteral("ui/showLyricsTranslation"), true).toBool();
     s.showRomajiLyrics = settings.value(QStringLiteral("ui/showRomajiLyrics"), false).toBool();
     s.romajiAligned = settings.value(QStringLiteral("ui/romajiAligned"), true).toBool();
     const QString rawCover =
@@ -452,6 +454,7 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.lyricsStyle = QStringLiteral("immersive");
     s.lyricsFontScale = 1.0;
     s.nowPlayingLyricsOpen = true;
+    s.showLyricsTranslation = true;
     s.showRomajiLyrics = false;
     s.romajiAligned = true;
     s.coverStyle = QStringLiteral("square");
@@ -1225,6 +1228,21 @@ void AppSettings::setNowPlayingLyricsOpen(bool open) {
     settings.setValue(QStringLiteral("ui/nowPlayingLyricsOpen"), open);
     settings.sync();
     emit nowPlayingLyricsOpenChanged();
+}
+
+bool AppSettings::showLyricsTranslation() const {
+    return state().showLyricsTranslation;
+}
+
+void AppSettings::setShowLyricsTranslation(bool show) {
+    if (show == state().showLyricsTranslation) {
+        return;
+    }
+    state().showLyricsTranslation = show;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("ui/showLyricsTranslation"), show);
+    settings.sync();
+    emit lyricsStyleChanged();
 }
 
 bool AppSettings::showRomajiLyrics() const {

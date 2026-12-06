@@ -68,6 +68,8 @@ class PluginManager : public QObject {
     Q_PROPERTY(QString onlineDownloadStatus READ onlineDownloadStatus NOTIFY onlineDownloadChanged)
     Q_PROPERTY(QString onlineDownloadPath READ onlineDownloadPath NOTIFY onlineDownloadChanged)
     Q_PROPERTY(bool onlineDownloadOk READ onlineDownloadOk NOTIFY onlineDownloadChanged)
+    /// Monotonically incremented whenever a download finishes so QML downloaded badges refresh.
+    Q_PROPERTY(int downloadedCatalogVersion READ downloadedCatalogVersion NOTIFY onlineDownloadChanged)
     /// True when at least one enabled plugin exports `listAccountPlaylists()`.
     Q_PROPERTY(bool hasAccountPlaylistPlugins READ hasAccountPlaylistPlugins NOTIFY pluginsChanged)
     Q_PROPERTY(bool accountPlaylistsLoading READ accountPlaylistsLoading NOTIFY accountPlaylistsChanged)
@@ -132,6 +134,7 @@ public:
     [[nodiscard]] QString onlineDownloadStatus() const { return m_onlineDownloadStatus; }
     [[nodiscard]] QString onlineDownloadPath() const { return m_onlineDownloadPath; }
     [[nodiscard]] bool onlineDownloadOk() const { return m_onlineDownloadOk; }
+    [[nodiscard]] int downloadedCatalogVersion() const { return m_downloadedCatalogVersion; }
     [[nodiscard]] bool hasAccountPlaylistPlugins() const;
     [[nodiscard]] bool accountPlaylistsLoading() const { return m_accountPlaylistsLoading; }
     [[nodiscard]] QVariantList accountPlaylists() const { return m_accountPlaylists; }
@@ -200,6 +203,18 @@ public:
     Q_INVOKABLE void playOnlineTrackResult(const QVariantMap& track, opus::ui::PlaybackController* playback,
                                            opus::ui::LyricsModel* lyrics = nullptr,
                                            const QString& proxyUrl = {});
+    /// Plays item `startIndex` from an online track list (cloud playlist or search results) and keeps
+    /// the list active for Next/Previous navigation and automatic end-of-track advance.
+    Q_INVOKABLE void playOnlineTrackList(const QVariantList& tracks, int startIndex,
+                                         opus::ui::PlaybackController* playback,
+                                         opus::ui::LyricsModel* lyrics = nullptr,
+                                         const QString& proxyUrl = {});
+    /// Returns the existing downloaded local file path in `Music/Opus Downloads/` if already saved, or "".
+    Q_INVOKABLE [[nodiscard]] QString findDownloadedTrackPath(const QString& title,
+                                                              const QString& artist) const;
+    /// True if a matching audio file for `(title, artist)` already exists in `Music/Opus Downloads/`.
+    Q_INVOKABLE [[nodiscard]] bool isOnlineTrackDownloaded(const QString& title,
+                                                           const QString& artist) const;
     /// Downloads an online track search result (resolving stream + lyrics if needed) into
     /// `Music/Opus Downloads/` off the UI thread with live progress and optional `.lrc` sidecar.
     Q_INVOKABLE void downloadOnlineTrack(const QVariantMap& track, const QString& proxyUrl = {});
@@ -266,6 +281,8 @@ private:
     void loadPluginRuntime(PluginInfo& info);
     void unloadPluginRuntime(const QString& id);
     void unloadAllRuntimes();
+    void syncDownloadsIntoLibrary();
+    void advanceOnlineQueue(int delta, bool fromAutoEnd);
 
     QPointer<PlaybackController> m_playback;
     QPointer<LibraryModel> m_library;
@@ -293,6 +310,12 @@ private:
     QString m_onlineDownloadStatus;
     QString m_onlineDownloadPath;
     bool m_onlineDownloadOk = false;
+    int m_downloadedCatalogVersion = 0;
+
+    QVariantList m_onlineQueue;
+    int m_onlineQueueIndex = -1;
+    QPointer<LyricsModel> m_onlineQueueLyrics;
+    QString m_onlineQueueProxy;
 
     std::uint64_t m_accountPlaylistsGen = 0;
     std::uint64_t m_accountPlaylistTracksGen = 0;

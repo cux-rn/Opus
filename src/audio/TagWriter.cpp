@@ -7,6 +7,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/dict.h>
+#include <libavutil/pixfmt.h>
 }
 
 #include <algorithm>
@@ -363,6 +364,265 @@ Result<TagWriteResult> writeTagsWithBackup(const std::filesystem::path& path,
     res.backupPath = backupPath;
     res.updatedFields = updatedFields;
     return res;
+}
+
+Result<void> embedMetadataAndCoverInPlace(const std::filesystem::path& path, const TagWriteRequest& request,
+                                          std::span<const std::uint8_t> coverBytes) {
+    av_log_set_level(AV_LOG_ERROR);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) {
+        return makeError(ErrorCode::NotFound, "audio file not found: " + ffmpeg::pathToUtf8(path));
+    }
+    if (!canWriteTagsToFile(path)) {
+        return makeError(ErrorCode::Unsupported, "format does not support remux: " + lowerExtension(path));
+    }
+    const bool hasTags = request.title.has_value() || request.artist.has_value() ||
+                         request.album.has_value() || request.bpm.has_value();
+    const std::string ext = lowerExtension(path);
+    const bool canAttachPic = supportsAttachedPicRemux(ext);
+
+    AVCodecID coverCodecId = AV_CODEC_ID_NONE;
+    if (canAttachPic && coverBytes.size() >= 8) {
+        if (coverBytes[0] == 0xFF && coverBytes[1] == 0xD8 && coverBytes[2] == 0xFF) {
+            coverCodecId = AV_CODEC_ID_MJPEG;
+        } else if (coverBytes[0] == 0x89 && coverBytes[1] == 0x50 && coverBytes[2] == 0x4E &&
+                   coverBytes[3] == 0x47) {
+            coverCodecId = AV_CODEC_ID_PNG;
+        }
+    }
+    if (!hasTags && coverCodecId == AV_CODEC_ID_NONE) {
+        return {};
+    }
+
+    const std::filesystem::path tempPath = uniqueTempPath(path, ext);
+    auto removeTemp = [&] {
+        std::error_code rmEc;
+        std::filesystem::remove(tempPath, rmEc);
+    };
+
+    {
+        AVFormatContext* inRaw = nullptr;
+        if (const int rc = avformat_open_input(&inRaw, ffmpeg::pathToUtf8(path).c_str(), nullptr, nullptr);
+            rc < 0) {
+            return makeError(ErrorCode::Unsupported, "cannot open source: " + ffmpeg::errorText(rc));
+        }
+        InputCtx inCtx(inRaw);
+        if (const int rc = avformat_find_stream_info(inCtx.get(), nullptr); rc < 0) {
+            return makeError(ErrorCode::Unsupported, "cannot inspect streams: " + ffmpeg::errorText(rc));
+        }
+
+        AVFormatContext* outRaw = nullptr;
+        if (const int rc = avformat_alloc_output_context2(&outRaw, nullptr, nullptr,
+                                                          ffmpeg::pathToUtf8(tempPath).c_str());
+            rc < 0 || outRaw == nullptr) {
+            return makeError(ErrorCode::Unsupported, "cannot create muxer: " + ffmpeg::errorText(rc));
+        }
+        OutputCtx outCtx(outRaw);
+
+        av_dict_copy(&outCtx->metadata, inCtx->metadata, 0);
+        (void)applyRequestToDict(&outCtx->metadata, request);
+
+        std::vector<int> streamMap(inCtx->nb_streams, -1);
+        const bool mirrorToAudioStream = usesStreamVorbisComments(ext);
+        int audioOutCount = 0;
+        for (unsigned i = 0; i < inCtx->nb_streams; ++i) {
+            const AVStream* inSt = inCtx->streams[i];
+            if (inSt->codecpar == nullptr) {
+                continue;
+            }
+            const bool isAudio = (inSt->codecpar->codec_type == AVMEDIA_TYPE_AUDIO);
+            const bool isPic = (inSt->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0;
+            // Drop any existing attached pic if we are embedding a fresh cover.
+            if (!isAudio && !(isPic && canAttachPic && coverCodecId == AV_CODEC_ID_NONE)) {
+                continue;
+            }
+            AVStream* outSt = avformat_new_stream(outCtx.get(), nullptr);
+            if (outSt == nullptr) {
+                removeTemp();
+                return makeError(ErrorCode::Unknown, "failed to allocate output stream");
+            }
+            if (const int rc = avcodec_parameters_copy(outSt->codecpar, inSt->codecpar); rc < 0) {
+                removeTemp();
+                return makeError(ErrorCode::Unknown, "failed to copy stream parameters");
+            }
+            outSt->codecpar->codec_tag = 0;
+            outSt->time_base = inSt->time_base;
+            outSt->disposition = inSt->disposition;
+            av_dict_copy(&outSt->metadata, inSt->metadata, 0);
+            if (isAudio) {
+                ++audioOutCount;
+                if (mirrorToAudioStream) {
+                    (void)applyRequestToDict(&outSt->metadata, request);
+                }
+            }
+            streamMap[i] = outSt->index;
+        }
+        if (audioOutCount == 0) {
+            removeTemp();
+            return makeError(ErrorCode::Unsupported, "source file contains no audio stream");
+        }
+
+        int picOutIdx = -1;
+        if (coverCodecId != AV_CODEC_ID_NONE) {
+            int picW = 500;
+            int picH = 500;
+            if (coverCodecId == AV_CODEC_ID_PNG && coverBytes.size() >= 24) {
+                const int w = (static_cast<int>(coverBytes[16]) << 24) |
+                              (static_cast<int>(coverBytes[17]) << 16) |
+                              (static_cast<int>(coverBytes[18]) << 8) | static_cast<int>(coverBytes[19]);
+                const int h = (static_cast<int>(coverBytes[20]) << 24) |
+                              (static_cast<int>(coverBytes[21]) << 16) |
+                              (static_cast<int>(coverBytes[22]) << 8) | static_cast<int>(coverBytes[23]);
+                if (w > 0 && w <= 16384 && h > 0 && h <= 16384) {
+                    picW = w;
+                    picH = h;
+                }
+            } else if (coverCodecId == AV_CODEC_ID_MJPEG) {
+                std::size_t pos = 2;
+                while (pos + 9 < coverBytes.size()) {
+                    if (coverBytes[pos] != 0xFF) {
+                        ++pos;
+                        continue;
+                    }
+                    const std::uint8_t marker = coverBytes[pos + 1];
+                    if (marker == 0xD8 || marker == 0xD9 || marker == 0x01 ||
+                        (marker >= 0xD0 && marker <= 0xD7)) {
+                        pos += 2;
+                        continue;
+                    }
+                    const std::size_t segLen = (static_cast<std::size_t>(coverBytes[pos + 2]) << 8) |
+                                               static_cast<std::size_t>(coverBytes[pos + 3]);
+                    if (segLen < 2 || pos + 2 + segLen > coverBytes.size()) {
+                        break;
+                    }
+                    if ((marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7) ||
+                        (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF)) {
+                        const int h = (static_cast<int>(coverBytes[pos + 5]) << 8) |
+                                      static_cast<int>(coverBytes[pos + 6]);
+                        const int w = (static_cast<int>(coverBytes[pos + 7]) << 8) |
+                                      static_cast<int>(coverBytes[pos + 8]);
+                        if (w > 0 && w <= 16384 && h > 0 && h <= 16384) {
+                            picW = w;
+                            picH = h;
+                        }
+                        break;
+                    }
+                    pos += 2 + segLen;
+                }
+            }
+            AVStream* picSt = avformat_new_stream(outCtx.get(), nullptr);
+            if (picSt != nullptr) {
+                picSt->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+                picSt->codecpar->codec_id = coverCodecId;
+                picSt->codecpar->codec_tag = 0;
+                picSt->codecpar->width = picW;
+                picSt->codecpar->height = picH;
+                picSt->codecpar->format =
+                    (coverCodecId == AV_CODEC_ID_PNG) ? AV_PIX_FMT_RGBA : AV_PIX_FMT_YUVJ420P;
+                picSt->time_base = AVRational{1, 90000};
+                picSt->disposition = AV_DISPOSITION_ATTACHED_PIC;
+                av_dict_set(&picSt->metadata, "title", "Album cover", 0);
+                av_dict_set(&picSt->metadata, "comment", "Cover (front)", 0);
+                picOutIdx = picSt->index;
+            }
+        }
+
+        if ((outCtx->oformat->flags & AVFMT_NOFILE) == 0) {
+            if (const int rc = avio_open(&outCtx->pb, ffmpeg::pathToUtf8(tempPath).c_str(), AVIO_FLAG_WRITE);
+                rc < 0) {
+                removeTemp();
+                return makeError(ErrorCode::IoError,
+                                 "cannot open temporary output: " + ffmpeg::errorText(rc));
+            }
+        }
+
+        AVDictionary* muxOpts = nullptr;
+        if (ext == ".mp3") {
+            av_dict_set(&muxOpts, "id3v2_version", "3", 0);
+        }
+        const int hdrRc = avformat_write_header(outCtx.get(), &muxOpts);
+        av_dict_free(&muxOpts);
+        if (hdrRc < 0) {
+            removeTemp();
+            return makeError(ErrorCode::IoError, "cannot write container header: " + ffmpeg::errorText(hdrRc));
+        }
+
+        PacketPtr pkt(av_packet_alloc());
+        if (!pkt) {
+            removeTemp();
+            return makeError(ErrorCode::Unknown, "out of memory allocating packet");
+        }
+
+        if (picOutIdx >= 0 && !coverBytes.empty()) {
+            if (av_new_packet(pkt.get(), static_cast<int>(coverBytes.size())) == 0) {
+                std::copy(coverBytes.begin(), coverBytes.end(), pkt->data);
+                pkt->stream_index = picOutIdx;
+                pkt->flags = AV_PKT_FLAG_KEY;
+                pkt->pts = 0;
+                pkt->dts = 0;
+                const int picRc = av_interleaved_write_frame(outCtx.get(), pkt.get());
+                av_packet_unref(pkt.get());
+                if (picRc < 0) {
+                    removeTemp();
+                    return makeError(ErrorCode::IoError,
+                                     "cover write failed: " + ffmpeg::errorText(picRc));
+                }
+            }
+        }
+
+        int readRc = 0;
+        while ((readRc = av_read_frame(inCtx.get(), pkt.get())) >= 0) {
+            const int inIdx = pkt->stream_index;
+            if (inIdx < 0 || static_cast<std::size_t>(inIdx) >= streamMap.size() || streamMap[inIdx] < 0) {
+                av_packet_unref(pkt.get());
+                continue;
+            }
+            const AVStream* inSt = inCtx->streams[inIdx];
+            const AVStream* outSt = outCtx->streams[streamMap[inIdx]];
+            pkt->stream_index = streamMap[inIdx];
+            av_packet_rescale_ts(pkt.get(), inSt->time_base, outSt->time_base);
+            pkt->pos = -1;
+            const int writeRc = av_interleaved_write_frame(outCtx.get(), pkt.get());
+            av_packet_unref(pkt.get());
+            if (writeRc < 0) {
+                removeTemp();
+                return makeError(ErrorCode::IoError,
+                                 "stream copy write failed: " + ffmpeg::errorText(writeRc));
+            }
+        }
+        if (readRc != AVERROR_EOF) {
+            removeTemp();
+            return makeError(ErrorCode::IoError, "stream copy read failed: " + ffmpeg::errorText(readRc));
+        }
+
+        if (const int rc = av_write_trailer(outCtx.get()); rc < 0) {
+            removeTemp();
+            return makeError(ErrorCode::IoError,
+                             "failed writing container trailer: " + ffmpeg::errorText(rc));
+        }
+    }
+
+    if (auto vr = verifyReadableAudio(tempPath); !vr) {
+        removeTemp();
+        return tl::unexpected(vr.error());
+    }
+
+    std::filesystem::rename(tempPath, path, ec);
+    if (ec) {
+        std::error_code rmEc;
+        std::filesystem::remove(path, rmEc);
+        if (rmEc) {
+            removeTemp();
+            return makeError(ErrorCode::IoError, "cannot replace file: " + rmEc.message());
+        }
+        ec.clear();
+        std::filesystem::rename(tempPath, path, ec);
+        if (ec) {
+            removeTemp();
+            return makeError(ErrorCode::IoError, "replace failed: " + ec.message());
+        }
+    }
+    return {};
 }
 
 } // namespace opus::audio

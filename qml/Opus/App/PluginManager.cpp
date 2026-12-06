@@ -7,6 +7,7 @@
 #include "PlaybackController.h"
 #include "UserLibrary.h"
 #include "opus/audio/ContainerPluginRegistry.h"
+#include "opus/audio/TagWriter.h"
 #include "opus/library/ThirdPartyImport.h"
 
 #include <QtCore/QCryptographicHash>
@@ -19,6 +20,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QMetaObject>
+#include <QtCore/QRandomGenerator>
 #include <QtCore/QSaveFile>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
@@ -36,6 +38,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <span>
 
 namespace opus::ui {
 
@@ -432,10 +437,26 @@ void PluginManager::attachHost(PlaybackController* playback, LibraryModel* libra
             if (!m_playback || !m_playback->hasTrack()) {
                 return;
             }
+            const QString path = m_playback->currentPath();
+            if (!path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
+                !path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+                m_onlineQueue.clear();
+                m_onlineQueueIndex = -1;
+                m_playback->setOnlineQueueActive(false);
+            }
             notifyTrackChanged({{QStringLiteral("title"), m_playback->title()},
                                 {QStringLiteral("artist"), m_playback->artist()},
-                                {QStringLiteral("path"), m_playback->currentPath()},
+                                {QStringLiteral("path"), path},
                                 {QStringLiteral("duration"), m_playback->duration()}});
+        });
+        connect(m_playback, &PlaybackController::queueEnded, this, [this] {
+            advanceOnlineQueue(+1, /*fromAutoEnd=*/true);
+        });
+        connect(m_playback, &PlaybackController::onlineNextRequested, this, [this] {
+            advanceOnlineQueue(+1, /*fromAutoEnd=*/false);
+        });
+        connect(m_playback, &PlaybackController::onlinePreviousRequested, this, [this] {
+            advanceOnlineQueue(-1, /*fromAutoEnd=*/false);
         });
     }
     reloadPlugins();
@@ -1245,6 +1266,7 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
     }
     const QString title = track.value(QStringLiteral("title")).toString().trimmed();
     const QString artist = track.value(QStringLiteral("artist")).toString().trimmed();
+    const QString album = track.value(QStringLiteral("album")).toString().trimmed();
     const QString coverUrl = track.value(QStringLiteral("coverUrl")).toString().trimmed();
     const double durationSec = track.value(QStringLiteral("duration"), 0.0).toDouble();
     const QString directUrl = track.value(QStringLiteral("streamUrl")).toString().trimmed();
@@ -1252,10 +1274,24 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
 
     const double directBpm = track.value(QStringLiteral("bpm"), 0.0).toDouble();
 
-    auto startStream = [](PlaybackController* pb, LyricsModel* lm, const QString& url, const QString& t,
-                          const QString& a, const QString& cov, double dur, const QString& proxy,
-                          const QString& lrcText, double bpmHint) {
-        pb->playOnlineTrack(url, t, a, cov, dur, proxy, bpmHint);
+    auto startStream = [this](PlaybackController* pb, LyricsModel* lm, const QString& url, const QString& t,
+                              const QString& a, const QString& alb, const QString& cov, double dur,
+                              const QString& proxy, const QString& lrcText, double bpmHint) {
+        pb->setOnlineQueueActive(!m_onlineQueue.isEmpty());
+        pb->playOnlineTrack(url, t, a, cov, dur, proxy, bpmHint, alb);
+        // If this track was already downloaded locally, load its 96-bar waveform from SSD immediately.
+        const QString localCopy = findDownloadedTrackPath(t, a);
+        if (!localCopy.isEmpty()) {
+            const QPointer<PlaybackController> pbWeak(pb);
+            QMetaObject::invokeMethod(
+                pb,
+                [pbWeak, localCopy]() {
+                    if (pbWeak) {
+                        pbWeak->loadWaveformFromLocalFile(localCopy);
+                    }
+                },
+                Qt::QueuedConnection);
+        }
         if (lm != nullptr && !lrcText.trimmed().isEmpty()) {
             const QPointer<LyricsModel> lmPtr(lm);
             QMetaObject::invokeMethod(
@@ -1286,7 +1322,8 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
         }
         m_onlineTracksError.clear();
         emit onlineTracksChanged();
-        startStream(playback, lyrics, directUrl, title, artist, coverUrl, durationSec, proxyUrl, {}, directBpm);
+        startStream(playback, lyrics, directUrl, title, artist, album, coverUrl, durationSec, proxyUrl, {},
+                    directBpm);
         return;
     }
 
@@ -1309,8 +1346,8 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
     const QPointer<LyricsModel> lmPtr(lyrics);
 
     QThreadPool::globalInstance()->start([self, gen, id, scriptPath, scriptSource, perms, storagePath,
-                                          effProxy, track, title, artist, coverUrl, durationSec, directUrl,
-                                          directBpm, pbPtr, lmPtr, startStream] {
+                                          effProxy, track, title, artist, album, coverUrl, durationSec,
+                                          directUrl, directBpm, pbPtr, lmPtr, startStream] {
         QString resolvedUrl = directUrl;
         QString resolvedCover = coverUrl;
         QString resolvedLyrics;
@@ -1353,15 +1390,15 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
         }
         QMetaObject::invokeMethod(
             self.data(),
-            [self, gen, resolvedUrl, resolvedCover, resolvedLyrics, resolvedBpm, err, title, artist, durationSec,
-             effProxy, pbPtr, lmPtr, startStream]() {
+            [self, gen, resolvedUrl, resolvedCover, resolvedLyrics, resolvedBpm, err, title, artist, album,
+             durationSec, effProxy, pbPtr, lmPtr, startStream]() {
                 if (!self || gen != self->m_onlineResolveGen) {
                     return;
                 }
                 self->m_onlineTrackResolving = false;
                 if (!resolvedUrl.isEmpty() && pbPtr) {
                     self->m_onlineTracksError.clear();
-                    startStream(pbPtr.data(), lmPtr.data(), resolvedUrl, title, artist, resolvedCover,
+                    startStream(pbPtr.data(), lmPtr.data(), resolvedUrl, title, artist, album, resolvedCover,
                                 durationSec, effProxy, resolvedLyrics, resolvedBpm);
                 } else {
                     self->m_onlineTracksError =
@@ -1371,6 +1408,61 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
             },
             Qt::QueuedConnection);
     });
+}
+
+void PluginManager::playOnlineTrackList(const QVariantList& tracks, int startIndex,
+                                        PlaybackController* playback, LyricsModel* lyrics,
+                                        const QString& proxyUrl) {
+    if (playback == nullptr || tracks.isEmpty()) {
+        return;
+    }
+    const int idx = std::clamp(startIndex, 0, static_cast<int>(tracks.size()) - 1);
+    m_onlineQueue = tracks;
+    m_onlineQueueIndex = idx;
+    m_onlineQueueLyrics = lyrics;
+    m_onlineQueueProxy = proxyUrl;
+    playOnlineTrackResult(tracks.at(idx).toMap(), playback, lyrics, proxyUrl);
+}
+
+void PluginManager::advanceOnlineQueue(int delta, bool fromAutoEnd) {
+    if (!m_playback || m_onlineQueue.isEmpty() || m_onlineQueueIndex < 0) {
+        return;
+    }
+    const QString curPath = m_playback->currentPath();
+    if (!curPath.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
+        !curPath.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+        return;
+    }
+    const int n = static_cast<int>(m_onlineQueue.size());
+    if (n <= 0) {
+        return;
+    }
+    const int repeatMode = m_playback->repeatMode(); // 0 = off, 1 = all, 2 = one
+    const bool shuffle = m_playback->shuffle();
+
+    int nextIdx = m_onlineQueueIndex;
+    if (fromAutoEnd && repeatMode == 2) {
+        nextIdx = m_onlineQueueIndex;
+    } else if (shuffle && n > 1) {
+        nextIdx = QRandomGenerator::global()->bounded(n);
+        if (nextIdx == m_onlineQueueIndex) {
+            nextIdx = (nextIdx + 1) % n;
+        }
+    } else {
+        nextIdx = m_onlineQueueIndex + delta;
+        if (nextIdx >= n) {
+            if (repeatMode == 1 || !fromAutoEnd) {
+                nextIdx = 0;
+            } else {
+                return; // Natural end of cloud playlist with repeat off
+            }
+        } else if (nextIdx < 0) {
+            nextIdx = n - 1;
+        }
+    }
+    m_onlineQueueIndex = nextIdx;
+    playOnlineTrackResult(m_onlineQueue.at(nextIdx).toMap(), m_playback.data(), m_onlineQueueLyrics.data(),
+                          m_onlineQueueProxy);
 }
 
 namespace {
@@ -1461,10 +1553,70 @@ QString uniqueFilePath(const QDir& dir, const QString& stem, const QString& ext)
                         QLatin1Char('.') + ext);
 }
 
+QByteArray fetchRemoteBytes(QNetworkAccessManager& nam, const QString& urlStr, qint64 maxBytes = 10 * 1024 * 1024) {
+    const QUrl url(urlStr.trimmed());
+    if (!url.isValid() || (url.scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) != 0 &&
+                           url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0)) {
+        return {};
+    }
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Opus/1.0"));
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(12000);
+    QNetworkReply* reply = nam.get(req);
+    QEventLoop loop;
+    QTimer timer;
+    timer.setSingleShot(true);
+    QObject::connect(&timer, &QTimer::timeout, reply, &QNetworkReply::abort);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    timer.start(13000);
+    if (!reply->isFinished()) {
+        loop.exec();
+    }
+    QByteArray data;
+    if (reply->error() == QNetworkReply::NoError) {
+        data = reply->read(maxBytes);
+    }
+    reply->deleteLater();
+    return data;
+}
+
+QString downloadBaseLabel(const QString& title, const QString& artist) {
+    return artist.trimmed().isEmpty()
+               ? sanitizeDownloadName(title)
+               : sanitizeDownloadName(artist.trimmed() + QStringLiteral(" - ") + title.trimmed());
+}
+
+QString findExistingDownloadedFile(const QString& title, const QString& artist) {
+    if (title.trimmed().isEmpty()) {
+        return {};
+    }
+    const QDir dir(downloadsDirPath());
+    if (!dir.exists()) {
+        return {};
+    }
+    const QString baseLabel = downloadBaseLabel(title, artist);
+    static const QStringList kAudioExts = {
+        QStringLiteral("flac"), QStringLiteral("mp3"),  QStringLiteral("m4a"),
+        QStringLiteral("ogg"),  QStringLiteral("opus"), QStringLiteral("wav"),
+        QStringLiteral("aac"),
+    };
+    for (const QString& ext : kAudioExts) {
+        const QString candidate = dir.filePath(baseLabel + QLatin1Char('.') + ext);
+        const QFileInfo fi(candidate);
+        if (fi.exists() && fi.isFile() && fi.size() > 0) {
+            return QDir::fromNativeSeparators(fi.absoluteFilePath());
+        }
+    }
+    return {};
+}
+
 bool downloadAudioStreamWorker(const QString& urlStr, const QString& title, const QString& artist,
+                               const QString& album, const QString& coverUrl, double bpm,
                                const QString& formatHint, const QString& lyricsText, const QString& proxyUrl,
-                               const std::function<void(double)>& onProgress, QString& outSavedPath,
-                               QString& outError) {
+                               const std::function<void(double)>& onProgress,
+                               const std::function<void(const QString&)>& onStatus,
+                               QString& outSavedPath, QString& outError) {
     const QUrl url(urlStr.trimmed());
     if (!url.isValid() || (url.scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) != 0 &&
                            url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0)) {
@@ -1498,9 +1650,7 @@ bool downloadAudioStreamWorker(const QString& urlStr, const QString& title, cons
     req.setTransferTimeout(60000);
 
     QNetworkReply* reply = nam.get(req);
-    const QString baseLabel = artist.trimmed().isEmpty()
-                                  ? sanitizeDownloadName(title)
-                                  : sanitizeDownloadName(artist.trimmed() + QStringLiteral(" - ") + title.trimmed());
+    const QString baseLabel = downloadBaseLabel(title, artist);
     const QString partPath =
         dir.filePath(baseLabel + QStringLiteral(".") + QString::number(QDateTime::currentMSecsSinceEpoch()) +
                      QStringLiteral(".part"));
@@ -1562,16 +1712,43 @@ bool downloadAudioStreamWorker(const QString& urlStr, const QString& title, cons
         return false;
     }
 
+    // Fetch cover artwork and embed tags + cover losslessly into the downloaded audio container.
+    {
+        if (onStatus) {
+            onStatus(QStringLiteral("embedding"));
+        }
+        QByteArray coverBytes;
+        if (!coverUrl.trimmed().isEmpty()) {
+            coverBytes = fetchRemoteBytes(nam, coverUrl);
+        }
+        audio::TagWriteRequest tagReq;
+        if (!title.trimmed().isEmpty()) {
+            tagReq.title = title.trimmed().toStdString();
+        }
+        if (!artist.trimmed().isEmpty()) {
+            tagReq.artist = artist.trimmed().toStdString();
+        }
+        if (!album.trimmed().isEmpty()) {
+            tagReq.album = album.trimmed().toStdString();
+        }
+        if (std::isfinite(bpm) && bpm >= 40.0 && bpm <= 300.0) {
+            tagReq.bpm = bpm;
+        }
+        const std::span<const std::uint8_t> coverSpan(
+            reinterpret_cast<const std::uint8_t*>(coverBytes.constData()),
+            static_cast<std::size_t>(coverBytes.size()));
+        (void)audio::embedMetadataAndCoverInPlace(std::filesystem::path(finalPath.toStdWString()), tagReq,
+                                                  coverSpan);
+    }
+
     // Save matching UTF-8 .lrc sidecar alongside the audio file when lyrics are available.
     if (!lyricsText.trimmed().isEmpty()) {
         const QFileInfo fi(finalPath);
         const QString lrcPath = dir.filePath(fi.completeBaseName() + QStringLiteral(".lrc"));
-        if (!QFileInfo::exists(lrcPath)) {
-            QSaveFile lrcFile(lrcPath);
-            if (lrcFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                lrcFile.write(lyricsText.trimmed().toUtf8());
-                lrcFile.commit();
-            }
+        QSaveFile lrcFile(lrcPath);
+        if (lrcFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            lrcFile.write(lyricsText.trimmed().toUtf8());
+            lrcFile.commit();
         }
     }
 
@@ -1581,14 +1758,54 @@ bool downloadAudioStreamWorker(const QString& urlStr, const QString& title, cons
 
 } // namespace
 
+QString PluginManager::findDownloadedTrackPath(const QString& title, const QString& artist) const {
+    return findExistingDownloadedFile(title, artist);
+}
+
+bool PluginManager::isOnlineTrackDownloaded(const QString& title, const QString& artist) const {
+    return !findExistingDownloadedFile(title, artist).isEmpty();
+}
+
+void PluginManager::syncDownloadsIntoLibrary() {
+    ++m_downloadedCatalogVersion;
+    if (!m_library) {
+        return;
+    }
+    const QString dirPath = QDir::fromNativeSeparators(downloadsDirPath());
+    if (!QDir(dirPath).exists()) {
+        return;
+    }
+    if (!m_library->folders().contains(dirPath, Qt::CaseInsensitive)) {
+        m_library->addFolder(QUrl::fromLocalFile(dirPath));
+    } else {
+        m_library->rescan();
+    }
+}
+
 void PluginManager::downloadOnlineTrack(const QVariantMap& track, const QString& proxyUrl) {
     if (track.isEmpty()) {
         return;
     }
     const QString title = track.value(QStringLiteral("title")).toString().trimmed();
     const QString artist = track.value(QStringLiteral("artist")).toString().trimmed();
+    const QString album = track.value(QStringLiteral("album")).toString().trimmed();
+    const QString trackCoverUrl = track.value(QStringLiteral("coverUrl")).toString().trimmed();
     const QString directUrl = track.value(QStringLiteral("streamUrl")).toString().trimmed();
     const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
+    const double directBpm = track.value(QStringLiteral("bpm"), 0.0).toDouble();
+
+    // Avoid redundant duplicate downloads when the track already exists in Opus Downloads.
+    if (const QString existing = findExistingDownloadedFile(title, artist); !existing.isEmpty()) {
+        m_onlineDownloading = false;
+        m_onlineDownloadOk = true;
+        m_onlineDownloadProgress = 1.0;
+        m_onlineDownloadTitle = title.isEmpty() ? tr("Online Track") : title;
+        m_onlineDownloadPath = existing;
+        m_onlineDownloadStatus = tr("Already downloaded: %1").arg(QFileInfo(existing).fileName());
+        syncDownloadsIntoLibrary();
+        emit onlineDownloadChanged();
+        return;
+    }
 
     const LoadedRuntime* resolverRt = nullptr;
     for (const LoadedRuntime& rt : m_runtimes) {
@@ -1627,8 +1844,11 @@ void PluginManager::downloadOnlineTrack(const QVariantMap& track, const QString&
     const QPointer<PluginManager> self(this);
 
     QThreadPool::globalInstance()->start([self, gen, hasResolver, id, scriptPath, scriptSource, perms,
-                                          storagePath, effProxy, track, title, artist, directUrl] {
+                                          storagePath, effProxy, track, title, artist, album, trackCoverUrl,
+                                          directUrl, directBpm] {
         QString urlToFetch = directUrl;
+        QString resolvedCover = trackCoverUrl;
+        double resolvedBpm = directBpm;
         QString fmtHint;
         QString lrcText;
         QString err;
@@ -1649,6 +1869,14 @@ void PluginManager::downloadOnlineTrack(const QVariantMap& track, const QString&
                         const QString u = m.value(QStringLiteral("url")).toString().trimmed();
                         if (!u.isEmpty()) {
                             urlToFetch = u;
+                        }
+                        const QString c = m.value(QStringLiteral("coverUrl")).toString().trimmed();
+                        if (!c.isEmpty()) {
+                            resolvedCover = c;
+                        }
+                        const double b = m.value(QStringLiteral("bpm"), 0.0).toDouble();
+                        if (std::isfinite(b) && b >= 40.0 && b <= 300.0) {
+                            resolvedBpm = b;
                         }
                         fmtHint = m.value(QStringLiteral("format")).toString().trimmed();
                         lrcText = m.value(QStringLiteral("lyrics")).toString().trimmed();
@@ -1680,7 +1908,7 @@ void PluginManager::downloadOnlineTrack(const QVariantMap& track, const QString&
 
         QString savedPath;
         const bool ok = downloadAudioStreamWorker(
-            urlToFetch, title, artist, fmtHint, lrcText, effProxy,
+            urlToFetch, title, artist, album, resolvedCover, resolvedBpm, fmtHint, lrcText, effProxy,
             [self, gen](double frac) {
                 if (!self) {
                     return;
@@ -1694,6 +1922,22 @@ void PluginManager::downloadOnlineTrack(const QVariantMap& track, const QString&
                         self->m_onlineDownloadProgress = frac;
                         self->m_onlineDownloadStatus =
                             tr("Downloading… %1%").arg(static_cast<int>(std::llround(frac * 100.0)));
+                        emit self->onlineDownloadChanged();
+                    },
+                    Qt::QueuedConnection);
+            },
+            [self, gen](const QString&) {
+                if (!self) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                    self.data(),
+                    [self, gen]() {
+                        if (!self || gen != self->m_onlineDownloadGen) {
+                            return;
+                        }
+                        self->m_onlineDownloadProgress = 0.99;
+                        self->m_onlineDownloadStatus = tr("Embedding cover & tags…");
                         emit self->onlineDownloadChanged();
                     },
                     Qt::QueuedConnection);
@@ -1716,6 +1960,9 @@ void PluginManager::downloadOnlineTrack(const QVariantMap& track, const QString&
                 self->m_onlineDownloadStatus =
                     ok ? tr("Saved to %1").arg(QFileInfo(savedPath).fileName())
                        : (!err.isEmpty() ? err : tr("Download failed."));
+                if (ok) {
+                    self->syncDownloadsIntoLibrary();
+                }
                 emit self->onlineDownloadChanged();
             },
             Qt::QueuedConnection);
@@ -1734,7 +1981,25 @@ void PluginManager::downloadCurrentOnlineTrack(PlaybackController* playback, Lyr
     }
     const QString title = playback->title().trimmed();
     const QString artist = playback->artist().trimmed();
+    const QString album = playback->album().trimmed();
+    const double bpm = playback->currentBpm();
+    const QString coverUrl = playback->artwork().toString().trimmed();
     const QString lrcText = (lyrics != nullptr && lyrics->hasLyrics()) ? lyrics->exportCurrentLrcText() : QString();
+
+    // Avoid duplicate download if already saved in Opus Downloads; still ensure library & waveform refresh!
+    if (const QString existing = findExistingDownloadedFile(title, artist); !existing.isEmpty()) {
+        m_onlineDownloading = false;
+        m_onlineDownloadOk = true;
+        m_onlineDownloadProgress = 1.0;
+        m_onlineDownloadTitle = title.isEmpty() ? tr("Online Track") : title;
+        m_onlineDownloadPath = existing;
+        m_onlineDownloadStatus = tr("Already downloaded: %1").arg(QFileInfo(existing).fileName());
+        syncDownloadsIntoLibrary();
+        playback->loadWaveformFromLocalFile(existing);
+        emit onlineDownloadChanged();
+        return;
+    }
+
     const QString effProxy = !proxyUrl.trimmed().isEmpty()
                                  ? proxyUrl.trimmed()
                                  : (m_settings ? m_settings->networkProxyUrl() : QString());
@@ -1749,11 +2014,13 @@ void PluginManager::downloadCurrentOnlineTrack(PlaybackController* playback, Lyr
     emit onlineDownloadChanged();
 
     const QPointer<PluginManager> self(this);
-    QThreadPool::globalInstance()->start([self, gen, url, title, artist, lrcText, effProxy] {
+    const QPointer<PlaybackController> pbPtr(playback);
+    QThreadPool::globalInstance()->start([self, pbPtr, gen, url, title, artist, album, bpm, coverUrl, lrcText,
+                                          effProxy] {
         QString savedPath;
         QString err;
         const bool ok = downloadAudioStreamWorker(
-            url, title, artist, {}, lrcText, effProxy,
+            url, title, artist, album, coverUrl, bpm, {}, lrcText, effProxy,
             [self, gen](double frac) {
                 if (!self) {
                     return;
@@ -1771,6 +2038,22 @@ void PluginManager::downloadCurrentOnlineTrack(PlaybackController* playback, Lyr
                     },
                     Qt::QueuedConnection);
             },
+            [self, gen](const QString&) {
+                if (!self) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                    self.data(),
+                    [self, gen]() {
+                        if (!self || gen != self->m_onlineDownloadGen) {
+                            return;
+                        }
+                        self->m_onlineDownloadProgress = 0.99;
+                        self->m_onlineDownloadStatus = tr("Embedding cover & tags…");
+                        emit self->onlineDownloadChanged();
+                    },
+                    Qt::QueuedConnection);
+            },
             savedPath, err);
 
         if (!self) {
@@ -1778,7 +2061,7 @@ void PluginManager::downloadCurrentOnlineTrack(PlaybackController* playback, Lyr
         }
         QMetaObject::invokeMethod(
             self.data(),
-            [self, gen, ok, savedPath, err]() {
+            [self, pbPtr, gen, url, ok, savedPath, err]() {
                 if (!self || gen != self->m_onlineDownloadGen) {
                     return;
                 }
@@ -1789,7 +2072,13 @@ void PluginManager::downloadCurrentOnlineTrack(PlaybackController* playback, Lyr
                 self->m_onlineDownloadStatus =
                     ok ? tr("Saved to %1").arg(QFileInfo(savedPath).fileName())
                        : (!err.isEmpty() ? err : tr("Download failed."));
+                if (ok) {
+                    self->syncDownloadsIntoLibrary();
+                }
                 emit self->onlineDownloadChanged();
+                if (ok && pbPtr && pbPtr->currentPath().trimmed() == url) {
+                    pbPtr->loadWaveformFromLocalFile(savedPath);
+                }
             },
             Qt::QueuedConnection);
     });

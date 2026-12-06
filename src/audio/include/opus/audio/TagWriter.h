@@ -3,8 +3,10 @@
 
 #include "opus/core/Result.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace opus::audio {
@@ -36,5 +38,12 @@ struct TagWriteResult {
 ///   4. Replaces `path` only after verification passes; restores from backup on replace failure.
 [[nodiscard]] Result<TagWriteResult> writeTagsWithBackup(const std::filesystem::path& path,
                                                          const TagWriteRequest& request);
+
+/// Embeds metadata tags and optional cover art (JPEG/PNG) into a newly created audio file via
+/// lossless FFmpeg stream-copy remux (no audio re-encoding, no `.opus.bak` leftover).
+/// Replaces `path` only after verifying the remuxed temporary file has a readable audio stream.
+[[nodiscard]] Result<void> embedMetadataAndCoverInPlace(const std::filesystem::path& path,
+                                                        const TagWriteRequest& request,
+                                                        std::span<const std::uint8_t> coverBytes = {});
 
 } // namespace opus::audio

@@ -1559,8 +1559,16 @@ Item {
                         delegate: Rectangle {
                             id: onlineRow
                             required property var modelData
+                            required property int index
                             readonly property string rowUrl: String(onlineRow.modelData.streamUrl ?? "")
-                            readonly property bool playing: rowUrl !== "" && PlaybackController.currentPath === rowUrl
+                            readonly property bool playing: (rowUrl !== "" && PlaybackController.currentPath === rowUrl)
+                                || (PlaybackController.hasTrack
+                                    && (PlaybackController.currentPath.startsWith("http://") || PlaybackController.currentPath.startsWith("https://"))
+                                    && PlaybackController.title === String(onlineRow.modelData.title ?? "")
+                                    && PlaybackController.artist === String(onlineRow.modelData.artist ?? ""))
+                            readonly property bool downloaded: PluginManager.downloadedCatalogVersion >= 0
+                                && PluginManager.isOnlineTrackDownloaded(
+                                    String(onlineRow.modelData.title ?? ""), String(onlineRow.modelData.artist ?? ""))
                             width: parent.width
                             height: 62
                             radius: Theme.radius.r12
@@ -1575,8 +1583,9 @@ Item {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onDoubleClicked: PluginManager.playOnlineTrackResult(
-                                    onlineRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                onDoubleClicked: PluginManager.playOnlineTrackList(
+                                    PluginManager.onlineTrackResults, onlineRow.index,
+                                    PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
                             }
 
                             // Cover thumbnail (GPU-rounded via Artwork for remote HTTPS covers)
@@ -1647,11 +1656,17 @@ Item {
                                     height: 34
                                     iconSize: 16
                                     iconName: "download"
-                                    iconColor: Theme.color.labelSecondary
-                                    enabled: !PluginManager.onlineDownloading
-                                    accessibleName: qsTr("Download")
-                                    onClicked: PluginManager.downloadOnlineTrack(
-                                        onlineRow.modelData, AppSettings.networkProxyUrl)
+                                    iconColor: onlineRow.downloaded ? Theme.color.accent : Theme.color.labelSecondary
+                                    enabled: onlineRow.downloaded || !PluginManager.onlineDownloading
+                                    accessibleName: onlineRow.downloaded ? qsTr("Open Folder") : qsTr("Download")
+                                    onClicked: {
+                                        if (onlineRow.downloaded) {
+                                            PluginManager.openDownloadsDirectory();
+                                        } else {
+                                            PluginManager.downloadOnlineTrack(
+                                                onlineRow.modelData, AppSettings.networkProxyUrl);
+                                        }
+                                    }
                                 }
 
                                 Button {
@@ -1660,8 +1675,9 @@ Item {
                                     variant: onlineRow.playing ? "primary" : "secondary"
                                     iconName: "play"
                                     text: onlineRow.playing ? qsTr("Playing") : qsTr("Play")
-                                    onClicked: PluginManager.playOnlineTrackResult(
-                                        onlineRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                    onClicked: PluginManager.playOnlineTrackList(
+                                        PluginManager.onlineTrackResults, onlineRow.index,
+                                        PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
                                 }
                             }
                         }
@@ -1846,7 +1862,7 @@ Item {
                             Column {
                                 anchors.left: activePlCov.right
                                 anchors.leftMargin: Theme.spacing.s12
-                                anchors.right: parent.right
+                                anchors.right: playAllCloudBtn.left
                                 anchors.rightMargin: Theme.spacing.s12
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 2
@@ -1868,6 +1884,21 @@ Item {
                                     elide: Text.ElideRight
                                 }
                             }
+
+                            Button {
+                                id: playAllCloudBtn
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacing.s12
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 32
+                                variant: "primary"
+                                iconName: "play"
+                                enabled: PluginManager.accountPlaylistTracks.length > 0 && !PluginManager.accountPlaylistTracksLoading
+                                text: qsTr("Play All")
+                                onClicked: PluginManager.playOnlineTrackList(
+                                    PluginManager.accountPlaylistTracks, 0,
+                                    PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                            }
                         }
 
                         Repeater {
@@ -1878,7 +1909,14 @@ Item {
                                 required property var modelData
                                 required property int index
                                 readonly property string rowUrl: String(plTrackRow.modelData.streamUrl ?? "")
-                                readonly property bool playing: rowUrl !== "" && PlaybackController.currentPath === rowUrl
+                                readonly property bool playing: (rowUrl !== "" && PlaybackController.currentPath === rowUrl)
+                                    || (PlaybackController.hasTrack
+                                        && (PlaybackController.currentPath.startsWith("http://") || PlaybackController.currentPath.startsWith("https://"))
+                                        && PlaybackController.title === String(plTrackRow.modelData.title ?? "")
+                                        && PlaybackController.artist === String(plTrackRow.modelData.artist ?? ""))
+                                readonly property bool downloaded: PluginManager.downloadedCatalogVersion >= 0
+                                    && PluginManager.isOnlineTrackDownloaded(
+                                        String(plTrackRow.modelData.title ?? ""), String(plTrackRow.modelData.artist ?? ""))
                                 width: parent.width
                                 height: 58
                                 radius: Theme.radius.r12
@@ -1893,8 +1931,9 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onDoubleClicked: PluginManager.playOnlineTrackResult(
-                                        plTrackRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                    onDoubleClicked: PluginManager.playOnlineTrackList(
+                                        PluginManager.accountPlaylistTracks, plTrackRow.index,
+                                        PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
                                 }
 
                                 Artwork {
@@ -1961,11 +2000,17 @@ Item {
                                         height: 32
                                         iconSize: 15
                                         iconName: "download"
-                                        iconColor: Theme.color.labelSecondary
-                                        enabled: !PluginManager.onlineDownloading
-                                        accessibleName: qsTr("Download")
-                                        onClicked: PluginManager.downloadOnlineTrack(
-                                            plTrackRow.modelData, AppSettings.networkProxyUrl)
+                                        iconColor: plTrackRow.downloaded ? Theme.color.accent : Theme.color.labelSecondary
+                                        enabled: plTrackRow.downloaded || !PluginManager.onlineDownloading
+                                        accessibleName: plTrackRow.downloaded ? qsTr("Open Folder") : qsTr("Download")
+                                        onClicked: {
+                                            if (plTrackRow.downloaded) {
+                                                PluginManager.openDownloadsDirectory();
+                                            } else {
+                                                PluginManager.downloadOnlineTrack(
+                                                    plTrackRow.modelData, AppSettings.networkProxyUrl);
+                                            }
+                                        }
                                     }
 
                                     Button {
@@ -1974,8 +2019,9 @@ Item {
                                         variant: plTrackRow.playing ? "primary" : "secondary"
                                         iconName: "play"
                                         text: plTrackRow.playing ? qsTr("Playing") : qsTr("Play")
-                                        onClicked: PluginManager.playOnlineTrackResult(
-                                            plTrackRow.modelData, PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
+                                        onClicked: PluginManager.playOnlineTrackList(
+                                            PluginManager.accountPlaylistTracks, plTrackRow.index,
+                                            PlaybackController, LyricsModel, AppSettings.networkProxyUrl)
                                     }
                                 }
                             }

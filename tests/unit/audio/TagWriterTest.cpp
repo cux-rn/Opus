@@ -115,6 +115,33 @@ TEST(TagWriterTest, RejectsUnsupportedExtensionsWithoutTouchingFile) {
     EXPECT_EQ(fileCount, 1); // No stray backup or temp file left behind
 }
 
+TEST(TagWriterTest, EmbedsMetadataInPlaceWithoutLeavingBackupFiles) {
+    ScopedTempDir tmp("embed_inplace");
+    const std::filesystem::path wav = tmp.dir / "download.wav";
+    test::writeToneWav(wav, 0, 4410);
+
+    TagWriteRequest req;
+    req.title = "Ferry";
+    req.artist = "Tsai Chin";
+    req.album = "Folk Songs";
+
+    const auto res = embedMetadataAndCoverInPlace(wav, req);
+    ASSERT_TRUE(res.has_value()) << res.error().message;
+
+    const auto tags = readTags(wav);
+    ASSERT_TRUE(tags.has_value()) << tags.error().message;
+    EXPECT_EQ(tags->title, "Ferry");
+    EXPECT_EQ(tags->artist, "Tsai Chin");
+    EXPECT_EQ(tags->album, "Folk Songs");
+
+    int fileCount = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(tmp.dir)) {
+        (void)entry;
+        ++fileCount;
+    }
+    EXPECT_EQ(fileCount, 1); // No stray .bak or .tmp files
+}
+
 TEST(SmartCrossfadeTest, AdaptsToBeatCompatibilityAndPreservesGaplessAlbums) {
     // Same album: preserve gapless album transitions.
     EXPECT_DOUBLE_EQ(computeSmartCrossfadeSeconds(128.0, 128.0, 210.0, 200.0, true), 0.0);

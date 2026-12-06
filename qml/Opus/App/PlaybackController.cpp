@@ -2031,6 +2031,25 @@ QString PlaybackController::artist() const {
     return current() ? current()->artist : QString();
 }
 
+QString PlaybackController::album() const {
+    return current() ? current()->album : QString();
+}
+
+double PlaybackController::currentBpm() const {
+    if (const Track* cur = current()) {
+        if (std::isfinite(cur->hintBpm) && cur->hintBpm >= 40.0 && cur->hintBpm <= 300.0) {
+            return cur->hintBpm;
+        }
+    }
+    if (!m_beatTimingPoints.isEmpty()) {
+        const double beatLen = m_beatTimingPoints.first().toMap().value(QStringLiteral("beatLengthMs")).toDouble();
+        if (std::isfinite(beatLen) && beatLen >= 200.0 && beatLen <= 1500.0) {
+            return 60000.0 / beatLen;
+        }
+    }
+    return 0.0;
+}
+
 QString PlaybackController::titleFont() const {
     return design::Fonts::familyForText(title());
 }
@@ -3810,7 +3829,7 @@ void PlaybackController::playRadioStream(const QString& url, const QString& stat
 
 void PlaybackController::playOnlineTrack(const QString& url, const QString& title, const QString& artist,
                                          const QString& coverUrl, double durationSec,
-                                         const QString& proxyUrl, double hintBpm) {
+                                         const QString& proxyUrl, double hintBpm, const QString& album) {
     const QString cleanedUrl = url.trimmed();
     if (!cleanedUrl.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) &&
         !cleanedUrl.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
@@ -3838,7 +3857,8 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
                        {},
                        std::max(0.0, durationSec),
                        -1,
-                       (std::isfinite(hintBpm) && hintBpm >= 40.0 && hintBpm <= 300.0) ? hintBpm : 0.0});
+                       (std::isfinite(hintBpm) && hintBpm >= 40.0 && hintBpm <= 300.0) ? hintBpm : 0.0,
+                       album.trimmed()});
     std::vector<PlaybackEngine::QueueItem> items;
     items.push_back({cleanedUrl, 0.0, -1.0});
 
@@ -4277,10 +4297,28 @@ void PlaybackController::togglePlay() {
 }
 
 void PlaybackController::next() {
+    const Track* cur = current();
+    if (m_onlineQueueActive && m_queue.size() == 1 && cur != nullptr &&
+        (cur->path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+         cur->path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))) {
+        emit onlineNextRequested();
+        return;
+    }
     QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->next(); }, Qt::QueuedConnection);
 }
 
 void PlaybackController::previous() {
+    const Track* cur = current();
+    if (m_onlineQueueActive && m_queue.size() == 1 && cur != nullptr &&
+        (cur->path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+         cur->path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))) {
+        if (m_state.position > 4.0) {
+            seek(0.0);
+            return;
+        }
+        emit onlinePreviousRequested();
+        return;
+    }
     QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->previous(); }, Qt::QueuedConnection);
 }
 
@@ -5441,9 +5479,7 @@ void PlaybackController::updateTrackWaveformAsync() {
         m_waveformCancel->store(true, std::memory_order_relaxed);
     }
     const Track* cur = current();
-    if (cur == nullptr || cur->path.isEmpty() ||
-        cur->path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
-        cur->path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+    if (cur == nullptr || cur->path.isEmpty()) {
         if (!m_trackWaveform.isEmpty()) {
             m_trackWaveform.clear();
             emit trackWaveformChanged();
@@ -5469,9 +5505,53 @@ void PlaybackController::updateTrackWaveformAsync() {
     const std::filesystem::path fsPath(cur->path.toStdWString());
     const double cueStart = cur->cueStart;
     const double cueEnd = cur->cueEnd;
+    const std::string proxyUtf8 = m_streamHttpProxyUrl.toUtf8().toStdString();
     QPointer<PlaybackController> self(this);
-    QThreadPool::globalInstance()->start([self, gen, cancel, fsPath, cueStart, cueEnd, cacheKey] {
-        auto peaks = audio::extractWaveformPeaks(fsPath, 96, cueStart, cueEnd, cancel.get());
+    QThreadPool::globalInstance()->start([self, gen, cancel, fsPath, cueStart, cueEnd, proxyUtf8, cacheKey] {
+        auto peaks = audio::extractWaveformPeaks(fsPath, 96, cueStart, cueEnd, cancel.get(), proxyUtf8);
+        if (!self || !peaks || peaks->empty()) {
+            return;
+        }
+        QVariantList list;
+        list.reserve(static_cast<qsizetype>(peaks->size()));
+        for (float v : *peaks) {
+            list.append(static_cast<double>(v));
+        }
+        QMetaObject::invokeMethod(
+            self,
+            [self, gen, cacheKey, list = std::move(list)]() mutable {
+                if (!self || gen != self->m_waveformGeneration) {
+                    return;
+                }
+                if (self->m_waveformCache.size() >= 32) {
+                    self->m_waveformCache.clear();
+                }
+                self->m_waveformCache.insert(cacheKey, list);
+                self->m_trackWaveform = std::move(list);
+                emit self->trackWaveformChanged();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void PlaybackController::loadWaveformFromLocalFile(const QString& localPath) {
+    const Track* cur = current();
+    const QString trimmed = localPath.trimmed();
+    if (cur == nullptr || trimmed.isEmpty() || !QFileInfo::exists(trimmed)) {
+        return;
+    }
+    const std::uint64_t gen = ++m_waveformGeneration;
+    if (m_waveformCancel) {
+        m_waveformCancel->store(true, std::memory_order_relaxed);
+    }
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    m_waveformCancel = cancel;
+    const QString cacheKey = cur->path + QLatin1Char('#') +
+                             QString::number(static_cast<qint64>(std::llround(cur->cueStart * 1000.0)));
+    const std::filesystem::path fsPath(trimmed.toStdWString());
+    QPointer<PlaybackController> self(this);
+    QThreadPool::globalInstance()->start([self, gen, cancel, fsPath, cacheKey] {
+        auto peaks = audio::extractWaveformPeaks(fsPath, 96, 0.0, -1.0, cancel.get());
         if (!self || !peaks || peaks->empty()) {
             return;
         }

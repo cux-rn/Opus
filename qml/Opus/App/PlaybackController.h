@@ -52,6 +52,7 @@ class PlaybackController : public QObject {
     Q_PROPERTY(bool hasTrack READ hasTrack NOTIFY trackChanged)
     Q_PROPERTY(QString title READ title NOTIFY trackChanged)
     Q_PROPERTY(QString artist READ artist NOTIFY trackChanged)
+    Q_PROPERTY(QString album READ album NOTIFY trackChanged)
     Q_PROPERTY(QString titleFont READ titleFont NOTIFY trackChanged)
     Q_PROPERTY(QString artistFont READ artistFont NOTIFY trackChanged)
     Q_PROPERTY(QUrl artwork READ artwork NOTIFY trackChanged)
@@ -255,6 +256,7 @@ public:
         double duration = 0.0;
         int previewTimeMs = -1;
         double hintBpm = 0.0; ///< Optional authoritative BPM hint (e.g. NetEase Music Wiki).
+        QString album;
     };
     struct State {
         int generation = 0;        ///< Which queue the snapshot belongs to.
@@ -299,6 +301,8 @@ public:
     [[nodiscard]] bool hasTrack() const { return current() != nullptr; }
     [[nodiscard]] QString title() const;
     [[nodiscard]] QString artist() const;
+    [[nodiscard]] QString album() const;
+    [[nodiscard]] double currentBpm() const;
     [[nodiscard]] QString titleFont() const;
     [[nodiscard]] QString artistFont() const;
     [[nodiscard]] QUrl artwork() const;
@@ -540,7 +544,12 @@ public:
     /// metadata through Opus's 64-bit Hi-Fi DSP chain, Beat Orb, and synced lyrics pipeline.
     Q_INVOKABLE void playOnlineTrack(const QString& url, const QString& title, const QString& artist = {},
                                      const QString& coverUrl = {}, double durationSec = 0.0,
-                                     const QString& proxyUrl = {}, double hintBpm = 0.0);
+                                     const QString& proxyUrl = {}, double hintBpm = 0.0,
+                                     const QString& album = {});
+    /// Marks whether an external online playlist/search queue owns Next/Previous navigation.
+    void setOnlineQueueActive(bool active) { m_onlineQueueActive = active; }
+    /// Extracts the 96-bar waveform scrubber for the active track from a freshly downloaded local file.
+    Q_INVOKABLE void loadWaveformFromLocalFile(const QString& localPath);
     /// Plays one song directly by its entry index in `library->entries()` (used by CommandPalette).
     Q_INVOKABLE void playLibraryEntry(opus::ui::LibraryModel* library, int entryIndex);
     /// Plays all tracks belonging to one album or artist group directly (for grid hover Play).
@@ -651,6 +660,8 @@ signals:
     void modesChanged();
     void upNextChanged();
     void queueEnded();
+    void onlineNextRequested();
+    void onlinePreviousRequested();
     void outputChanged();
     void spatialChanged();
     void convolverChanged();
@@ -760,6 +771,7 @@ private:
     std::uint64_t m_kiaiGeneration = 0;
     QVariantList m_beatTimingPoints;
     bool m_hasManualBeatOverride = false;
+    bool m_onlineQueueActive = false;
     QPointer<LibraryModel> m_companionLibrary;
     QString m_companionSource;
     QString m_companionAudioPath;

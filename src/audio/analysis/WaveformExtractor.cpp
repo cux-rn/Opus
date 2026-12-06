@@ -12,23 +12,28 @@ namespace opus::audio {
 
 Result<std::vector<float>> extractWaveformPeaks(const std::filesystem::path& path, std::size_t bucketCount,
                                                 double startSeconds, double endSeconds,
-                                                const std::atomic_bool* cancel) {
+                                                const std::atomic_bool* cancel, std::string_view httpProxy) {
     if (bucketCount < 4 || bucketCount > 1024) {
         return makeError(ErrorCode::InvalidArgument, "bucketCount out of range");
     }
     const std::u8string u8 = path.u8string();
-    if (Decoder::isStreamUrl(std::string_view(reinterpret_cast<const char*>(u8.data()), u8.size()))) {
-        return makeError(ErrorCode::Unsupported, "live streams do not have a fixed waveform");
-    }
+    const std::string_view utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    const bool isHttp = Decoder::isStreamUrl(utf8);
 
-    auto opened = Decoder::open(path);
+    auto opened = isHttp ? Decoder::openUrl(utf8, httpProxy) : Decoder::open(path);
     if (!opened) {
         return tl::unexpected(opened.error());
     }
     Decoder& decoder = **opened;
+    if (isHttp && (decoder.isLiveStream() || decoder.durationFrames() <= 0)) {
+        return makeError(ErrorCode::Unsupported, "live streams do not have a fixed waveform");
+    }
     const SourceFormat& fmt = decoder.format();
     if (fmt.sampleRate <= 0 || fmt.sampleRate > 768000 || fmt.channels <= 0 || fmt.channels > 32) {
         return makeError(ErrorCode::Corrupt, "invalid audio stream format");
+    }
+    if (isHttp && decoder.durationFrames() > static_cast<std::int64_t>(fmt.sampleRate) * 20 * 60) {
+        return makeError(ErrorCode::Unsupported, "remote stream too long for background waveform decode");
     }
 
     const std::int64_t startFrame =

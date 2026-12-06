@@ -134,15 +134,18 @@ TEST_F(AppSettingsFixture, CompactListAndCloseToTrayPersist) {
     EXPECT_FALSE(settings.compactList());
     EXPECT_FALSE(settings.closeToTray());
     EXPECT_FALSE(settings.reducedEffects());
+    EXPECT_TRUE(settings.showLyricsTranslation());
     settings.setCompactList(true);
     settings.setCloseToTray(true);
     settings.setReducedEffects(true);
+    settings.setShowLyricsTranslation(false);
 
     AppSettings::setFilePathForTests(m_path);
     (void)AppSettings::initStartup({}, {});
     EXPECT_TRUE(settings.compactList());
     EXPECT_TRUE(settings.closeToTray());
     EXPECT_TRUE(settings.reducedEffects());
+    EXPECT_FALSE(settings.showLyricsTranslation());
 }
 
 TEST_F(AppSettingsFixture, MiniPlayerPositionPersistsAndStartsClosed) {

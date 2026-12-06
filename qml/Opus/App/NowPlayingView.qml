@@ -965,9 +965,12 @@ Item {
                     readonly property bool isOnlineStream: PlaybackController.hasTrack
                         && (PlaybackController.currentPath.startsWith("http://")
                             || PlaybackController.currentPath.startsWith("https://"))
-                    readonly property bool savedThisTrack: PluginManager.onlineDownloadOk
-                        && !PluginManager.onlineDownloading
-                        && PluginManager.onlineDownloadTitle === PlaybackController.title
+                    readonly property bool alreadyOnDisk: isOnlineStream
+                        && PluginManager.downloadedCatalogVersion >= 0
+                        && PluginManager.isOnlineTrackDownloaded(PlaybackController.title, PlaybackController.artist)
+                    readonly property bool savedThisTrack: !PluginManager.onlineDownloading && (
+                        alreadyOnDisk
+                        || (PluginManager.onlineDownloadOk && PluginManager.onlineDownloadTitle === PlaybackController.title))
                     visible: isOnlineStream
                     anchors.verticalCenter: parent.verticalCenter
                     width: onlineDlRow.implicitWidth + 2 * Theme.spacing.s12
@@ -1335,6 +1338,61 @@ Item {
                     }
                 }
                 // Dedicated Lyrics Tools pill (Online Lyrics Search, Lyrics Studio, Style & Size)
+                // Quick Lyrics Translation toggle / on-demand online translate pill ("译")
+                Rectangle {
+                    id: lyricTranslatePill
+                    readonly property bool activeOn: LyricsModel.translating || (LyricsModel.hasTranslation && AppSettings.showLyricsTranslation)
+                    readonly property string targetLangCode: {
+                        const eff = String(LanguageManager.effectiveLanguage ?? "zh_CN");
+                        if (eff === "ja") return "ja";
+                        if (eff === "en") return "en";
+                        return "zh-CN";
+                    }
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: PlaybackController.hasTrack && LyricsModel.hasLyrics && !LyricsModel.instrumentalOnly
+                    width: lyricTranslateLabel.implicitWidth + 2 * Theme.spacing.s10
+                    height: 30
+                    radius: height / 2
+                    color: activeOn
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                        : lyricTranslateArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                    border.width: activeOn ? 1 : 0
+                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.55)
+
+                    Label {
+                        id: lyricTranslateLabel
+                        anchors.centerIn: parent
+                        text: LyricsModel.translating ? qsTr("Translating…") : qsTr("TR")
+                        textStyle: Theme.typography.captionStrong
+                        color: lyricTranslatePill.activeOn ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                    }
+
+                    MouseArea {
+                        id: lyricTranslateArea
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: mouse => {
+                            if (LyricsModel.translating)
+                                return;
+                            if (mouse.button === Qt.RightButton) {
+                                AppSettings.showLyricsTranslation = true;
+                                LyricsModel.translateCurrentLyrics(
+                                    lyricTranslatePill.targetLangCode, AppSettings.networkProxyUrl, true);
+                                return;
+                            }
+                            if (LyricsModel.hasTranslation) {
+                                AppSettings.showLyricsTranslation = !AppSettings.showLyricsTranslation;
+                            } else {
+                                AppSettings.showLyricsTranslation = true;
+                                LyricsModel.translateCurrentLyrics(
+                                    lyricTranslatePill.targetLangCode, AppSettings.networkProxyUrl, false);
+                            }
+                        }
+                    }
+                }
+
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: PlaybackController.hasTrack
@@ -2548,6 +2606,7 @@ Item {
                 active: overlay.visible && shown
                 styleMode: AppSettings.lyricsStyle
                 fontScale: AppSettings.lyricsFontScale
+                showTranslation: AppSettings.showLyricsTranslation
                 showRomaji: AppSettings.showRomajiLyrics
                 romajiAligned: AppSettings.romajiAligned
                 onSeekRequested: seconds => PlaybackController.seek(Math.max(0, seconds - LyricsModel.offsetMs / 1000.0))
@@ -3184,6 +3243,77 @@ Item {
                         accessibleName: qsTr("Show Lyrics")
                         onToggled: checked => AppSettings.nowPlayingLyricsOpen = checked
                     }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 30
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.s4
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Lyrics Translation")
+                        textStyle: Theme.typography.callout
+                        color: Theme.darkPalette.labelPrimary
+                    }
+                    Toggle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: AppSettings.showLyricsTranslation
+                        accessibleName: qsTr("Lyrics Translation")
+                        onToggled: checked => AppSettings.showLyricsTranslation = checked
+                    }
+                }
+
+                Rectangle {
+                    visible: LyricsModel.hasLyrics && !LyricsModel.instrumentalOnly
+                    width: parent.width
+                    height: 30
+                    radius: Theme.radius.r8
+                    color: LyricsModel.translating
+                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.22)
+                        : onlineTransBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+                    border.width: 1
+                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b,
+                        LyricsModel.translating ? 0.55 : 0.24)
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: LyricsModel.translating
+                            ? qsTr("Translating online…")
+                            : LyricsModel.hasTranslation
+                            ? qsTr("Re-translate Online")
+                            : qsTr("Translate Lyrics Online")
+                        textStyle: Theme.typography.captionStrong
+                        color: LyricsModel.translating ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                    }
+                    MouseArea {
+                        id: onlineTransBtnArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: LyricsModel.translating ? Qt.ArrowCursor : Qt.PointingHandCursor
+                        onClicked: {
+                            if (LyricsModel.translating)
+                                return;
+                            AppSettings.showLyricsTranslation = true;
+                            LyricsModel.translateCurrentLyrics(
+                                lyricTranslatePill.targetLangCode,
+                                AppSettings.networkProxyUrl,
+                                LyricsModel.hasTranslation);
+                        }
+                    }
+                }
+
+                Label {
+                    visible: LyricsModel.translationError !== "" && !LyricsModel.translating
+                    width: parent.width
+                    leftPadding: Theme.spacing.s4
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    text: LyricsModel.translationError
+                    textStyle: Theme.typography.caption
+                    color: "#F5C469"
                 }
 
                 Item {
@@ -5658,7 +5788,7 @@ Item {
                     if (orbStage.upcomingLineIdx < 0)
                         return "";
                     const r = AppSettings.showRomajiLyrics ? String(orbStage.upcomingLine.romaji ?? "") : "";
-                    const t = String(orbStage.upcomingLine.translation ?? "");
+                    const t = AppSettings.showLyricsTranslation ? String(orbStage.upcomingLine.translation ?? "") : "";
                     if (r !== "" && t !== "")
                         return r + "  ·  " + t;
                     return r !== "" ? r : t;
@@ -5766,7 +5896,7 @@ Item {
                 ? LyricsModel.lineIndexAt(stage.smoothPosition) : -1
             readonly property var activeLine: activeLineIdx >= 0 ? LyricsModel.lineAt(activeLineIdx) : ({})
             readonly property string primaryText: String(activeLine.text ?? "")
-            readonly property string transText: String(activeLine.translation ?? "")
+            readonly property string transText: AppSettings.showLyricsTranslation ? String(activeLine.translation ?? "") : ""
             readonly property string romajiText: AppSettings.showRomajiLyrics ? String(activeLine.romaji ?? "") : ""
             readonly property var romajiSegments: (AppSettings.showRomajiLyrics && AppSettings.romajiAligned && activeLine.romajiSegments)
                 ? activeLine.romajiSegments : []

@@ -119,7 +119,7 @@ Window {
     }
     readonly property string romajiText: (!isInterlude && AppSettings.showRomajiLyrics && activeLine.romaji)
         ? String(activeLine.romaji).trim() : ""
-    readonly property string translationText: (!isInterlude && activeLine.translation)
+    readonly property string translationText: (!isInterlude && AppSettings.showLyricsTranslation && activeLine.translation)
         ? String(activeLine.translation).trim() : ""
     readonly property string nextPreviewText: (translationText === "" && nextLine.text)
         ? String(nextLine.text).trim() : ""

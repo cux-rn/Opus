@@ -1822,6 +1822,14 @@
         <translation>已保存：%1</translation>
     </message>
     <message>
+        <source>Already downloaded: %1</source>
+        <translation>已下载：%1</translation>
+    </message>
+    <message>
+        <source>Embedding cover &amp; tags…</source>
+        <translation>正在写入封面与标签…</translation>
+    </message>
+    <message>
         <source>Lyrics Style</source>
         <translation>歌词样式</translation>
     </message>
@@ -1848,6 +1856,30 @@
     <message>
         <source>Clear Bound Lyrics</source>
         <translation>清除已绑定歌词</translation>
+    </message>
+    <message>
+        <source>TR</source>
+        <translation>译</translation>
+    </message>
+    <message>
+        <source>Translating…</source>
+        <translation>翻译中…</translation>
+    </message>
+    <message>
+        <source>Lyrics Translation</source>
+        <translation>显示歌词翻译</translation>
+    </message>
+    <message>
+        <source>Translate Lyrics Online</source>
+        <translation>联网翻译歌词</translation>
+    </message>
+    <message>
+        <source>Re-translate Online</source>
+        <translation>重新联网翻译</translation>
+    </message>
+    <message>
+        <source>Translating online…</source>
+        <translation>正在联网翻译歌词…</translation>
     </message>
     <message>
         <source>Japanese Romaji</source>
@@ -2809,6 +2841,10 @@ Title - Artist
     <message>
         <source>%1 · %2 tracks</source>
         <translation>%1 · %2 首曲目</translation>
+    </message>
+    <message>
+        <source>Play All</source>
+        <translation>全部播放</translation>
     </message>
 </context>
 <context>
@@ -5683,6 +5719,13 @@ Title - Artist
     </message>
 </context>
 <context>
+    <name>opus::ui::LyricsModel</name>
+    <message>
+        <source>Lyrics are already in the target language or could not be translated.</source>
+        <translation>当前歌词已是目标语言，或未能获取到有效译文。</translation>
+    </message>
+</context>
+<context>
     <name>opus::ui::PluginManager</name>
     <message>
         <source>No playable online tracks matched this query.</source>
@@ -5783,6 +5826,14 @@ Title - Artist
     <message>
         <source>Saved to %1</source>
         <translation>已保存：%1</translation>
+    </message>
+    <message>
+        <source>Already downloaded: %1</source>
+        <translation>已下载：%1</translation>
+    </message>
+    <message>
+        <source>Embedding cover &amp; tags…</source>
+        <translation>正在写入封面与标签…</translation>
     </message>
     <message>
         <source>Download failed.</source>
