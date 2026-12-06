@@ -550,6 +550,9 @@ public:
     void setOnlineQueueActive(bool active) { m_onlineQueueActive = active; }
     /// Extracts the 96-bar waveform scrubber for the active track from a freshly downloaded local file.
     Q_INVOKABLE void loadWaveformFromLocalFile(const QString& localPath);
+    /// Synchronously stops playback and releases the audio file handle if `path` is currently open
+    /// or pre-queued, so Windows `moveToTrash` / file deletion never hits a sharing violation.
+    Q_INVOKABLE void stopIfPlayingPath(const QString& path);
     /// Plays one song directly by its entry index in `library->entries()` (used by CommandPalette).
     Q_INVOKABLE void playLibraryEntry(opus::ui::LibraryModel* library, int entryIndex);
     /// Plays all tracks belonging to one album or artist group directly (for grid hover Play).

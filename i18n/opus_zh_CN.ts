@@ -5048,6 +5048,34 @@ Title - Artist
         <source>Add to “%1”</source>
         <translation>添加到“%1”</translation>
     </message>
+    <message>
+        <source>Move to Recycle Bin…</source>
+        <translation>移至回收站…</translation>
+    </message>
+    <message>
+        <source>Move Song to Recycle Bin?</source>
+        <translation>将歌曲移至回收站？</translation>
+    </message>
+    <message>
+        <source>This audio belongs to a rhythm-game beatmap folder (%1). Moving it to the Recycle Bin may affect that beatmap, and you can restore it from the Recycle Bin anytime.</source>
+        <translation>该音频属于音游谱面目录（%1）。移至回收站可能会影响对应谱面游玩，但随时可以从系统回收站恢复。</translation>
+    </message>
+    <message>
+        <source>The audio file (and any matching .lrc sidecar) will be moved to the Windows Recycle Bin and can be restored anytime.</source>
+        <translation>该音频文件（以及同目录下的同名 .lrc 歌词）将被移至 Windows 回收站，随时可以恢复。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Move to Recycle Bin</source>
+        <translation>移至回收站</translation>
+    </message>
+    <message>
+        <source>Failed to delete file.</source>
+        <translation>删除文件失败。</translation>
+    </message>
 </context>
 <context>
     <name>SpeedPanel</name>
@@ -5571,6 +5599,22 @@ Title - Artist
     <message>
         <source>Local Library</source>
         <translation>本地曲库</translation>
+    </message>
+    <message>
+        <source>Invalid local file path.</source>
+        <translation>无效的本地文件路径。</translation>
+    </message>
+    <message>
+        <source>Audio file no longer exists on disk.</source>
+        <translation>磁盘上已找不到该音频文件。</translation>
+    </message>
+    <message>
+        <source>Cannot delete a single CUE sheet track because it shares a single album image file.</source>
+        <translation>无法单独删除 CUE 分轨曲目，因为它与其他曲目共用同一个整轨音频文件。</translation>
+    </message>
+    <message>
+        <source>Failed to move file to Recycle Bin (it may be open in another program).</source>
+        <translation>移至回收站失败（文件可能正被其他程序占用）。</translation>
     </message>
 </context>
 <context>

@@ -5048,6 +5048,34 @@ Title - Artist
         <source>Add to “%1”</source>
         <translation>「%1」に追加</translation>
     </message>
+    <message>
+        <source>Move to Recycle Bin…</source>
+        <translation>ごみ箱へ移動…</translation>
+    </message>
+    <message>
+        <source>Move Song to Recycle Bin?</source>
+        <translation>この曲をごみ箱へ移動しますか？</translation>
+    </message>
+    <message>
+        <source>This audio belongs to a rhythm-game beatmap folder (%1). Moving it to the Recycle Bin may affect that beatmap, and you can restore it from the Recycle Bin anytime.</source>
+        <translation>この音声は音ゲー譜面フォルダ（%1）に属しています。ごみ箱へ移動すると譜面に影響する場合がありますが、いつでも元に戻せます。</translation>
+    </message>
+    <message>
+        <source>The audio file (and any matching .lrc sidecar) will be moved to the Windows Recycle Bin and can be restored anytime.</source>
+        <translation>音声ファイル（および同名の .lrc 歌詞）は Windows のごみ箱へ移動され、いつでも復元できます。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Move to Recycle Bin</source>
+        <translation>ごみ箱へ移動</translation>
+    </message>
+    <message>
+        <source>Failed to delete file.</source>
+        <translation>ファイルの削除に失敗しました。</translation>
+    </message>
 </context>
 <context>
     <name>SpeedPanel</name>
@@ -5571,6 +5599,22 @@ Title - Artist
     <message>
         <source>Local Library</source>
         <translation>ローカルライブラリ</translation>
+    </message>
+    <message>
+        <source>Invalid local file path.</source>
+        <translation>無効なローカルファイルパスです。</translation>
+    </message>
+    <message>
+        <source>Audio file no longer exists on disk.</source>
+        <translation>ディスク上に音声ファイルが見つかりません。</translation>
+    </message>
+    <message>
+        <source>Cannot delete a single CUE sheet track because it shares a single album image file.</source>
+        <translation>単一のアルバムイメージを共有しているため、CUE トラック単体は削除できません。</translation>
+    </message>
+    <message>
+        <source>Failed to move file to Recycle Bin (it may be open in another program).</source>
+        <translation>ごみ箱への移動に失敗しました（他のアプリで使用中の可能性があります）。</translation>
     </message>
 </context>
 <context>

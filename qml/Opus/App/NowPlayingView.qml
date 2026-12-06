@@ -2937,11 +2937,12 @@ Item {
             anchors.rightMargin: Theme.spacing.s32
             y: 68
             width: 268
-            height: lyricsMenuCol.implicitHeight + 2 * Theme.spacing.s12
+            height: Math.min(Math.max(200, overlay.height - 96), lyricsMenuCol.implicitHeight + 2 * Theme.spacing.s12)
             radius: Theme.radius.r12
             color: Theme.darkPalette.surfaceRaised
             border.width: 1
             border.color: Theme.darkPalette.separator
+            clip: true
             transformOrigin: Item.TopRight
             scale: Motion.reduceMotion ? 1.0 : (0.94 + lyricsMenuPop.value * 0.06)
             transform: Translate { y: Motion.reduceMotion ? 0 : -(1.0 - lyricsMenuPop.value) * 8 }
@@ -2954,13 +2955,24 @@ Item {
                 }
             }
 
-            Column {
-                id: lyricsMenuCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
+            Flickable {
+                id: lyricsMenuFlick
+                anchors.fill: parent
                 anchors.margins: Theme.spacing.s12
-                spacing: Theme.spacing.s8
+                contentWidth: width
+                contentHeight: lyricsMenuCol.implicitHeight
+                clip: true
+                interactive: false
+                boundsBehavior: Flickable.StopAtBounds
+
+                WheelScroller {
+                    flickable: lyricsMenuFlick
+                }
+
+                Column {
+                    id: lyricsMenuCol
+                    width: lyricsMenuFlick.width
+                    spacing: Theme.spacing.s8
 
                 Rectangle {
                     width: parent.width
@@ -3128,6 +3140,7 @@ Item {
 
                     Row {
                         width: parent.width
+                        height: 26
                         spacing: 3
 
                         Repeater {
@@ -3368,6 +3381,7 @@ Item {
 
                 Row {
                     width: parent.width
+                    height: 28
                     spacing: Theme.spacing.s4
 
                     Repeater {
@@ -3491,6 +3505,7 @@ Item {
                             }
                         }
                     }
+                }
                 }
             }
         }

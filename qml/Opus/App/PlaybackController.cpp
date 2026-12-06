@@ -793,6 +793,19 @@ public:
         publish();
     }
 
+    void stopAndClear() {
+        m_player->stop();
+        m_timer->stop();
+        m_items.clear();
+        m_entries.clear();
+        m_playing = false;
+        m_error.clear();
+        m_finishedTicks = 0;
+        m_queueEndedPending = false;
+        ++m_generation;
+        publish();
+    }
+
     void next() {
         if (const auto at = current()) {
             if (const auto following = m_order.next(*at)) {
@@ -4294,6 +4307,34 @@ void PlaybackController::clearManualBeatGrid() {
 
 void PlaybackController::togglePlay() {
     QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->togglePlay(); }, Qt::QueuedConnection);
+}
+
+void PlaybackController::stopIfPlayingPath(const QString& path) {
+    const QString target = QDir::fromNativeSeparators(path.trimmed()).toLower();
+    if (target.isEmpty() || m_queue.empty()) {
+        return;
+    }
+    bool matched = false;
+    for (const Track& t : m_queue) {
+        if (QDir::fromNativeSeparators(t.path.trimmed()).toLower() == target) {
+            matched = true;
+            break;
+        }
+    }
+    if (!matched) {
+        return;
+    }
+    ++m_generation;
+    m_queue.clear();
+    m_onlineQueueActive = false;
+    m_state = State{};
+    m_state.generation = m_generation;
+    m_trackWaveform.clear();
+    QMetaObject::invokeMethod(m_engine, [e = m_engine] { e->stopAndClear(); }, Qt::BlockingQueuedConnection);
+    emit trackWaveformChanged();
+    emit trackChanged();
+    emit stateChanged();
+    emit upNextChanged();
 }
 
 void PlaybackController::next() {

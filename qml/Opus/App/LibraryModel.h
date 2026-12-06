@@ -196,6 +196,10 @@ public:
     /// Looks for osu! and Malody song folders in the usual places. Returns how many it added.
     Q_INVOKABLE int findRhythmGameFolders();
     Q_INVOKABLE void rescan();
+    /// Moves a local audio file (and its matching `.lrc` sidecar for plain music-folder tracks) to the
+    /// OS Recycle Bin (`QFile::moveToTrash`) and removes it from the library immediately. Refuses CUE
+    /// virtual subtracks that share a backing album image. Returns `{ ok, error, trashedPath }`.
+    Q_INVOKABLE [[nodiscard]] QVariantMap moveTrackToTrash(const QString& path);
     /// Clears cached folder mtimes & track index (preserving loudness_cache) and runs a fresh full scan.
     Q_INVOKABLE void rebuildLibrary();
     /// Clears disk cover thumbnails in `%LOCALAPPDATA%/Opus/cache/thumbs` asynchronously.

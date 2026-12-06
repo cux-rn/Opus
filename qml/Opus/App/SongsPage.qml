@@ -33,6 +33,13 @@ Item {
     property real menuBpm: 0
     property real menuX: 0
     property real menuY: 0
+    /// Explicit confirmation modal state for moving a local song file to the OS Recycle Bin.
+    property bool deleteConfirmOpen: false
+    property string deleteConfirmPath: ""
+    property string deleteConfirmTitle: ""
+    property string deleteConfirmArtist: ""
+    property string deleteConfirmSource: ""
+    property string deleteConfirmError: ""
     /// Inline playlist rename state.
     property bool renamingPlaylist: false
     /// Overflow popover menu for secondary playlist / batch header actions.
@@ -201,8 +208,9 @@ Item {
         page.menuSource = trackSource;
         page.menuMapper = trackMapper;
         page.menuBpm = trackBpm;
-        page.menuX = Math.max(Theme.spacing.s16, Math.min(page.width - menuCard.width - Theme.spacing.s16, px));
-        page.menuY = Math.max(Theme.spacing.s16, Math.min(page.height - menuCard.height - page.bottomInset, py));
+        page.menuX = px;
+        page.menuY = py;
+        menuFlick.contentY = 0;
         page.menuOpen = true;
     }
 
@@ -1575,18 +1583,21 @@ Item {
 
     Rectangle {
         id: menuCard
+        readonly property real safeBottom: Math.max(Theme.spacing.s16 + 120, page.height - page.bottomInset - Theme.spacing.s12)
+        readonly property real maxMenuHeight: Math.max(120, safeBottom - Theme.spacing.s16)
         opacity: page.menuOpen ? 1.0 : 0.0
         visible: opacity > 0.01
         enabled: page.menuOpen
-        z: 6
-        x: page.menuX
-        y: page.menuY
-        width: 224
-        height: menuColumn.implicitHeight + 2 * Theme.spacing.s8
+        z: 12
+        width: 232
+        height: Math.min(maxMenuHeight, menuColumn.implicitHeight + 2 * Theme.spacing.s8)
+        x: Math.max(Theme.spacing.s16, Math.min(page.width - width - Theme.spacing.s16, page.menuX))
+        y: Math.max(Theme.spacing.s16, Math.min(safeBottom - height, page.menuY))
         radius: Theme.radius.r12
         color: Theme.color.surfaceRaised
         border.width: 1
         border.color: Theme.color.glassEdge
+        clip: true
         transformOrigin: Item.TopLeft
         scale: Motion.reduceMotion ? 1.0 : (0.94 + menuPop.value * 0.06)
         transform: Translate { y: Motion.reduceMotion ? 0 : (1.0 - menuPop.value) * -6 }
@@ -1599,13 +1610,24 @@ Item {
             }
         }
 
-        Column {
-            id: menuColumn
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
+        Flickable {
+            id: menuFlick
+            anchors.fill: parent
             anchors.margins: Theme.spacing.s8
-            spacing: Theme.spacing.s2
+            contentWidth: width
+            contentHeight: menuColumn.implicitHeight
+            clip: true
+            interactive: false
+            boundsBehavior: Flickable.StopAtBounds
+
+            WheelScroller {
+                flickable: menuFlick
+            }
+
+            Column {
+                id: menuColumn
+                width: menuFlick.width
+                spacing: Theme.spacing.s2
 
             // Play Next
             Rectangle {
@@ -2079,6 +2101,196 @@ Item {
                         onClicked: {
                             UserLibrary.addTrackToPlaylist(addPlRow.modelData.id, page.menuPath);
                             page.menuOpen = false;
+                        }
+                    }
+                }
+            }
+
+            // Destructive action: Move local song file to OS Recycle Bin (with explicit confirmation)
+            Rectangle {
+                visible: page.menuPath !== "" && !page.menuPath.startsWith("http://") && !page.menuPath.startsWith("https://")
+                width: menuColumn.width
+                height: 1
+                color: Theme.color.separator
+            }
+
+            Rectangle {
+                visible: page.menuPath !== "" && !page.menuPath.startsWith("http://") && !page.menuPath.startsWith("https://")
+                width: menuColumn.width
+                height: 32
+                radius: Theme.radius.r8
+                color: deleteMenuArea.containsMouse
+                    ? Qt.rgba(Theme.color.danger.r, Theme.color.danger.g, Theme.color.danger.b, 0.14)
+                    : "transparent"
+
+                Label {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Theme.spacing.s12
+                    anchors.rightMargin: Theme.spacing.s12
+                    text: qsTr("Move to Recycle Bin…")
+                    textStyle: Theme.typography.callout
+                    color: Theme.color.danger
+                }
+                MouseArea {
+                    id: deleteMenuArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        page.deleteConfirmPath = page.menuPath;
+                        page.deleteConfirmTitle = page.menuTitle;
+                        page.deleteConfirmArtist = page.menuArtist;
+                        page.deleteConfirmSource = page.menuSource;
+                        page.deleteConfirmError = "";
+                        page.menuOpen = false;
+                        page.deleteConfirmOpen = true;
+                    }
+                }
+            }
+            }
+        }
+    }
+
+    // Explicit Recycle Bin confirmation dialog
+    Spring {
+        id: deleteModalPop
+        spec: Motion.snappy
+        target: page.deleteConfirmOpen ? 1.0 : 0.0
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        z: 20
+        color: Qt.rgba(0, 0, 0, 0.48)
+        opacity: page.deleteConfirmOpen ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: page.deleteConfirmOpen
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Motion.reduceMotion ? 0 : 150
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Motion.easeStandard
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: page.deleteConfirmOpen = false
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(440, page.width - 2 * Theme.spacing.s24)
+            height: deleteModalCol.implicitHeight + 2 * Theme.spacing.s24
+            radius: Theme.radius.r16
+            color: Theme.color.surfaceRaised
+            border.width: 1
+            border.color: Theme.color.glassEdge
+            scale: Motion.reduceMotion ? 1.0 : (0.94 + deleteModalPop.value * 0.06)
+
+            MouseArea {
+                anchors.fill: parent
+            }
+
+            Column {
+                id: deleteModalCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Theme.spacing.s24
+                anchors.rightMargin: Theme.spacing.s24
+                spacing: Theme.spacing.s12
+
+                Label {
+                    width: parent.width
+                    text: qsTr("Move Song to Recycle Bin?")
+                    textStyle: Theme.typography.title3
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    text: page.deleteConfirmArtist !== ""
+                        ? (page.deleteConfirmTitle + " — " + page.deleteConfirmArtist)
+                        : page.deleteConfirmTitle
+                    textStyle: Theme.typography.bodyStrong
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    text: page.deleteConfirmPath
+                    textStyle: Theme.typography.caption
+                    color: Theme.color.labelTertiary
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    text: page.deleteConfirmSource !== "" && page.deleteConfirmSource !== "folder"
+                        ? qsTr("This audio belongs to a rhythm-game beatmap folder (%1). Moving it to the Recycle Bin may affect that beatmap, and you can restore it from the Recycle Bin anytime.").arg(page.deleteConfirmSource)
+                        : qsTr("The audio file (and any matching .lrc sidecar) will be moved to the Windows Recycle Bin and can be restored anytime.")
+                    textStyle: Theme.typography.callout
+                    color: page.deleteConfirmSource !== "" && page.deleteConfirmSource !== "folder"
+                        ? "#F5C469" : Theme.color.labelSecondary
+                }
+
+                Label {
+                    visible: page.deleteConfirmError !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    text: page.deleteConfirmError
+                    textStyle: Theme.typography.captionStrong
+                    color: Theme.color.danger
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    spacing: Theme.spacing.s8
+                    topPadding: Theme.spacing.s8
+
+                    Button {
+                        variant: "secondary"
+                        text: qsTr("Cancel")
+                        onClicked: page.deleteConfirmOpen = false
+                    }
+
+                    Rectangle {
+                        height: 36
+                        width: confirmDelLbl.implicitWidth + 2 * Theme.spacing.s16
+                        radius: Theme.radius.r8
+                        color: confirmDelArea.containsMouse
+                            ? Qt.lighter(Theme.color.danger, 1.08)
+                            : Theme.color.danger
+
+                        Label {
+                            id: confirmDelLbl
+                            anchors.centerIn: parent
+                            text: qsTr("Move to Recycle Bin")
+                            textStyle: Theme.typography.calloutStrong
+                            color: "#ffffff"
+                        }
+                        MouseArea {
+                            id: confirmDelArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                PlaybackController.stopIfPlayingPath(page.deleteConfirmPath);
+                                const res = LibraryModel.moveTrackToTrash(page.deleteConfirmPath);
+                                if (res && res.ok) {
+                                    page.deleteConfirmOpen = false;
+                                } else {
+                                    page.deleteConfirmError = String((res && res.error) || qsTr("Failed to delete file."));
+                                }
+                            }
                         }
                     }
                 }

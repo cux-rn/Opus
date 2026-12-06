@@ -1017,6 +1017,67 @@ void LibraryModel::removeFolder(const QString& folder) {
     rescan();
 }
 
+QVariantMap LibraryModel::moveTrackToTrash(const QString& path) {
+    const QString cleaned = QDir::fromNativeSeparators(path.trimmed());
+    if (cleaned.isEmpty() || cleaned.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+        cleaned.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Invalid local file path.")}};
+    }
+    const QFileInfo fi(cleaned);
+    if (!fi.exists() || !fi.isFile()) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Audio file no longer exists on disk.")}};
+    }
+
+    const QString normTarget = cleaned.toLower();
+    bool isCueSubtrack = false;
+    bool isPlainFolderTrack = true;
+    for (const Entry& e : m_entries) {
+        if (QDir::fromNativeSeparators(e.path).toLower() == normTarget) {
+            if (e.cueStart > 0.01 || e.cueEnd > 0.01) {
+                isCueSubtrack = true;
+            }
+            if (e.source != QLatin1String("folder")) {
+                isPlainFolderTrack = false;
+            }
+        }
+    }
+    if (isCueSubtrack) {
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"),
+                 tr("Cannot delete a single CUE sheet track because it shares a single album image file.")}};
+    }
+
+    QString trashedPath;
+    if (!QFile::moveToTrash(cleaned, &trashedPath)) {
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"),
+                 tr("Failed to move file to Recycle Bin (it may be open in another program).")}};
+    }
+
+    // For plain music-folder tracks, also move an exact-stem sibling .lrc sidecar to the Recycle Bin.
+    if (isPlainFolderTrack) {
+        const QString lrcCandidate = fi.dir().filePath(fi.completeBaseName() + QStringLiteral(".lrc"));
+        if (QFileInfo::exists(lrcCandidate)) {
+            (void)QFile::moveToTrash(lrcCandidate);
+        }
+    }
+
+    // Immediately remove matching entries from in-memory model so the UI updates with zero lag.
+    const auto oldSize = m_entries.size();
+    std::erase_if(m_entries, [&](const Entry& e) {
+        return QDir::fromNativeSeparators(e.path).toLower() == normTarget;
+    });
+    if (m_entries.size() != oldSize) {
+        invalidateLookupIndexes();
+        refilter();
+        rebuildLibraryHealth();
+        emit entriesChanged();
+    }
+    rescan();
+
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("trashedPath"), trashedPath}};
+}
+
 int LibraryModel::findRhythmGameFolders() {
     int added = 0;
     for (const QString& candidate : rhythmGameCandidates()) {
