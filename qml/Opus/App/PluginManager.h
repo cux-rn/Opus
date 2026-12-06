@@ -349,6 +349,15 @@ private:
     void unloadAllRuntimes();
     void syncDownloadsIntoLibrary();
     void advanceOnlineQueue(int delta, bool fromAutoEnd);
+    void loadCloudPlaylistsCache();
+    void saveCloudPlaylistsCache() const;
+    QVariantList loadCloudPlaylistTracksCache(const QString& pluginId, const QString& playlistId) const;
+    void saveCloudPlaylistTracksCache(const QString& pluginId, const QString& playlistId,
+                                      const QVariantList& tracks) const;
+    [[nodiscard]] QString findCachedStreamPath(const QString& pluginId, const QString& trackId) const;
+    void cacheOnlineStreamInBackground(const QString& pluginId, const QString& trackId,
+                                       const QString& streamUrl, const QString& lyricsText,
+                                       const QString& proxyUrl);
 
     QPointer<PlaybackController> m_playback;
     QPointer<LibraryModel> m_library;
@@ -385,6 +394,7 @@ private:
     QString m_playingCloudQueueLocalPath;
     std::shared_ptr<std::atomic_bool> m_onlineResolveCancel;
     int m_onlineAutoSkipStreak = 0;
+    QSet<QString> m_cachingStreamKeys;
     QThreadPool m_resolvePool;
 
     std::uint64_t m_accountPlaylistsGen = 0;

@@ -733,6 +733,7 @@ void PluginManager::reloadPlugins() {
         }
     }
     emit pluginsChanged();
+    loadCloudPlaylistsCache();
 }
 
 void PluginManager::setPluginEnabled(const QString& id, bool enabled) {
@@ -1324,13 +1325,40 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
     const QString pluginId = track.value(QStringLiteral("pluginId")).toString().trimmed();
 
     const double directBpm = track.value(QStringLiteral("bpm"), 0.0).toDouble();
+    const QString trackId = track.value(QStringLiteral("id")).toString().trimmed();
 
-    // Local-first playback: if the user already has this song in their local Opus library (e.g.
-    // pre-downloaded via NetEase/QQ desktop client or Opus Downloads), play the local lossless file
-    // immediately with 0 ms network latency while keeping the cloud playlist queue & cloud actions live.
+    auto upgradeCoverForHero = [](QString cov) -> QString {
+        cov = cov.trimmed();
+        if (cov.isEmpty()) {
+            return cov;
+        }
+        if (cov.contains(QLatin1String("126.net"), Qt::CaseInsensitive)) {
+            static const QRegularExpression kParam(QStringLiteral(R"(\?param=\d+y\d+$)"));
+            cov.remove(kParam);
+            cov += QStringLiteral("?param=1200y1200");
+        } else if (cov.contains(QLatin1String("T002R500x500M000"))) {
+            cov.replace(QStringLiteral("T002R500x500M000"), QStringLiteral("T002R800x800M000"));
+        }
+        return cov;
+    };
+    const QString hdCoverUrl = upgradeCoverForHero(coverUrl);
+
+    // Priority 1 (Local-first): if the user already has this song in their local Opus library
+    // (e.g. pre-downloaded via NetEase/QQ desktop client or Opus Downloads), play the local lossless
+    // file immediately with 0 ms network latency while keeping the cloud queue & cloud actions live.
+    // Priority 2 (Stream cache): if we previously streamed & cached this exact cloud track on SSD,
+    // play it directly from the local stream cache with 0 ms network wait + instant waveform/seek.
     QString localPath = track.value(QStringLiteral("localPath")).toString().trimmed();
     if (localPath.isEmpty() || !QFileInfo::exists(localPath)) {
         localPath = findLocalLibraryTrackPath(title, artist, durationSec);
+    }
+    bool fromStreamCache = false;
+    if (localPath.isEmpty() && !pluginId.isEmpty() && !trackId.isEmpty()) {
+        const QString cachedStream = findCachedStreamPath(pluginId, trackId);
+        if (!cachedStream.isEmpty()) {
+            localPath = cachedStream;
+            fromStreamCache = true;
+        }
     }
     if (!localPath.isEmpty() && QFileInfo::exists(localPath)) {
         ++m_onlineResolveGen;
@@ -1345,19 +1373,44 @@ void PluginManager::playOnlineTrackResult(const QVariantMap& track, PlaybackCont
         m_onlineAutoSkipStreak = 0;
         emit onlineTracksChanged();
         playback->setOnlineQueueActive(!m_onlineQueue.isEmpty());
-        playback->playLocalTrackInCloudQueue(m_library.data(), localPath);
+        playback->playLocalTrackInCloudQueue(m_library.data(), localPath, title, artist, hdCoverUrl,
+                                             durationSec, album);
+        if (fromStreamCache && lyrics != nullptr) {
+            const QFileInfo fi(localPath);
+            const QString lrcFile = fi.dir().filePath(fi.completeBaseName() + QStringLiteral(".lrc"));
+            QFile lf(lrcFile);
+            if (lf.open(QIODevice::ReadOnly)) {
+                const QString lrcText = QString::fromUtf8(lf.readAll()).trimmed();
+                if (!lrcText.isEmpty()) {
+                    const QPointer<LyricsModel> lmPtr(lyrics);
+                    QMetaObject::invokeMethod(
+                        lyrics,
+                        [lmPtr, lrcText]() {
+                            if (lmPtr) {
+                                lmPtr->loadLrcText(lrcText);
+                            }
+                        },
+                        Qt::QueuedConnection);
+                }
+            }
+        }
         return;
     }
     m_playingCloudQueueLocalPath.clear();
 
-    auto startStream = [this, track](PlaybackController* pb, LyricsModel* lm, const QString& url,
-                                     const QString& t, const QString& a, const QString& alb,
-                                     const QString& cov, double dur, const QString& proxy,
-                                     const QString& lrcText, double bpmHint) {
+    auto startStream = [this, track, pluginId, trackId](PlaybackController* pb, LyricsModel* lm,
+                                                        const QString& url, const QString& t,
+                                                        const QString& a, const QString& alb,
+                                                        const QString& cov, double dur,
+                                                        const QString& proxy, const QString& lrcText,
+                                                        double bpmHint) {
         m_activeOnlineTrack = track;
         emit activeOnlineTrackChanged();
         pb->setOnlineQueueActive(!m_onlineQueue.isEmpty());
         pb->playOnlineTrack(url, t, a, cov, dur, proxy, bpmHint, alb);
+        if (!pluginId.isEmpty() && !trackId.isEmpty()) {
+            cacheOnlineStreamInBackground(pluginId, trackId, url, lrcText, proxy);
+        }
         // If this track was already downloaded locally, load its 96-bar waveform from SSD immediately.
         const QString localCopy = findDownloadedTrackPath(t, a);
         if (!localCopy.isEmpty()) {
@@ -2332,10 +2385,10 @@ void PluginManager::loadAccountPlaylists() {
     }
     ++m_accountPlaylistsGen;
     const std::uint64_t gen = m_accountPlaylistsGen;
-    m_accountPlaylists.clear();
     m_accountPlaylistsError.clear();
 
     if (tasks.empty()) {
+        m_accountPlaylists.clear();
         m_accountPlaylistsLoading = false;
         m_accountPlaylistsError =
             tr("No enabled streaming plugin supports cloud account playlists.");
@@ -2343,16 +2396,21 @@ void PluginManager::loadAccountPlaylists() {
         return;
     }
 
+    // Keep previously cached cloud playlists visible on screen while refreshing in the background.
+    if (m_accountPlaylists.isEmpty()) {
+        loadCloudPlaylistsCache();
+    }
     m_accountPlaylistsLoading = true;
     emit accountPlaylistsChanged();
 
     const QString effProxy = m_settings ? m_settings->networkProxyUrl() : QString();
     auto remaining = std::make_shared<std::atomic_int>(static_cast<int>(tasks.size()));
     auto firstError = std::make_shared<QString>();
+    auto freshPlaylists = std::make_shared<QVariantList>();
     const QPointer<PluginManager> self(this);
 
     for (const TaskSpec& task : tasks) {
-        QThreadPool::globalInstance()->start([self, gen, task, effProxy, remaining, firstError] {
+        QThreadPool::globalInstance()->start([self, gen, task, effProxy, remaining, firstError, freshPlaylists] {
             QVariantList playlists;
             QSet<QString> likedIds;
             bool hasLikedIds = false;
@@ -2422,7 +2480,7 @@ void PluginManager::loadAccountPlaylists() {
             QMetaObject::invokeMethod(
                 self.data(),
                 [self, gen, pluginId = task.id, playlists = std::move(playlists),
-                 likedIds = std::move(likedIds), hasLikedIds, err, remaining, firstError]() {
+                 likedIds = std::move(likedIds), hasLikedIds, err, remaining, firstError, freshPlaylists]() {
                     if (!self || gen != self->m_accountPlaylistsGen) {
                         return;
                     }
@@ -2433,15 +2491,17 @@ void PluginManager::loadAccountPlaylists() {
                     }
                     if (!playlists.isEmpty()) {
                         for (const QVariant& pl : playlists) {
-                            self->m_accountPlaylists.append(pl);
+                            freshPlaylists->append(pl);
                         }
-                        emit self->accountPlaylistsChanged();
                     } else if (!err.isEmpty() && firstError->isEmpty()) {
                         *firstError = err;
                     }
                     if (remaining->fetch_sub(1) == 1) {
                         self->m_accountPlaylistsLoading = false;
-                        if (self->m_accountPlaylists.isEmpty()) {
+                        if (!freshPlaylists->isEmpty()) {
+                            self->m_accountPlaylists = *freshPlaylists;
+                            self->saveCloudPlaylistsCache();
+                        } else if (self->m_accountPlaylists.isEmpty()) {
                             self->m_accountPlaylistsError =
                                 !firstError->isEmpty()
                                     ? *firstError
@@ -2488,8 +2548,25 @@ void PluginManager::openAccountPlaylist(const QVariantMap& playlist) {
 
     ++m_accountPlaylistTracksGen;
     const std::uint64_t gen = m_accountPlaylistTracksGen;
-    m_accountPlaylistTracksLoading = true;
+    const QVariantList cachedTracks = loadCloudPlaylistTracksCache(pluginId, plId);
+    m_accountPlaylistTracksLoading = cachedTracks.isEmpty();
     m_accountPlaylistTracks.clear();
+    if (!cachedTracks.isEmpty()) {
+        m_accountPlaylistTracks.reserve(cachedTracks.size());
+        for (const QVariant& tv : cachedTracks) {
+            QVariantMap tm = tv.toMap();
+            const QString localMatch = findLocalLibraryTrackPath(
+                tm.value(QStringLiteral("title")).toString(),
+                tm.value(QStringLiteral("artist")).toString(),
+                tm.value(QStringLiteral("duration"), 0.0).toDouble());
+            if (!localMatch.isEmpty()) {
+                tm.insert(QStringLiteral("localPath"), localMatch);
+            } else {
+                tm.remove(QStringLiteral("localPath"));
+            }
+            m_accountPlaylistTracks.append(tm);
+        }
+    }
     m_activeCloudPlaylistId = plId;
     m_activeCloudPlaylistName = plName;
     m_activeCloudPlaylistSource = plSource.isEmpty() ? targetRt->name : plSource;
@@ -2511,7 +2588,7 @@ void PluginManager::openAccountPlaylist(const QVariantMap& playlist) {
     const QPointer<PluginManager> self(this);
 
     QThreadPool::globalInstance()->start(
-        [self, gen, id, name, scriptPath, scriptSource, perms, storagePath, effProxy, playlist] {
+        [self, gen, id, plId, name, scriptPath, scriptSource, perms, storagePath, effProxy, playlist] {
             QVariantList tracks;
             QString err;
             {
@@ -2557,26 +2634,28 @@ void PluginManager::openAccountPlaylist(const QVariantMap& playlist) {
             }
             QMetaObject::invokeMethod(
                 self.data(),
-                [self, gen, tracks = std::move(tracks), err]() {
+                [self, gen, id, plId, tracks = std::move(tracks), err]() {
                     if (!self || gen != self->m_accountPlaylistTracksGen) {
                         return;
                     }
                     self->m_accountPlaylistTracksLoading = false;
-                    QVariantList enriched;
-                    enriched.reserve(tracks.size());
-                    for (const QVariant& tv : tracks) {
-                        QVariantMap tm = tv.toMap();
-                        const QString localMatch = self->findLocalLibraryTrackPath(
-                            tm.value(QStringLiteral("title")).toString(),
-                            tm.value(QStringLiteral("artist")).toString(),
-                            tm.value(QStringLiteral("duration"), 0.0).toDouble());
-                        if (!localMatch.isEmpty()) {
-                            tm.insert(QStringLiteral("localPath"), localMatch);
+                    if (!tracks.isEmpty()) {
+                        self->saveCloudPlaylistTracksCache(id, plId, tracks);
+                        QVariantList enriched;
+                        enriched.reserve(tracks.size());
+                        for (const QVariant& tv : tracks) {
+                            QVariantMap tm = tv.toMap();
+                            const QString localMatch = self->findLocalLibraryTrackPath(
+                                tm.value(QStringLiteral("title")).toString(),
+                                tm.value(QStringLiteral("artist")).toString(),
+                                tm.value(QStringLiteral("duration"), 0.0).toDouble());
+                            if (!localMatch.isEmpty()) {
+                                tm.insert(QStringLiteral("localPath"), localMatch);
+                            }
+                            enriched.append(tm);
                         }
-                        enriched.append(tm);
-                    }
-                    self->m_accountPlaylistTracks = std::move(enriched);
-                    if (tracks.isEmpty() && !err.isEmpty()) {
+                        self->m_accountPlaylistTracks = std::move(enriched);
+                    } else if (self->m_accountPlaylistTracks.isEmpty() && !err.isEmpty()) {
                         self->m_accountPlaylistsError = err;
                         emit self->accountPlaylistsChanged();
                     }
@@ -2770,6 +2849,7 @@ void PluginManager::toggleCloudTrackLike(const QVariantMap& track) {
                                 break;
                             }
                         }
+                        self->saveCloudPlaylistsCache();
                     }
                     if (gen == self->m_cloudActionGen) {
                         self->m_cloudActionRunning = false;
@@ -2896,8 +2976,10 @@ void PluginManager::addTrackToCloudPlaylist(const QVariantMap& track, const QVar
                     if (self->m_activeCloudPlaylistPluginId == pluginId &&
                         self->m_activeCloudPlaylistId == playlistId) {
                         self->m_accountPlaylistTracks.prepend(track);
+                        self->saveCloudPlaylistTracksCache(pluginId, playlistId, self->m_accountPlaylistTracks);
                         emit self->accountPlaylistTracksChanged();
                     }
+                    self->saveCloudPlaylistsCache();
                 }
                 if (gen == self->m_cloudActionGen) {
                     self->m_cloudActionRunning = false;
@@ -3028,11 +3110,13 @@ void PluginManager::removeTrackFromCloudPlaylist(const QVariantMap& track, const
                                 if (self->m_accountPlaylistTracks.at(i).toMap().value(QStringLiteral("id")).toString() ==
                                     trackId) {
                                     self->m_accountPlaylistTracks.removeAt(i);
+                                    self->saveCloudPlaylistTracksCache(pluginId, pid, self->m_accountPlaylistTracks);
                                     emit self->accountPlaylistTracksChanged();
                                     break;
                                 }
                             }
                         }
+                        self->saveCloudPlaylistsCache();
                     }
                     if (gen == self->m_cloudActionGen) {
                         self->m_cloudActionRunning = false;
@@ -3055,6 +3139,312 @@ void PluginManager::clearCloudActionStatus() {
     m_cloudActionRunning = false;
     m_cloudActionMessage.clear();
     emit cloudActionChanged();
+}
+
+namespace {
+
+QString cloudCacheDirPath() {
+    if (!testDirOverride().isEmpty()) {
+        return QDir(testDirOverride()).filePath(QStringLiteral("_cloud_cache"));
+    }
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation))
+        .filePath(QStringLiteral("cloud"));
+}
+
+QString streamCacheDirPath() {
+    if (!testDirOverride().isEmpty()) {
+        return QDir(testDirOverride()).filePath(QStringLiteral("_stream_cache"));
+    }
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation))
+        .filePath(QStringLiteral("streams"));
+}
+
+QString streamCacheKey(const QString& pluginId, const QString& trackId) {
+    const QByteArray raw = (pluginId.trimmed() + QLatin1Char(':') + trackId.trimmed()).toUtf8();
+    return QString::fromLatin1(QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex().left(24));
+}
+
+void pruneStreamCacheIfNeeded(const QString& dirPath, qint64 maxBytes) {
+    QDir dir(dirPath);
+    if (!dir.exists()) {
+        return;
+    }
+    QFileInfoList files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+    qint64 total = 0;
+    for (const QFileInfo& fi : files) {
+        total += fi.size();
+    }
+    if (total <= maxBytes) {
+        return;
+    }
+    std::sort(files.begin(), files.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        return a.lastModified() < b.lastModified();
+    });
+    for (const QFileInfo& fi : files) {
+        if (total <= maxBytes * 8 / 10) {
+            break;
+        }
+        const qint64 sz = fi.size();
+        if (QFile::remove(fi.absoluteFilePath())) {
+            total -= sz;
+            const QString lrc = fi.dir().filePath(fi.completeBaseName() + QStringLiteral(".lrc"));
+            if (QFile::exists(lrc)) {
+                QFile::remove(lrc);
+            }
+        }
+    }
+}
+
+} // namespace
+
+void PluginManager::loadCloudPlaylistsCache() {
+    const QString filePath = QDir(cloudCacheDirPath()).filePath(QStringLiteral("playlists.json"));
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    if (root.isEmpty()) {
+        return;
+    }
+    QSet<QString> enabledPlaylistPlugins;
+    for (const LoadedRuntime& rt : m_runtimes) {
+        if (rt.hasAccountPlaylistsFn) {
+            enabledPlaylistPlugins.insert(rt.id);
+        }
+    }
+    if (enabledPlaylistPlugins.isEmpty()) {
+        return;
+    }
+    QVariantList restored;
+    const QJsonArray plArr = root.value(QStringLiteral("playlists")).toArray();
+    for (const QJsonValue& v : plArr) {
+        const QVariantMap m = v.toObject().toVariantMap();
+        if (enabledPlaylistPlugins.contains(m.value(QStringLiteral("pluginId")).toString())) {
+            restored.append(m);
+        }
+    }
+    const QJsonObject likesObj = root.value(QStringLiteral("likedByPlugin")).toObject();
+    bool likesUpdated = false;
+    for (auto it = likesObj.constBegin(); it != likesObj.constEnd(); ++it) {
+        if (!enabledPlaylistPlugins.contains(it.key())) {
+            continue;
+        }
+        QSet<QString> set;
+        for (const QJsonValue& lv : it.value().toArray()) {
+            const QString tid = lv.toString().trimmed();
+            if (!tid.isEmpty()) {
+                set.insert(tid);
+            }
+        }
+        m_cloudLikedIds.insert(it.key(), std::move(set));
+        likesUpdated = true;
+    }
+    if (!restored.isEmpty() && m_accountPlaylists.isEmpty()) {
+        m_accountPlaylists = std::move(restored);
+        emit accountPlaylistsChanged();
+    }
+    if (likesUpdated) {
+        ++m_cloudLikesVersion;
+        emit cloudLikesChanged();
+    }
+}
+
+void PluginManager::saveCloudPlaylistsCache() const {
+    const QString dirPath = cloudCacheDirPath();
+    if (!QDir().mkpath(dirPath)) {
+        return;
+    }
+    QJsonArray plArr;
+    for (const QVariant& v : m_accountPlaylists) {
+        plArr.append(QJsonObject::fromVariantMap(v.toMap()));
+    }
+    QJsonObject likesObj;
+    for (auto it = m_cloudLikedIds.constBegin(); it != m_cloudLikedIds.constEnd(); ++it) {
+        QJsonArray arr;
+        for (const QString& tid : it.value()) {
+            arr.append(tid);
+        }
+        likesObj.insert(it.key(), arr);
+    }
+    QJsonObject root;
+    root.insert(QStringLiteral("playlists"), plArr);
+    root.insert(QStringLiteral("likedByPlugin"), likesObj);
+
+    QSaveFile out(QDir(dirPath).filePath(QStringLiteral("playlists.json")));
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+        out.commit();
+    }
+}
+
+QVariantList PluginManager::loadCloudPlaylistTracksCache(const QString& pluginId,
+                                                         const QString& playlistId) const {
+    if (pluginId.isEmpty() || playlistId.isEmpty()) {
+        return {};
+    }
+    const QString key = streamCacheKey(pluginId, playlistId);
+    QFile f(QDir(cloudCacheDirPath()).filePath(QStringLiteral("pl_") + key + QStringLiteral(".json")));
+    if (!f.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QJsonArray arr = QJsonDocument::fromJson(f.readAll()).array();
+    QVariantList out;
+    out.reserve(arr.size());
+    for (const QJsonValue& v : arr) {
+        out.append(v.toObject().toVariantMap());
+    }
+    return out;
+}
+
+void PluginManager::saveCloudPlaylistTracksCache(const QString& pluginId, const QString& playlistId,
+                                                 const QVariantList& tracks) const {
+    if (pluginId.isEmpty() || playlistId.isEmpty()) {
+        return;
+    }
+    const QString dirPath = cloudCacheDirPath();
+    if (!QDir().mkpath(dirPath)) {
+        return;
+    }
+    QJsonArray arr;
+    for (const QVariant& v : tracks) {
+        QVariantMap m = v.toMap();
+        m.remove(QStringLiteral("localPath")); // Re-evaluated dynamically against current local library.
+        arr.append(QJsonObject::fromVariantMap(m));
+    }
+    const QString key = streamCacheKey(pluginId, playlistId);
+    QSaveFile out(QDir(dirPath).filePath(QStringLiteral("pl_") + key + QStringLiteral(".json")));
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
+        out.commit();
+    }
+}
+
+QString PluginManager::findCachedStreamPath(const QString& pluginId, const QString& trackId) const {
+    if (pluginId.isEmpty() || trackId.isEmpty()) {
+        return {};
+    }
+    const QDir dir(streamCacheDirPath());
+    if (!dir.exists()) {
+        return {};
+    }
+    const QString key = streamCacheKey(pluginId, trackId);
+    static const QStringList kExts = {QStringLiteral("flac"), QStringLiteral("mp3"),
+                                      QStringLiteral("m4a"),  QStringLiteral("ogg"),
+                                      QStringLiteral("opus"), QStringLiteral("wav")};
+    for (const QString& ext : kExts) {
+        const QString p = dir.filePath(key + QLatin1Char('.') + ext);
+        const QFileInfo fi(p);
+        if (fi.exists() && fi.size() >= 16384) {
+            return p;
+        }
+    }
+    return {};
+}
+
+void PluginManager::cacheOnlineStreamInBackground(const QString& pluginId, const QString& trackId,
+                                                  const QString& streamUrl, const QString& lyricsText,
+                                                  const QString& proxyUrl) {
+    if (pluginId.isEmpty() || trackId.isEmpty() || streamUrl.isEmpty() || !testDirOverride().isEmpty()) {
+        return;
+    }
+    if (!findCachedStreamPath(pluginId, trackId).isEmpty()) {
+        return;
+    }
+    const QString key = streamCacheKey(pluginId, trackId);
+    if (m_cachingStreamKeys.contains(key)) {
+        return;
+    }
+    m_cachingStreamKeys.insert(key);
+
+    const QString dirPath = streamCacheDirPath();
+    const QString effProxy = !proxyUrl.trimmed().isEmpty()
+                                 ? proxyUrl.trimmed()
+                                 : (m_settings ? m_settings->networkProxyUrl() : QString());
+    const QPointer<PluginManager> self(this);
+
+    QThreadPool::globalInstance()->start([self, key, dirPath, streamUrl, lyricsText, effProxy]() {
+        const QUrl url(streamUrl);
+        QString ext = QFileInfo(url.path()).suffix().toLower();
+        if (ext != QLatin1String("flac") && ext != QLatin1String("mp3") && ext != QLatin1String("m4a") &&
+            ext != QLatin1String("ogg") && ext != QLatin1String("opus") && ext != QLatin1String("wav")) {
+            ext = QStringLiteral("mp3");
+        }
+        QNetworkAccessManager nam;
+        if (!effProxy.isEmpty()) {
+            const QUrl pu = QUrl::fromUserInput(effProxy);
+            if (pu.isValid() && !pu.host().isEmpty() && pu.port() > 0) {
+                const QNetworkProxy::ProxyType pt =
+                    pu.scheme().startsWith(QLatin1String("socks"), Qt::CaseInsensitive)
+                        ? QNetworkProxy::Socks5Proxy
+                        : QNetworkProxy::HttpProxy;
+                nam.setProxy(QNetworkProxy(pt, pu.host(), static_cast<quint16>(pu.port()), pu.userName(),
+                                           pu.password()));
+            }
+        }
+        QNetworkRequest req(url);
+        req.setTransferTimeout(30000);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Opus/0.1"));
+        if (url.host().endsWith(QLatin1String("126.net"), Qt::CaseInsensitive) ||
+            url.host().endsWith(QLatin1String("163.com"), Qt::CaseInsensitive)) {
+            req.setRawHeader("Referer", "https://music.163.com/");
+        }
+
+        if (QDir().mkpath(dirPath)) {
+            const QString targetPath = QDir(dirPath).filePath(key + QLatin1Char('.') + ext);
+            QSaveFile out(targetPath);
+            if (out.open(QIODevice::WriteOnly)) {
+                QNetworkReply* reply = nam.get(req);
+                QEventLoop loop;
+                qint64 written = 0;
+                static constexpr qint64 kMaxSingleStreamBytes = 140LL * 1024 * 1024; // up to 140 MB Hi-Res FLAC
+                bool abortedTooLarge = false;
+                QObject::connect(reply, &QNetworkReply::readyRead, &loop, [&]() {
+                    const QByteArray chunk = reply->readAll();
+                    if (!chunk.isEmpty()) {
+                        written += chunk.size();
+                        if (written > kMaxSingleStreamBytes) {
+                            abortedTooLarge = true;
+                            reply->abort();
+                            return;
+                        }
+                        out.write(chunk);
+                    }
+                });
+                QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+                if (!reply->isFinished()) {
+                    loop.exec();
+                }
+                const bool ok = !abortedTooLarge && reply->error() == QNetworkReply::NoError &&
+                                written >= 16384;
+                reply->deleteLater();
+                if (ok && out.commit()) {
+                    if (!lyricsText.trimmed().isEmpty()) {
+                        QSaveFile lrcOut(QDir(dirPath).filePath(key + QStringLiteral(".lrc")));
+                        if (lrcOut.open(QIODevice::WriteOnly)) {
+                            lrcOut.write(lyricsText.toUtf8());
+                            lrcOut.commit();
+                        }
+                    }
+                    constexpr qint64 kMaxStreamCacheBytes = 512LL * 1024 * 1024; // 512 MB LRU cap
+                    pruneStreamCacheIfNeeded(dirPath, kMaxStreamCacheBytes);
+                } else {
+                    out.cancelWriting();
+                }
+            }
+        }
+        if (self) {
+            QMetaObject::invokeMethod(
+                self.data(), [self, key]() {
+                    if (self) {
+                        self->m_cachingStreamKeys.remove(key);
+                    }
+                },
+                Qt::QueuedConnection);
+        }
+    });
 }
 
 QVariantMap PluginManager::pluginStorageValues(const QString& pluginId) const {

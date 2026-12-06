@@ -546,9 +546,15 @@ public:
                                      const QString& coverUrl = {}, double durationSec = 0.0,
                                      const QString& proxyUrl = {}, double hintBpm = 0.0,
                                      const QString& album = {});
-    /// Plays a matched local library/downloaded file while keeping an active cloud playlist queue
-    /// (Next/Prev and end-of-track advance continue through PluginManager's cloud queue).
-    void playLocalTrackInCloudQueue(LibraryModel* library, const QString& localPath);
+    /// Plays a matched local library/downloaded/cached file while keeping an active cloud playlist
+    /// queue (Next/Prev and end-of-track advance continue through PluginManager's cloud queue).
+    /// Falls back to `fallbackCoverUrl` / metadata if the local file lacks embedded artwork or tags.
+    void playLocalTrackInCloudQueue(LibraryModel* library, const QString& localPath,
+                                    const QString& fallbackTitle = {},
+                                    const QString& fallbackArtist = {},
+                                    const QString& fallbackCoverUrl = {},
+                                    double fallbackDuration = 0.0,
+                                    const QString& fallbackAlbum = {});
     /// Marks whether an external online playlist/search queue owns Next/Previous navigation.
     void setOnlineQueueActive(bool active) { m_onlineQueueActive = active; }
     [[nodiscard]] int latestGeneration() const noexcept {

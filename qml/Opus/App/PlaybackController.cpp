@@ -3946,35 +3946,56 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
         Qt::QueuedConnection);
 }
 
-void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const QString& localPath) {
+void PlaybackController::playLocalTrackInCloudQueue(LibraryModel* library, const QString& localPath,
+                                                    const QString& fallbackTitle,
+                                                    const QString& fallbackArtist,
+                                                    const QString& fallbackCoverUrl,
+                                                    double fallbackDuration,
+                                                    const QString& fallbackAlbum) {
     const QString cleaned = localPath.trimmed();
     if (cleaned.isEmpty()) {
         return;
     }
     const QString normTarget = QDir::fromNativeSeparators(cleaned).toCaseFolded();
+    const QString cleanedFallbackCov = fallbackCoverUrl.trimmed();
+    const QUrl fallbackArtUrl =
+        (cleanedFallbackCov.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+         cleanedFallbackCov.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))
+            ? QUrl(cleanedFallbackCov)
+            : QUrl();
 
     m_queue.clear();
     std::vector<PlaybackEngine::QueueItem> items;
-    double initialDuration = 0.0;
+    double initialDuration = std::max(0.0, fallbackDuration);
 
     if (library != nullptr) {
         const auto& all = library->entries();
         for (const LibraryModel::Entry& e : all) {
             if (QDir::fromNativeSeparators(e.path).toCaseFolded() == normTarget) {
-                m_queue.push_back({e.path, e.title, e.artist, LibraryModel::artworkUrl(e), e.artwork,
-                                   e.embeddedArtwork, e.cueStart, e.cueEnd, e.videoPath, e.videoOffsetMs,
-                                   e.storyboardPath, e.duration, e.previewTimeMs, e.bpm, e.album});
-                items.push_back({e.path, e.cueStart, e.cueEnd, e.album, e.bpm, e.duration});
-                initialDuration = std::max(0.0, e.duration);
+                QUrl artUrl = LibraryModel::artworkUrl(e);
+                if (!artUrl.isValid() || artUrl.isEmpty()) {
+                    artUrl = fallbackArtUrl;
+                }
+                const QString title = !e.title.trimmed().isEmpty() ? e.title : fallbackTitle.trimmed();
+                const QString artist = !e.artist.trimmed().isEmpty() ? e.artist : fallbackArtist.trimmed();
+                const QString album = !e.album.trimmed().isEmpty() ? e.album : fallbackAlbum.trimmed();
+                const double dur = e.duration > 0.0 ? e.duration : initialDuration;
+                m_queue.push_back({e.path, title, artist, artUrl, e.artwork, e.embeddedArtwork, e.cueStart,
+                                   e.cueEnd, e.videoPath, e.videoOffsetMs, e.storyboardPath, dur,
+                                   e.previewTimeMs, e.bpm, album});
+                items.push_back({e.path, e.cueStart, e.cueEnd, album, e.bpm, dur});
+                initialDuration = dur;
                 break;
             }
         }
     }
     if (m_queue.empty()) {
         const QFileInfo fi(cleaned);
-        m_queue.push_back({cleaned, fi.completeBaseName(), QString(), QUrl(), QString(), false, 0.0, -1.0,
-                           {}, 0, {}, 0.0, -1, 0.0, QString()});
-        items.push_back({cleaned, 0.0, -1.0});
+        const QString title =
+            !fallbackTitle.trimmed().isEmpty() ? fallbackTitle.trimmed() : fi.completeBaseName();
+        m_queue.push_back({cleaned, title, fallbackArtist.trimmed(), fallbackArtUrl, QString(), false, 0.0,
+                           -1.0, {}, 0, {}, initialDuration, -1, 0.0, fallbackAlbum.trimmed()});
+        items.push_back({cleaned, 0.0, -1.0, fallbackAlbum.trimmed(), 0.0, initialDuration});
     }
 
     const int generation = ++m_generation;

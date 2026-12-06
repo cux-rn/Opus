@@ -7,6 +7,7 @@
 #include <QtCore/QCache>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
+#include <QtCore/QEventLoop>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
@@ -16,9 +17,14 @@
 #include <QtCore/QSaveFile>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QThread>
+#include <QtCore/QTimer>
+#include <QtCore/QUrl>
 #include <QtGui/QImageReader>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
 
 #include <algorithm>
 #include <atomic>
@@ -198,6 +204,93 @@ QImage loadWithDiskCache(const QString& path, bool embedded, const QSize& wanted
     return rounded(scaled, radius);
 }
 
+QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, int radius,
+                               const QString& diskDir, const std::atomic_bool& cancelled) {
+    if (cancelled.load(std::memory_order_acquire)) {
+        return {};
+    }
+    const QUrl url(remoteUrl.trimmed());
+    if (!url.isValid() ||
+        (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))) {
+        return {};
+    }
+
+    QString cacheFile;
+    if (!diskDir.isEmpty()) {
+        const QString remoteDir =
+            QDir(QFileInfo(diskDir).dir()).filePath(QStringLiteral("remote_covers"));
+        const QByteArray hash = QCryptographicHash::hash(url.toString().toUtf8(), QCryptographicHash::Sha256)
+                                    .toHex()
+                                    .left(24);
+        cacheFile = QDir(remoteDir).filePath(QString::fromLatin1(hash) + QStringLiteral(".img"));
+        if (QFile::exists(cacheFile)) {
+            QImageReader reader(cacheFile);
+            QImage cached = decodeCropped(reader, wanted);
+            if (!cached.isNull()) {
+                return rounded(cached, radius);
+            }
+        }
+    }
+
+    QNetworkAccessManager nam;
+    QNetworkRequest req(url);
+    req.setTransferTimeout(8000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setHeader(QNetworkRequest::UserAgentHeader,
+                  QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Opus/0.1"));
+    if (url.host().endsWith(QLatin1String("126.net"), Qt::CaseInsensitive) ||
+        url.host().endsWith(QLatin1String("163.com"), Qt::CaseInsensitive)) {
+        req.setRawHeader("Referer", "https://music.163.com/");
+    } else if (url.host().endsWith(QLatin1String("gtimg.cn"), Qt::CaseInsensitive) ||
+               url.host().endsWith(QLatin1String("qq.com"), Qt::CaseInsensitive)) {
+        req.setRawHeader("Referer", "https://y.qq.com/");
+    }
+
+    QNetworkReply* reply = nam.get(req);
+    QEventLoop loop;
+    QTimer cancelPoll;
+    cancelPoll.setInterval(50);
+    QObject::connect(&cancelPoll, &QTimer::timeout, reply, [&cancelled, reply] {
+        if (cancelled.load(std::memory_order_acquire)) {
+            reply->abort();
+        }
+    });
+    QTimer hardTimeout;
+    hardTimeout.setSingleShot(true);
+    QObject::connect(&hardTimeout, &QTimer::timeout, reply, &QNetworkReply::abort);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    cancelPoll.start();
+    hardTimeout.start(8500);
+    if (!reply->isFinished()) {
+        loop.exec();
+    }
+    cancelPoll.stop();
+
+    const bool ok = reply->error() == QNetworkReply::NoError && !cancelled.load(std::memory_order_acquire);
+    constexpr qint64 kMaxCoverBytes = 8 * 1024 * 1024;
+    const QByteArray bytes = ok ? reply->read(kMaxCoverBytes) : QByteArray();
+    reply->deleteLater();
+    if (bytes.isEmpty()) {
+        return {};
+    }
+
+    if (!cacheFile.isEmpty()) {
+        QDir().mkpath(QFileInfo(cacheFile).absolutePath());
+        QSaveFile out(cacheFile);
+        if (out.open(QIODevice::WriteOnly)) {
+            if (out.write(bytes) == bytes.size()) {
+                out.commit();
+            }
+        }
+    }
+
+    QBuffer buf;
+    buf.setData(bytes);
+    buf.open(QIODevice::ReadOnly);
+    QImageReader reader(&buf);
+    return rounded(decodeCropped(reader, wanted), radius);
+}
+
 class CoverResponse
     : public QQuickImageResponse
     , public QRunnable {
@@ -235,19 +328,49 @@ public:
             finishOnce();
             return;
         }
-        // "<kind>:<base64url path>[/r<radius in pixels>]"
+        // "<kind>:<payload>[/r<radius in pixels>]"
+        // Kinds: "e:" (embedded audio tag), "f:" (local image file),
+        // "u:" (Base64Url(encodeURIComponent(url)) or raw/percent-encoded remote HTTP/HTTPS URL).
         QString id = m_id;
         int radius = 0;
-        if (const qsizetype slash = id.indexOf(u'/'); slash >= 0) {
-            radius = id.mid(slash + 2).toInt();
-            id.truncate(slash);
+        if (const qsizetype slash = id.lastIndexOf(u'/');
+            slash >= 0 && slash + 2 <= id.size() && id.at(slash + 1) == u'r') {
+            bool ok = false;
+            const int parsed = id.mid(slash + 2).toInt(&ok);
+            if (ok) {
+                radius = parsed;
+                id.truncate(slash);
+            }
         }
-        const bool embedded = id.startsWith(QStringLiteral("e:"));
-        const QString path = QString::fromUtf8(QByteArray::fromBase64(
-            id.mid(2).toLatin1(), QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
-
-        QImage result =
-            loadWithDiskCache(path, embedded, m_size, radius, m_cache ? m_cache->diskDir : QString());
+        QImage result;
+        if (id.startsWith(QStringLiteral("u:"))) {
+            const QString payload = id.mid(2);
+            QString remoteUrl;
+            if (payload.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+                payload.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+                remoteUrl = payload;
+            } else if (payload.startsWith(QLatin1String("http%3A"), Qt::CaseInsensitive) ||
+                       payload.startsWith(QLatin1String("https%3A"), Qt::CaseInsensitive)) {
+                remoteUrl = QUrl::fromPercentEncoding(payload.toUtf8());
+            } else {
+                const QByteArray decoded = QByteArray::fromBase64(
+                    payload.toLatin1(), QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+                const QString decodedStr = QString::fromUtf8(decoded);
+                if (decodedStr.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+                    decodedStr.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+                    remoteUrl = decodedStr;
+                } else {
+                    remoteUrl = QUrl::fromPercentEncoding(decoded);
+                }
+            }
+            result = loadRemoteWithDiskCache(remoteUrl, m_size, radius,
+                                             m_cache ? m_cache->diskDir : QString(), m_cancelled);
+        } else {
+            const bool embedded = id.startsWith(QStringLiteral("e:"));
+            const QString path = QString::fromUtf8(QByteArray::fromBase64(
+                id.mid(2).toLatin1(), QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+            result = loadWithDiskCache(path, embedded, m_size, radius, m_cache ? m_cache->diskDir : QString());
+        }
         if (!m_cancelled.load(std::memory_order_acquire)) {
             if (m_cache && !result.isNull()) {
                 m_cache->insert(memoryKey(m_id, m_size), result);

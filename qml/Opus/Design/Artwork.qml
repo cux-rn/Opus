@@ -18,11 +18,20 @@ Item {
     property bool crossfade: false
     /// Forces the dark obsidian Opus default cover on always-dark stages (e.g. Now Playing / Beat Orb / Vinyl).
     property bool forceDarkPlaceholder: false
+    function encodeRemoteUrl(url: string): string {
+        return Qt.btoa(encodeURIComponent(url))
+            .replace(/\+/g, "-")
+            .replace(/\//g, "_")
+            .replace(/=+$/, "");
+    }
+
     readonly property string resolvedUrl: {
         const url = art.source.toString();
-        return url.startsWith("image://cover/")
-            ? url + "/r" + Math.round(art.radius * Screen.devicePixelRatio)
-            : url;
+        if (url.startsWith("image://cover/"))
+            return url + "/r" + Math.round(art.radius * art.dpr);
+        if (url.startsWith("http://") || url.startsWith("https://"))
+            return "image://cover/u:" + art.encodeRemoteUrl(url) + "/r" + Math.round(art.radius * art.dpr);
+        return url;
     }
     readonly property bool isProviderUrl: art.resolvedUrl.startsWith("image://cover/")
     readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
@@ -30,12 +39,8 @@ Item {
     readonly property real layoutH: art.height > 1 ? art.height : art.implicitHeight
     readonly property int physWidth: Math.max(1, Math.ceil(art.layoutW * art.dpr))
     readonly property int physHeight: Math.max(1, Math.ceil(art.layoutH * art.dpr))
-    readonly property int decodeWidth: art.isProviderUrl
-        ? Math.ceil(art.layoutW)
-        : (art.layoutW >= 96 ? Math.max(art.physWidth, 1200) : art.physWidth)
-    readonly property int decodeHeight: art.isProviderUrl
-        ? Math.ceil(art.layoutH)
-        : (art.layoutH >= 96 ? Math.max(art.physHeight, 1200) : art.physHeight)
+    readonly property int decodeWidth: art.physWidth
+    readonly property int decodeHeight: art.physHeight
 
     property bool activeIsA: true
     property string committedUrl: ""

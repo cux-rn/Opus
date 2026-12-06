@@ -3,13 +3,17 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QBuffer>
 #include <QtCore/QDir>
 #include <QtCore/QEventLoop>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
 #include <QtGui/QColor>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QImage>
+#include <QtNetwork/QTcpServer>
+#include <QtNetwork/QTcpSocket>
 
 #include <memory>
 #include <vector>
@@ -144,6 +148,69 @@ TEST_F(CoverImageProviderFixture, CancelledFloodDoesNotStallLatestVisibleRequest
         drain.exec();
     }
     EXPECT_EQ(finishedCount, 80);
+}
+
+TEST_F(CoverImageProviderFixture, RemoteCoverDownloadsAndPersistsToDiskCache) {
+    QImage src(160, 160, QImage::Format_RGB32);
+    src.fill(QColor(225, 29, 72));
+    QByteArray pngBytes;
+    {
+        QBuffer buf(&pngBytes);
+        ASSERT_TRUE(buf.open(QIODevice::WriteOnly));
+        ASSERT_TRUE(src.save(&buf, "PNG"));
+    }
+
+    QTcpServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+    int requestCount = 0;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (QTcpSocket* sock = server.nextPendingConnection()) {
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &pngBytes, &requestCount] {
+                const QByteArray req = sock->readAll();
+                if (!req.contains("\r\n\r\n")) {
+                    return;
+                }
+                ++requestCount;
+                QByteArray resp =
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
+                    QByteArray::number(pngBytes.size()) + "\r\nConnection: close\r\n\r\n" + pngBytes;
+                sock->write(resp);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+
+    const QString rawUrl = QStringLiteral("http://127.0.0.1:%1/abc/cover.png?param=400y400")
+                               .arg(server.serverPort());
+    const QByteArray b64Url = QUrl::toPercentEncoding(rawUrl).toBase64(
+        QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+    const QString id = QStringLiteral("u:") + QString::fromLatin1(b64Url) + QStringLiteral("/r12");
+
+    {
+        CoverImageProvider provider;
+        const QImage first = waitResponse(provider.requestImageResponse(id, QSize(96, 96)));
+        ASSERT_FALSE(first.isNull());
+        EXPECT_EQ(first.size(), QSize(96, 96));
+        EXPECT_EQ(qAlpha(first.pixel(0, 0)), 0);
+        EXPECT_EQ(qRed(first.pixel(48, 48)), 225);
+        EXPECT_EQ(requestCount, 1);
+    }
+
+    // Stop server completely; a brand-new provider (empty RAM cache) must load from disk cache.
+    server.close();
+    const QString remoteDir = m_dir.filePath(QStringLiteral("remote_covers"));
+    EXPECT_FALSE(QDir(remoteDir).entryList({QStringLiteral("*.img")}, QDir::Files).isEmpty());
+
+    {
+        CoverImageProvider offlineProvider;
+        const QImage cached = waitResponse(offlineProvider.requestImageResponse(id, QSize(96, 96)));
+        ASSERT_FALSE(cached.isNull());
+        EXPECT_EQ(cached.size(), QSize(96, 96));
+        EXPECT_EQ(qAlpha(cached.pixel(0, 0)), 0);
+        EXPECT_EQ(qRed(cached.pixel(48, 48)), 225);
+    }
 }
 
 } // namespace
