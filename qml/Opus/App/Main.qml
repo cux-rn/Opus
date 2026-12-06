@@ -156,11 +156,17 @@ Window {
             root.requestActivate();
         }
         function onTrayMenuRequested(globalX: int, globalY: int) {
-            if (!trayMenuLoader.active)
+            trayMenuLoader.pendingX = globalX;
+            trayMenuLoader.pendingY = globalY;
+            trayMenuLoader.hasPendingOpen = true;
+            if (!trayMenuLoader.active) {
                 trayMenuLoader.active = true;
+            }
             const win = trayMenuLoader.item as TrayMenuWindow;
-            if (win)
+            if (win) {
+                trayMenuLoader.hasPendingOpen = false;
                 win.openAt(globalX, globalY);
+            }
         }
     }
 
@@ -1416,8 +1422,19 @@ Window {
     // Styled Opus system-tray popup menu: lazy-loaded on first right-click on the tray icon.
     Loader {
         id: trayMenuLoader
+        property bool hasPendingOpen: false
+        property int pendingX: 0
+        property int pendingY: 0
         active: false
         source: "TrayMenuWindow.qml"
+        onLoaded: {
+            if (hasPendingOpen) {
+                hasPendingOpen = false;
+                const win = item as TrayMenuWindow;
+                if (win)
+                    win.openAt(pendingX, pendingY);
+            }
+        }
 
         Binding {
             target: trayMenuLoader.item

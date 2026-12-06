@@ -135,7 +135,15 @@ private:
                     return 0;
                 }
                 if (event == WM_RBUTTONUP || event == WM_CONTEXTMENU) {
+                    const ULONGLONG now = GetTickCount64();
+                    if (now - self->m_lastContextMenuMs < 150) {
+                        return 0;
+                    }
+                    self->m_lastContextMenuMs = now;
                     if (self->m_callbacks.onContextMenuRequested) {
+                        // Claim foreground permission while Windows is dispatching the tray click
+                        // so the Qt QML tray popup is never blocked by Windows foreground lock.
+                        SetForegroundWindow(hwnd);
                         POINT pt{};
                         GetCursorPos(&pt);
                         self->m_callbacks.onContextMenuRequested(pt.x, pt.y);
@@ -189,6 +197,7 @@ private:
     HWND m_hwnd = nullptr;
     HICON m_icon = nullptr;
     bool m_added = false;
+    ULONGLONG m_lastContextMenuMs = 0;
 };
 
 } // namespace

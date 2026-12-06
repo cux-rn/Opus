@@ -2854,6 +2854,23 @@ void AppSettings::openTrayMenu(int globalX, int globalY) {
     emit trayMenuRequested(globalX, globalY);
 }
 
+void AppSettings::activatePopupWindow(QObject* window) {
+    auto* win = qobject_cast<QWindow*>(window);
+    if (win == nullptr) {
+        return;
+    }
+    win->show();
+    win->raise();
+    win->requestActivate();
+#ifdef _WIN32
+    if (HWND hwnd = reinterpret_cast<HWND>(win->winId())) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd);
+        SetActiveWindow(hwnd);
+    }
+#endif
+}
+
 QString AppSettings::systemDiagnostics() const {
     return QStringLiteral("Opus Diagnostics\n"
                           "OS: %1 (%2)\n"

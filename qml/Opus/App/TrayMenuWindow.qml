@@ -13,6 +13,7 @@ Window {
 
     property bool mainWindowVisible: true
     property real savedMuteVolume: 0.8
+    property bool openGraceActive: false
 
     signal showMainWindowRequested()
     signal hideMainWindowRequested()
@@ -29,6 +30,25 @@ Window {
     visible: false
 
     Component.onCompleted: AppSettings.registerWindowFramePacer(win)
+
+    Timer {
+        id: reassertFocusTimer
+        interval: 60
+        repeat: false
+        onTriggered: {
+            if (win.visible && !win.active) {
+                AppSettings.activatePopupWindow(win);
+                cardFocus.forceActiveFocus();
+            }
+        }
+    }
+
+    Timer {
+        id: openGraceTimer
+        interval: 260
+        repeat: false
+        onTriggered: win.openGraceActive = false
+    }
 
     function openAt(gx: int, gy: int): void {
         const screens = Qt.application.screens;
@@ -49,28 +69,39 @@ Window {
                 }
             }
         }
-        const w = win.width;
-        const h = win.height;
+        const w = win.cardWidth + 2 * win.shadowPad;
+        const h = Math.max(280, Math.round(cardCol.implicitHeight + 2 * Theme.spacing.s12 + 2 * win.shadowPad));
         let px = Math.round(gx - w * 0.5);
         let py = Math.round(gy - h + win.shadowPad - 6);
         if (py < sy + 4)
             py = Math.round(gy - win.shadowPad + 8);
         px = Math.max(sx + 4, Math.min(sx + sw - w - 4, px));
         py = Math.max(sy + 4, Math.min(sy + sh - h - 4, py));
+        win.openGraceActive = true;
+        openGraceTimer.restart();
+        reassertFocusTimer.restart();
         win.x = px;
         win.y = py;
         win.visible = true;
-        win.raise();
-        win.requestActivate();
+        AppSettings.activatePopupWindow(win);
         cardFocus.forceActiveFocus();
+        Qt.callLater(function() {
+            if (win.visible) {
+                AppSettings.activatePopupWindow(win);
+                cardFocus.forceActiveFocus();
+            }
+        });
     }
 
     function dismiss(): void {
+        reassertFocusTimer.stop();
+        openGraceTimer.stop();
+        win.openGraceActive = false;
         win.visible = false;
     }
 
     onActiveChanged: {
-        if (!active && visible)
+        if (!active && visible && !win.openGraceActive)
             win.visible = false;
     }
 
