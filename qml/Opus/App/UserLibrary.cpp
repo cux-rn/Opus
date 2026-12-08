@@ -138,6 +138,11 @@ struct UserState {
     };
     QHash<QString, ArtistInfoData> artistInfo;
     QHash<QString, UserLibrary::OnlineTrackData> onlineTracks;
+    // Runtime-only snapshot of live paths currently present in LibraryModel (not persisted to DB).
+    QSet<QString> knownLibraryKeys;
+    bool hasKnownLibrary = false;
+    QStringList pendingRelinkPaths;
+    QPointer<UserLibrary> activeInstance;
 };
 
 UserState& state() {
@@ -777,6 +782,243 @@ void saveState() {
     coord.debounceTimer->start(350);
 }
 
+bool isGenericRhythmFilename(const QString& lowerName) {
+    static const QSet<QString> kGeneric{
+        QStringLiteral("audio.mp3"),   QStringLiteral("audio.ogg"),   QStringLiteral("audio.wav"),
+        QStringLiteral("audio.flac"),  QStringLiteral("audio.m4a"),   QStringLiteral("song.mp3"),
+        QStringLiteral("song.ogg"),    QStringLiteral("song.wav"),    QStringLiteral("music.mp3"),
+        QStringLiteral("music.ogg"),   QStringLiteral("bgm.mp3"),     QStringLiteral("bgm.ogg"),
+        QStringLiteral("track.mp3"),   QStringLiteral("preview.mp3"), QStringLiteral("sound.mp3"),
+    };
+    return kGeneric.contains(lowerName);
+}
+
+QString pathTailSegments(const QString& normKey, int segments) {
+    const QStringList parts = normKey.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.size() < segments || segments <= 0) {
+        return {};
+    }
+    QStringList tail;
+    tail.reserve(segments);
+    for (int i = parts.size() - segments; i < parts.size(); ++i) {
+        tail.append(parts.at(i));
+    }
+    return tail.join(QLatin1Char('/'));
+}
+
+bool isVirtualOrRemoteKey(const QString& key) {
+    return key.startsWith(QLatin1String("online://"), Qt::CaseInsensitive) ||
+           key.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+           key.startsWith(QLatin1String("https://"), Qt::CaseInsensitive);
+}
+
+int relinkMovedTracksInState(UserState& s, const QStringList& livePaths) {
+    s.knownLibraryKeys.clear();
+    s.knownLibraryKeys.reserve(livePaths.size());
+    s.hasKnownLibrary = !livePaths.isEmpty();
+
+    if (livePaths.isEmpty()) {
+        return 0;
+    }
+
+    // Build uniqueness-guarded tail indices (sentinel empty QString = ambiguous collision).
+    QHash<QString, QString> byTail3;
+    QHash<QString, QString> byTail2;
+    QHash<QString, QString> byFileName;
+    auto insertUnique = [](QHash<QString, QString>& map, const QString& suffix, const QString& target) {
+        if (suffix.isEmpty()) {
+            return;
+        }
+        const auto it = map.find(suffix);
+        if (it == map.end()) {
+            map.insert(suffix, target);
+        } else if (*it != target) {
+            *it = QString(); // ambiguous: never auto-relink
+        }
+    };
+
+    for (const QString& raw : livePaths) {
+        const QString key = normalizeKey(raw);
+        if (key.isEmpty() || isVirtualOrRemoteKey(key)) {
+            continue;
+        }
+        s.knownLibraryKeys.insert(key);
+        insertUnique(byTail3, pathTailSegments(key, 3), key);
+        insertUnique(byTail2, pathTailSegments(key, 2), key);
+        const QString fname = pathTailSegments(key, 1);
+        if (!isGenericRhythmFilename(fname)) {
+            insertUnique(byFileName, fname, key);
+        }
+    }
+
+    QSet<QString> candidateStale;
+    auto collectKey = [&](const QString& k) {
+        if (!k.isEmpty() && !isVirtualOrRemoteKey(k) && !s.knownLibraryKeys.contains(k)) {
+            candidateStale.insert(k);
+        }
+    };
+    for (const PlaylistRecord& pl : s.playlists) {
+        for (const QString& k : pl.tracks) {
+            collectKey(k);
+        }
+    }
+    for (const QString& k : s.loved) {
+        collectKey(k);
+    }
+    for (auto it = s.playCounts.constBegin(); it != s.playCounts.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.lastPlayedMs.constBegin(); it != s.lastPlayedMs.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (const PlayEventRecord& ev : s.playEvents) {
+        collectKey(ev.trackKey);
+    }
+    for (auto it = s.lyricOffsetsMs.constBegin(); it != s.lyricOffsetsMs.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.customLyrics.constBegin(); it != s.customLyrics.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.trackPlayback.constBegin(); it != s.trackPlayback.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.trackMedia.constBegin(); it != s.trackMedia.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.trackRatings.constBegin(); it != s.trackRatings.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.trackMetaOverrides.constBegin(); it != s.trackMetaOverrides.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.trackTags.constBegin(); it != s.trackTags.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.trackBookmarks.constBegin(); it != s.trackBookmarks.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+    for (auto it = s.customArtwork.constBegin(); it != s.customArtwork.constEnd(); ++it) {
+        collectKey(it.key());
+    }
+
+    QHash<QString, QString> remap;
+    for (const QString& oldKey : candidateStale) {
+        // Never relink a file that still exists at its original location on disk.
+        if (QFileInfo::exists(oldKey)) {
+            continue;
+        }
+        QString matched;
+        if (const QString t3 = pathTailSegments(oldKey, 3); !t3.isEmpty()) {
+            matched = byTail3.value(t3);
+        }
+        if (matched.isEmpty()) {
+            if (const QString t2 = pathTailSegments(oldKey, 2); !t2.isEmpty()) {
+                matched = byTail2.value(t2);
+            }
+        }
+        if (matched.isEmpty()) {
+            const QString fn = pathTailSegments(oldKey, 1);
+            if (!fn.isEmpty() && !isGenericRhythmFilename(fn)) {
+                matched = byFileName.value(fn);
+            }
+        }
+        if (!matched.isEmpty() && matched != oldKey) {
+            remap.insert(oldKey, matched);
+        }
+    }
+
+    if (remap.isEmpty()) {
+        return 0;
+    }
+
+    auto resolve = [&remap](const QString& k) -> QString {
+        const auto it = remap.constFind(k);
+        return it != remap.constEnd() ? *it : k;
+    };
+
+    for (PlaylistRecord& pl : s.playlists) {
+        QStringList nextTracks;
+        nextTracks.reserve(pl.tracks.size());
+        QSet<QString> seen;
+        for (const QString& k : pl.tracks) {
+            const QString nk = resolve(k);
+            if (!seen.contains(nk)) {
+                seen.insert(nk);
+                nextTracks.append(nk);
+            }
+        }
+        pl.tracks = std::move(nextTracks);
+    }
+
+    QSet<QString> nextLoved;
+    nextLoved.reserve(s.loved.size());
+    for (const QString& k : s.loved) {
+        nextLoved.insert(resolve(k));
+    }
+    s.loved = std::move(nextLoved);
+
+    QHash<QString, int> nextCounts;
+    for (auto it = s.playCounts.constBegin(); it != s.playCounts.constEnd(); ++it) {
+        const QString nk = resolve(it.key());
+        nextCounts[nk] = nextCounts.value(nk, 0) + it.value();
+    }
+    s.playCounts = std::move(nextCounts);
+
+    QHash<QString, qint64> nextLast;
+    for (auto it = s.lastPlayedMs.constBegin(); it != s.lastPlayedMs.constEnd(); ++it) {
+        const QString nk = resolve(it.key());
+        nextLast[nk] = std::max(nextLast.value(nk, 0), it.value());
+    }
+    s.lastPlayedMs = std::move(nextLast);
+
+    for (PlayEventRecord& ev : s.playEvents) {
+        ev.trackKey = resolve(ev.trackKey);
+    }
+
+    auto remapHashKeepTarget = [&resolve](auto& map) {
+        using MapT = std::decay_t<decltype(map)>;
+        MapT next;
+        for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
+            const QString nk = resolve(it.key());
+            if (!next.contains(nk) || it.key() == nk) {
+                next.insert(nk, it.value());
+            }
+        }
+        map = std::move(next);
+    };
+    remapHashKeepTarget(s.lyricOffsetsMs);
+    remapHashKeepTarget(s.customLyrics);
+    remapHashKeepTarget(s.trackPlayback);
+    remapHashKeepTarget(s.trackMedia);
+    remapHashKeepTarget(s.trackRatings);
+    remapHashKeepTarget(s.trackMetaOverrides);
+    remapHashKeepTarget(s.customArtwork);
+
+    QHash<QString, QStringList> nextTags;
+    for (auto it = s.trackTags.constBegin(); it != s.trackTags.constEnd(); ++it) {
+        const QString nk = resolve(it.key());
+        QStringList& dst = nextTags[nk];
+        for (const QString& tag : it.value()) {
+            if (!dst.contains(tag)) {
+                dst.append(tag);
+            }
+        }
+    }
+    s.trackTags = std::move(nextTags);
+
+    QHash<QString, std::vector<UserState::BookmarkRecord>> nextBm;
+    for (auto it = s.trackBookmarks.constBegin(); it != s.trackBookmarks.constEnd(); ++it) {
+        const QString nk = resolve(it.key());
+        auto& dst = nextBm[nk];
+        dst.insert(dst.end(), it.value().begin(), it.value().end());
+    }
+    s.trackBookmarks = std::move(nextBm);
+
+    saveState();
+    return static_cast<int>(remap.size());
+}
+
 PlaylistRecord* findPlaylist(const QString& id) {
     for (PlaylistRecord& pl : state().playlists) {
         if (pl.id == id) {
@@ -791,6 +1033,7 @@ PlaylistRecord* findPlaylist(const QString& id) {
 UserLibrary::UserLibrary(QObject* parent)
     : QObject(parent) {
     UserState& s = state();
+    s.activeInstance = this;
     if (s.loaded) {
         return;
     }
@@ -837,6 +1080,12 @@ UserLibrary::UserLibrary(QObject* parent)
                     // Empty or missing user.db: fall back to ensureLoaded() for legacy user.json migration.
                     ensureLoaded();
                 }
+                if (!st.pendingRelinkPaths.isEmpty()) {
+                    const QStringList pending = std::move(st.pendingRelinkPaths);
+                    st.pendingRelinkPaths.clear();
+                    (void)relinkMovedTracksInState(st, pending);
+                }
+                ++self->m_revision;
                 emit self->lovedChanged();
                 emit self->playlistsChanged();
                 emit self->savedViewsChanged();
@@ -860,7 +1109,69 @@ void UserLibrary::setFilePathForTests(const QString& path) {
     s.testFilePath = path;
     s.loaded = false;
     s.asyncLoading = false;
+    s.knownLibraryKeys.clear();
+    s.hasKnownLibrary = false;
+    s.pendingRelinkPaths.clear();
     clearStateCollections(s);
+}
+
+int UserLibrary::syncWithLibraryPaths(const QStringList& livePaths) {
+    UserState& s = state();
+    if (s.asyncLoading && !s.loaded) {
+        s.pendingRelinkPaths = livePaths;
+        s.knownLibraryKeys.clear();
+        s.knownLibraryKeys.reserve(livePaths.size());
+        for (const QString& raw : livePaths) {
+            const QString k = normalizeKey(raw);
+            if (!k.isEmpty()) {
+                s.knownLibraryKeys.insert(k);
+            }
+        }
+        s.hasKnownLibrary = !livePaths.isEmpty();
+        return 0;
+    }
+    ensureLoaded();
+    const int relinked = relinkMovedTracksInState(s, livePaths);
+    if (s.activeInstance) {
+        ++s.activeInstance->m_revision;
+        emit s.activeInstance->playlistsChanged();
+        if (relinked > 0) {
+            emit s.activeInstance->lovedChanged();
+            emit s.activeInstance->playCountChanged();
+            emit s.activeInstance->metadataOverridesChanged();
+        }
+    }
+    return relinked;
+}
+
+int UserLibrary::pruneMissingPlaylistTracks(const QString& id) {
+    ensureLoaded();
+    UserState& s = state();
+    PlaylistRecord* pl = findPlaylist(id);
+    if (pl == nullptr) {
+        return 0;
+    }
+    QStringList kept;
+    kept.reserve(pl->tracks.size());
+    int removed = 0;
+    for (const QString& k : pl->tracks) {
+        const bool isOnline =
+            k.startsWith(QLatin1String("online://")) && s.onlineTracks.contains(k);
+        const bool isPresent = isOnline ||
+                               (s.hasKnownLibrary ? s.knownLibraryKeys.contains(k) : QFileInfo::exists(k));
+        if (isPresent) {
+            kept.append(k);
+        } else {
+            ++removed;
+        }
+    }
+    if (removed > 0) {
+        pl->tracks = std::move(kept);
+        saveState();
+        ++m_revision;
+        emit playlistsChanged();
+    }
+    return removed;
 }
 
 int UserLibrary::trackLyricOffsetMs(const QString& path) {
@@ -1085,12 +1396,26 @@ QVariantList UserLibrary::playlists() const {
         return {};
     }
     ensureLoaded();
+    const UserState& s = state();
     QVariantList out;
-    out.reserve(static_cast<qsizetype>(state().playlists.size()));
-    for (const PlaylistRecord& pl : state().playlists) {
+    out.reserve(static_cast<qsizetype>(s.playlists.size()));
+    for (const PlaylistRecord& pl : s.playlists) {
+        const int totalCount = static_cast<int>(pl.tracks.size());
+        int visibleCount = totalCount;
+        if (s.hasKnownLibrary) {
+            visibleCount = 0;
+            for (const QString& k : pl.tracks) {
+                if (s.knownLibraryKeys.contains(k) ||
+                    (k.startsWith(QLatin1String("online://")) && s.onlineTracks.contains(k))) {
+                    ++visibleCount;
+                }
+            }
+        }
         out.append(QVariantMap{{QStringLiteral("id"), pl.id},
                                {QStringLiteral("name"), pl.name},
-                               {QStringLiteral("count"), static_cast<int>(pl.tracks.size())}});
+                               {QStringLiteral("count"), visibleCount},
+                               {QStringLiteral("totalCount"), totalCount},
+                               {QStringLiteral("missingCount"), std::max(0, totalCount - visibleCount)}});
     }
     return out;
 }

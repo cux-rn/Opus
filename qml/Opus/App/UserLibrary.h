@@ -110,6 +110,10 @@ public:
     [[nodiscard]] static bool hasOnlineTrackData(const QString& key);
     [[nodiscard]] static OnlineTrackData onlineTrackData(const QString& key);
     [[nodiscard]] static QStringList onlineTrackKeys();
+    /// Synchronizes known live library paths for accurate playlist counts and automatically
+    /// relinks local tracks whose parent folder/drive moved (e.g. D:/Music -> E:/Music).
+    /// Returns the number of distinct stale track keys successfully relinked.
+    static int syncWithLibraryPaths(const QStringList& livePaths);
 
     [[nodiscard]] int lovedCount() const;
     [[nodiscard]] int revision() const { return m_revision; }
@@ -174,6 +178,8 @@ public:
     /// Permanently reorders tracks in playlist `id` to match `orderedPaths`, preserving any
     /// unlisted playlist entries at the end so tracks are never dropped.
     Q_INVOKABLE bool reorderPlaylist(const QString& id, const QStringList& orderedPaths);
+    /// Removes all missing/deleted local track references from playlist `id`. Returns removed count.
+    Q_INVOKABLE int pruneMissingPlaylistTracks(const QString& id);
     /// Imports a UTF-8 .m3u / .m3u8 file as a new playlist; returns { id, name, count } (empty on error).
     Q_INVOKABLE QVariantMap importPlaylistM3u8(const QUrl& fileUrl);
     /// Imports playlists, star ratings, loved flags, and play counts from Apple Music / iTunes

@@ -1624,6 +1624,15 @@ void LibraryModel::notifyFirstFrameRendered() {
 }
 
 void LibraryModel::applyEntries(std::vector<Entry> entries) {
+    QStringList livePaths;
+    livePaths.reserve(static_cast<qsizetype>(entries.size()));
+    for (const Entry& e : entries) {
+        if (!e.path.isEmpty()) {
+            livePaths.append(e.path);
+        }
+    }
+    (void)UserLibrary::syncWithLibraryPaths(livePaths);
+
     const bool hasOverrides = UserLibrary::hasMetadataOverrides();
     for (Entry& e : entries) {
         e.rawTitle = e.title;

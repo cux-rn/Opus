@@ -924,5 +924,61 @@ TEST_F(UserLibraryFixture, OnlineTrackPlayHistoryPersistsAndReloads) {
     EXPECT_DOUBLE_EQ(meta.value(QStringLiteral("duration")).toDouble(), 270.0);
 }
 
+TEST_F(UserLibraryFixture, RelinksMovedTracksAcrossDrivesAndReportsAccurateVisiblePlaylistCounts) {
+    UserLibrary lib;
+    const QString oldMoved = QStringLiteral("Z:/OldMusic/VipSongsDownload/Kafu - Fukakai.ncm");
+    const QString oldOsu = QStringLiteral("Z:/OldOsu/Songs/2616511 Djxaneiro - Risoku/audio.mp3");
+    const QString deletedTrack = QStringLiteral("Z:/DeletedFolder/GoneForever.flac");
+    const QString newMoved = QStringLiteral("Y:/Music/VipSongsDownload/Kafu - Fukakai.ncm");
+    const QString newOsu = QStringLiteral("Y:/Osu/Songs/2616511 Djxaneiro - Risoku/audio.mp3");
+    const QString otherOsu = QStringLiteral("Y:/Osu/Songs/9999999 OtherMap/audio.mp3");
+
+    const QString plId = lib.createPlaylist(QStringLiteral("test"), {oldMoved, oldOsu, deletedTrack});
+    ASSERT_FALSE(plId.isEmpty());
+    lib.toggleLove(oldMoved);
+    lib.recordPlay(oldMoved);
+    lib.recordPlay(oldMoved);
+    lib.setTrackRating(oldMoved, 5);
+    lib.addTrackTag(oldMoved, QStringLiteral("favorite"));
+
+    // Before library sync, playlist reports raw count 3.
+    ASSERT_EQ(lib.playlists().size(), 1);
+    EXPECT_EQ(lib.playlists().at(0).toMap().value(QStringLiteral("count")).toInt(), 3);
+
+    // Simulate moving D:/Music -> E:/Music while `deletedTrack` is genuinely gone and another beatmap
+    // also contains `audio.mp3` (must match strictly by parent folder, never mis-linking to otherOsu).
+    const int relinked = UserLibrary::syncWithLibraryPaths({newMoved, newOsu, otherOsu});
+    EXPECT_EQ(relinked, 2);
+
+    // Sidebar playlist count must reflect the 2 real playable tracks (not the stale deletedTrack!).
+    const QVariantMap plInfo = lib.playlists().at(0).toMap();
+    EXPECT_EQ(plInfo.value(QStringLiteral("count")).toInt(), 2);
+    EXPECT_EQ(plInfo.value(QStringLiteral("totalCount")).toInt(), 3);
+    EXPECT_EQ(plInfo.value(QStringLiteral("missingCount")).toInt(), 1);
+
+    // Moved tracks must be relinked in playlist, loved, play counts, ratings, and tags.
+    const QStringList tracks = UserLibrary::playlistTracks(plId);
+    ASSERT_EQ(tracks.size(), 3);
+    EXPECT_EQ(tracks.at(0), QStringLiteral("y:/music/vipsongsdownload/kafu - fukakai.ncm"));
+    EXPECT_EQ(tracks.at(1), QStringLiteral("y:/osu/songs/2616511 djxaneiro - risoku/audio.mp3"));
+    EXPECT_TRUE(lib.isLoved(newMoved));
+    EXPECT_FALSE(lib.isLoved(oldMoved));
+    EXPECT_EQ(lib.playCount(newMoved), 2);
+    EXPECT_EQ(lib.trackRating(newMoved), 5);
+    EXPECT_TRUE(lib.trackTags(newMoved).contains(QStringLiteral("favorite")));
+
+    // Pruning removes only the genuinely missing entry.
+    EXPECT_EQ(lib.pruneMissingPlaylistTracks(plId), 1);
+    EXPECT_EQ(lib.playlists().at(0).toMap().value(QStringLiteral("count")).toInt(), 2);
+    EXPECT_EQ(lib.playlists().at(0).toMap().value(QStringLiteral("totalCount")).toInt(), 2);
+
+    // Persistence across reload.
+    UserLibrary::setFilePathForTests(m_path);
+    UserLibrary reloaded;
+    EXPECT_TRUE(reloaded.isLoved(newMoved));
+    EXPECT_EQ(reloaded.playCount(newMoved), 2);
+    EXPECT_EQ(UserLibrary::playlistTracks(plId).size(), 2);
+}
+
 } // namespace
 } // namespace opus::ui
