@@ -50,7 +50,10 @@ Item {
     property bool activeIsA: true
     property string committedUrl: ""
     property bool hasReadyBuffer: false
-    readonly property bool loaded: art.crossfade ? art.hasReadyBuffer : (imgA.status === Image.Ready)
+    property int retryCount: 0
+    readonly property bool loaded: art.crossfade
+        ? art.hasReadyBuffer
+        : (imgA.status === Image.Ready && imgA.implicitWidth > 0 && imgA.implicitHeight > 0)
     // Covers from "image://cover/" arrive pre-rounded; remote HTTP/HTTPS or raw file URLs need
     // a GPU rounded/circular mask (e.g. Beat Orb circle, Now Playing rounded square, PlayerBar).
     // Pre-arm based on URL (not image opacity) so MultiEffect & FBO are ready BEFORE the image
@@ -75,7 +78,7 @@ Item {
             imgB.opacity = 0;
             imgA.opacity = 0;
             imgA.source = next;
-            if (imgA.status === Image.Ready) {
+            if (imgA.status === Image.Ready && imgA.implicitWidth > 0 && imgA.implicitHeight > 0) {
                 art.committedUrl = next;
                 art.hasReadyBuffer = true;
                 imgA.opacity = 1;
@@ -161,7 +164,8 @@ Item {
                 buf.opacity = 0.0;
                 return;
             }
-            if (buf.status === Image.Ready) {
+            if (buf.status === Image.Ready && buf.implicitWidth > 0 && buf.implicitHeight > 0) {
+                retryTimer.stop();
                 art.committedUrl = buf.source.toString();
                 art.hasReadyBuffer = true;
                 if (Motion.reduceMotion) {
@@ -170,10 +174,14 @@ Item {
                     simpleFadeAnim.target = buf;
                     simpleFadeAnim.restart();
                 }
-            } else if (buf.status === Image.Null || buf.status === Image.Error) {
+            } else if (buf.status === Image.Null || buf.status === Image.Error
+                       || (buf.status === Image.Ready && (buf.implicitWidth <= 0 || buf.implicitHeight <= 0))) {
                 art.committedUrl = "";
                 art.hasReadyBuffer = false;
                 buf.opacity = 0.0;
+                if (buf.status === Image.Error && art.retryCount < 1 && art.resolvedUrl.startsWith("image://cover/u:")) {
+                    retryTimer.restart();
+                }
             }
             return;
         }
@@ -185,7 +193,8 @@ Item {
                 }
                 return;
             }
-            if (buf.status === Image.Ready) {
+            if (buf.status === Image.Ready && buf.implicitWidth > 0 && buf.implicitHeight > 0) {
+                retryTimer.stop();
                 art.committedUrl = buf.source.toString();
                 art.hasReadyBuffer = true;
                 if (Motion.reduceMotion) {
@@ -194,17 +203,23 @@ Item {
                     simpleFadeAnim.target = buf;
                     simpleFadeAnim.restart();
                 }
-            } else if (buf.status === Image.Null || buf.status === Image.Error) {
+            } else if (buf.status === Image.Null || buf.status === Image.Error
+                       || (buf.status === Image.Ready && (buf.implicitWidth <= 0 || buf.implicitHeight <= 0))) {
                 art.committedUrl = "";
                 art.hasReadyBuffer = false;
                 buf.opacity = 0.0;
+                if (buf.status === Image.Error && art.retryCount < 1 && art.resolvedUrl.startsWith("image://cover/u:")) {
+                    retryTimer.restart();
+                }
             }
         } else {
             if (buf.source.toString() !== art.resolvedUrl)
                 return;
-            if (buf.status === Image.Ready) {
+            if (buf.status === Image.Ready && buf.implicitWidth > 0 && buf.implicitHeight > 0) {
+                retryTimer.stop();
                 art.commitStandby();
-            } else if (buf.status === Image.Error) {
+            } else if (buf.status === Image.Error
+                       || (buf.status === Image.Ready && (buf.implicitWidth <= 0 || buf.implicitHeight <= 0))) {
                 crossfadeAnim.stop();
                 simpleFadeAnim.stop();
                 const cur = activeImg();
@@ -212,19 +227,41 @@ Item {
                 buf.opacity = 0.0;
                 art.committedUrl = "";
                 art.hasReadyBuffer = false;
+                if (buf.status === Image.Error && art.retryCount < 1 && art.resolvedUrl.startsWith("image://cover/u:")) {
+                    retryTimer.restart();
+                }
             }
         }
     }
 
     Component.onCompleted: {
         imgA.source = art.resolvedUrl;
-        if (imgA.status === Image.Ready) {
+        if (imgA.status === Image.Ready && imgA.implicitWidth > 0 && imgA.implicitHeight > 0) {
             art.committedUrl = art.resolvedUrl;
             art.hasReadyBuffer = true;
             imgA.opacity = 1;
         }
     }
-    onResolvedUrlChanged: art.applySource()
+    onResolvedUrlChanged: {
+        retryTimer.stop();
+        art.retryCount = 0;
+        art.applySource();
+    }
+
+    Timer {
+        id: retryTimer
+        interval: 1400
+        repeat: false
+        onTriggered: {
+            if (art.retryCount >= 1 || !art.resolvedUrl.startsWith("image://cover/u:"))
+                return;
+            art.retryCount += 1;
+            const target = art.crossfade ? art.standbyImg() : imgA;
+            const url = art.resolvedUrl;
+            target.source = "";
+            target.source = url;
+        }
+    }
 
     // Bespoke Opus Brand Default Cover when a track has no embedded/folder cover art
     // (or while artwork fails to load). Uses the official Opus dual-ring + pulse vector mark.

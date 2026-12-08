@@ -259,6 +259,28 @@ QImage loadWithDiskCache(const QString& path, bool embedded, const QSize& wanted
     return rounded(scaled, radius);
 }
 
+bool isNeteaseMirrorHost(const QString& hostLower) {
+    return hostLower.size() == 16 && hostLower.startsWith(QLatin1String("p")) &&
+           hostLower.at(1) >= u'1' && hostLower.at(1) <= u'8' &&
+           hostLower.endsWith(QLatin1String(".music.126.net"));
+}
+
+QString canonicalRemoteCoverKey(const QUrl& url) {
+    QUrl norm = url;
+    const QString host = norm.host().toLower();
+    if (isNeteaseMirrorHost(host)) {
+        norm.setScheme(QStringLiteral("https"));
+        norm.setHost(QStringLiteral("p1.music.126.net"));
+    }
+    return norm.toString();
+}
+
+QString remoteCoverFileForUrl(const QString& remoteDir, const QString& urlStr) {
+    const QByteArray hash =
+        QCryptographicHash::hash(urlStr.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
+    return QDir(remoteDir).filePath(QString::fromLatin1(hash) + QStringLiteral(".img"));
+}
+
 QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, int radius,
                                const QString& diskDir, const std::atomic_bool& cancelled) {
     if (cancelled.load(std::memory_order_acquire)) {
@@ -270,78 +292,125 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
         return {};
     }
 
+    const QString hostLower = url.host().toLower();
+    const bool neteaseMirror = isNeteaseMirrorHost(hostLower);
     QString cacheFile;
     QString remoteDir;
     if (!diskDir.isEmpty()) {
         remoteDir = QDir(QFileInfo(diskDir).dir()).filePath(QStringLiteral("remote_covers"));
-        const QByteArray hash = QCryptographicHash::hash(url.toString().toUtf8(), QCryptographicHash::Sha256)
-                                    .toHex()
-                                    .left(24);
-        cacheFile = QDir(remoteDir).filePath(QString::fromLatin1(hash) + QStringLiteral(".img"));
-        if (QFile::exists(cacheFile)) {
-            QImageReader reader(cacheFile);
+        const QString canonicalKey = canonicalRemoteCoverKey(url);
+        cacheFile = remoteCoverFileForUrl(remoteDir, canonicalKey);
+
+        // Probe canonical cache file first, then legacy exact/mirror hashes so existing cached
+        // NetEase covers survive p1..p4 CDN host rotation with 0 network latency.
+        QStringList probeFiles{cacheFile};
+        const QString exactFile = remoteCoverFileForUrl(remoteDir, url.toString());
+        if (exactFile != cacheFile) {
+            probeFiles.append(exactFile);
+        }
+        if (neteaseMirror) {
+            for (int m = 1; m <= 4; ++m) {
+                QUrl mirrorUrl = url;
+                mirrorUrl.setScheme(QStringLiteral("https"));
+                mirrorUrl.setHost(QStringLiteral("p%1.music.126.net").arg(m));
+                const QString mf = remoteCoverFileForUrl(remoteDir, mirrorUrl.toString());
+                if (!probeFiles.contains(mf)) {
+                    probeFiles.append(mf);
+                }
+            }
+        }
+        for (const QString& candidate : probeFiles) {
+            if (!QFile::exists(candidate)) {
+                continue;
+            }
+            QImageReader reader(candidate);
             QImage cached = decodeCropped(reader, wanted);
             if (!cached.isNull()) {
-                QFile touchFile(cacheFile);
+                QFile touchFile(candidate);
                 if (touchFile.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) {
                     touchFile.setFileTime(QDateTime::currentDateTimeUtc(), QFileDevice::FileModificationTime);
                 }
                 return rounded(cached, radius);
             }
-            QFile::remove(cacheFile);
+            QFile::remove(candidate);
         }
     }
 
-    QNetworkAccessManager nam;
-    const QString proxyStr = currentProxyUrl();
-    if (!proxyStr.isEmpty()) {
-        nam.setProxy(AppSettings::parseNetworkProxy(proxyStr));
-    }
-    QNetworkRequest req(url);
-    req.setTransferTimeout(8000);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader,
-                  QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                                 "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"));
-    const QString host = url.host().toLower();
-    if (host.endsWith(QLatin1String("126.net")) || host.endsWith(QLatin1String("163.com"))) {
-        req.setRawHeader("Referer", "https://music.163.com/");
-    } else if (host.endsWith(QLatin1String("gtimg.cn")) || host.endsWith(QLatin1String("qq.com"))) {
-        req.setRawHeader("Referer", "https://y.qq.com/");
-    } else if (host.endsWith(QLatin1String("kugou.com"))) {
-        req.setRawHeader("Referer", "https://www.kugou.com/");
-    } else if (host.endsWith(QLatin1String("hdslb.com")) || host.endsWith(QLatin1String("bilibili.com"))) {
-        req.setRawHeader("Referer", "https://www.bilibili.com/");
-    } else if (host.endsWith(QLatin1String("kuwo.cn"))) {
-        req.setRawHeader("Referer", "https://www.kuwo.cn/");
-    }
-
-    QNetworkReply* reply = nam.get(req);
-    QEventLoop loop;
-    QTimer cancelPoll;
-    cancelPoll.setInterval(50);
-    QObject::connect(&cancelPoll, &QTimer::timeout, reply, [&cancelled, reply] {
+    auto fetchOnce = [&](const QUrl& fetchUrl, int timeoutMs) -> QByteArray {
         if (cancelled.load(std::memory_order_acquire)) {
-            reply->abort();
+            return {};
         }
-    });
-    QTimer hardTimeout;
-    hardTimeout.setSingleShot(true);
-    QObject::connect(&hardTimeout, &QTimer::timeout, reply, &QNetworkReply::abort);
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    cancelPoll.start();
-    hardTimeout.start(8500);
-    if (!reply->isFinished()) {
-        loop.exec();
-    }
-    cancelPoll.stop();
+        QNetworkAccessManager nam;
+        const QString proxyStr = currentProxyUrl();
+        if (!proxyStr.isEmpty()) {
+            nam.setProxy(AppSettings::parseNetworkProxy(proxyStr));
+        }
+        QNetworkRequest req(fetchUrl);
+        req.setTransferTimeout(timeoutMs);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"));
+        const QString host = fetchUrl.host().toLower();
+        if (host.endsWith(QLatin1String("126.net")) || host.endsWith(QLatin1String("163.com"))) {
+            req.setRawHeader("Referer", "https://music.163.com/");
+        } else if (host.endsWith(QLatin1String("gtimg.cn")) || host.endsWith(QLatin1String("qq.com"))) {
+            req.setRawHeader("Referer", "https://y.qq.com/");
+        } else if (host.endsWith(QLatin1String("kugou.com"))) {
+            req.setRawHeader("Referer", "https://www.kugou.com/");
+        } else if (host.endsWith(QLatin1String("hdslb.com")) || host.endsWith(QLatin1String("bilibili.com"))) {
+            req.setRawHeader("Referer", "https://www.bilibili.com/");
+        } else if (host.endsWith(QLatin1String("kuwo.cn"))) {
+            req.setRawHeader("Referer", "https://www.kuwo.cn/");
+        }
 
-    const bool ok = reply->error() == QNetworkReply::NoError && !cancelled.load(std::memory_order_acquire);
-    static constexpr qint64 kMaxCoverBytes = 8 * 1024 * 1024;
-    const QByteArray bytes = ok ? reply->read(kMaxCoverBytes) : QByteArray();
-    const bool truncated = ok && !reply->atEnd();
-    reply->deleteLater();
-    if (bytes.isEmpty() || truncated) {
+        QNetworkReply* reply = nam.get(req);
+        QEventLoop loop;
+        QTimer cancelPoll;
+        cancelPoll.setInterval(50);
+        QObject::connect(&cancelPoll, &QTimer::timeout, reply, [&cancelled, reply] {
+            if (cancelled.load(std::memory_order_acquire)) {
+                reply->abort();
+            }
+        });
+        QTimer hardTimeout;
+        hardTimeout.setSingleShot(true);
+        QObject::connect(&hardTimeout, &QTimer::timeout, reply, &QNetworkReply::abort);
+        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+        cancelPoll.start();
+        hardTimeout.start(timeoutMs + 500);
+        if (!reply->isFinished()) {
+            loop.exec();
+        }
+        cancelPoll.stop();
+
+        const bool ok = reply->error() == QNetworkReply::NoError && !cancelled.load(std::memory_order_acquire);
+        static constexpr qint64 kMaxCoverBytes = 8 * 1024 * 1024;
+        const QByteArray bytes = ok ? reply->read(kMaxCoverBytes) : QByteArray();
+        const bool truncated = ok && !reply->atEnd();
+        reply->deleteLater();
+        if (bytes.isEmpty() || truncated) {
+            return {};
+        }
+        return bytes;
+    };
+
+    QByteArray bytes = fetchOnce(url, 8000);
+    if (bytes.isEmpty() && !cancelled.load(std::memory_order_acquire)) {
+        // Automatic 1-shot retry for transient CDN resets / bursts; rotate NetEase mirror if applicable.
+        QUrl retryUrl = url;
+        if (neteaseMirror) {
+            retryUrl.setScheme(QStringLiteral("https"));
+            retryUrl.setHost(hostLower == QLatin1String("p1.music.126.net")
+                                 ? QStringLiteral("p2.music.126.net")
+                                 : QStringLiteral("p1.music.126.net"));
+        }
+        QEventLoop pauseLoop;
+        QTimer::singleShot(150, &pauseLoop, &QEventLoop::quit);
+        pauseLoop.exec();
+        bytes = fetchOnce(retryUrl, 12000);
+    }
+    if (bytes.isEmpty()) {
         return {};
     }
 
@@ -400,8 +469,16 @@ public:
         return m_image.isNull() ? nullptr : QQuickTextureFactory::textureFactoryForImage(m_image);
     }
 
+    [[nodiscard]] QString errorString() const override {
+        if (!m_image.isNull()) {
+            return {};
+        }
+        return m_error.isEmpty() ? QStringLiteral("Cover unavailable") : m_error;
+    }
+
     void cancel() override {
         m_cancelled.store(true, std::memory_order_release);
+        m_error = QStringLiteral("Cover request cancelled");
         if (m_pool != nullptr && m_pool->tryTake(this)) {
             // Pulled out of the queue before any worker ran it: complete right away so Qt frees it.
             QMetaObject::invokeMethod(this, [this] { finishOnce(); }, Qt::QueuedConnection);
@@ -465,6 +542,8 @@ public:
         if (!m_cancelled.load(std::memory_order_acquire)) {
             if (m_cache && !result.isNull()) {
                 m_cache->insert(memoryKey(m_id, m_size), result);
+            } else if (result.isNull()) {
+                m_error = QStringLiteral("Cover load failed");
             }
             m_image = std::move(result);
         }
@@ -483,6 +562,7 @@ private:
     QThreadPool* m_pool = nullptr;
     std::shared_ptr<CoverCache> m_cache;
     QImage m_image;
+    QString m_error;
     std::atomic_bool m_cancelled{false};
     std::atomic_bool m_finished{false};
 };

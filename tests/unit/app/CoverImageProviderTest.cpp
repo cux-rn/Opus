@@ -221,5 +221,75 @@ TEST_F(CoverImageProviderFixture, RemoteCoverDownloadsAndPersistsToDiskCache) {
     }
 }
 
+TEST_F(CoverImageProviderFixture, FailedCoverReportsNonEmptyErrorAndTransientFailureRetries) {
+    QImage src(128, 128, QImage::Format_RGB32);
+    src.fill(QColor(16, 185, 129));
+    QByteArray pngBytes;
+    {
+        QBuffer buf(&pngBytes);
+        ASSERT_TRUE(buf.open(QIODevice::WriteOnly));
+        ASSERT_TRUE(src.save(&buf, "PNG"));
+    }
+
+    // 1. Always-failing request must report non-empty errorString so Qt 6 sets Image.Error
+    //    (instead of a 0x0 Image.Ready blank texture that hides the Artwork placeholder).
+    {
+        CoverImageProvider provider;
+        const QString badUrl = QStringLiteral("http://127.0.0.1:1/never-reachable.jpg");
+        const QByteArray b64 = QUrl::toPercentEncoding(badUrl).toBase64(
+            QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        QQuickImageResponse* resp =
+            provider.requestImageResponse(QStringLiteral("u:") + QString::fromLatin1(b64), QSize(64, 64));
+        QEventLoop loop;
+        QObject::connect(resp, &QQuickImageResponse::finished, &loop, &QEventLoop::quit);
+        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+        loop.exec();
+        std::unique_ptr<QQuickTextureFactory> tf(resp->textureFactory());
+        EXPECT_EQ(tf, nullptr);
+        EXPECT_FALSE(resp->errorString().isEmpty());
+        delete resp;
+    }
+
+    // 2. Transient 503 on first attempt must automatically retry and succeed on second attempt.
+    QTcpServer flakyServer;
+    ASSERT_TRUE(flakyServer.listen(QHostAddress::LocalHost, 0));
+    int attempts = 0;
+    QObject::connect(&flakyServer, &QTcpServer::newConnection, &flakyServer, [&] {
+        while (QTcpSocket* sock = flakyServer.nextPendingConnection()) {
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &pngBytes, &attempts] {
+                const QByteArray req = sock->readAll();
+                if (!req.contains("\r\n\r\n")) {
+                    return;
+                }
+                ++attempts;
+                if (attempts == 1) {
+                    sock->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    const QByteArray resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
+                        QByteArray::number(pngBytes.size()) + "\r\nConnection: close\r\n\r\n" + pngBytes;
+                    sock->write(resp);
+                }
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+
+    {
+        CoverImageProvider provider;
+        const QString flakyUrl =
+            QStringLiteral("http://127.0.0.1:%1/flaky/cover.png").arg(flakyServer.serverPort());
+        const QByteArray b64 = QUrl::toPercentEncoding(flakyUrl).toBase64(
+            QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const QImage img = waitResponse(
+            provider.requestImageResponse(QStringLiteral("u:") + QString::fromLatin1(b64), QSize(64, 64)));
+        ASSERT_FALSE(img.isNull());
+        EXPECT_EQ(attempts, 2);
+        EXPECT_EQ(qGreen(img.pixel(32, 32)), 185);
+    }
+}
+
 } // namespace
 } // namespace opus::ui
