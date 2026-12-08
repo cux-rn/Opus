@@ -18,6 +18,7 @@ Window {
     property real inOpacity: 1.0
     property real inSlideY: 0.0
     property real inScale: 1.0
+    property real inBlur: 0.0
     property real subOpacity: 1.0
     property real subSlideY: 0.0
 
@@ -28,9 +29,11 @@ Window {
     property string outSubFont: Theme.fontFamily
     property bool outSubIsNext: false
     property string outRomajiText: ""
+    property real outStartOpacity: 0.92
     property real outOpacity: 0.0
     property real outSlideY: 0.0
     property real outScale: 1.0
+    property real outBlur: 0.0
     property int lastCommittedIndex: -999
     property string lastCommittedPrimary: ""
     property string lastCommittedPrimaryFont: Theme.fontFamily
@@ -64,8 +67,16 @@ Window {
         function onTrackChanged(): void {
             win.smoothPosition = PlaybackController.position;
             win.lastCommittedIndex = -999;
+            lineTransitionAnim.stop();
             win.outOpacity = 0.0;
+            win.outBlur = 0.0;
             win.outPrimaryText = "";
+            win.inOpacity = 1.0;
+            win.inSlideY = 0.0;
+            win.inScale = 1.0;
+            win.inBlur = 0.0;
+            win.subOpacity = 1.0;
+            win.subSlideY = 0.0;
         }
     }
 
@@ -135,7 +146,18 @@ Window {
         const span = Math.max(0.25, s1 > s0 + 0.05 ? (s1 - s0) : 3.0);
         return Math.max(0.0, Math.min(1.0, (win.lyricPosition - s0) / span));
     }
-    readonly property bool rapidLinePace: activeLineDurSec < 0.65
+    // Continuous adaptive pace scalar (1.0 on normal lines >= 1.75s, smoothly scales down to 0.42 on fast rap)
+    readonly property real paceScale: Math.max(0.42, Math.min(1.0, (activeLineDurSec - 0.30) / 1.45))
+    readonly property int outFadeMs: Math.round(440 * paceScale)
+    readonly property int outMoveMs: Math.round(480 * paceScale)
+    readonly property int inDelayMs: Math.round(55 * paceScale)
+    readonly property int inFadeMs: Math.round(460 * paceScale)
+    readonly property int inMoveMs: Math.round(560 * paceScale)
+    readonly property int subDelayMs: Math.round(125 * paceScale)
+    readonly property int subFadeMs: Math.round(440 * paceScale)
+    readonly property int subMoveMs: Math.round(520 * paceScale)
+    readonly property real slideDist: Math.round(26 * (0.65 + 0.35 * paceScale))
+    readonly property real subSlideDist: Math.round(16 * (0.65 + 0.35 * paceScale))
 
     onActiveIndexChanged: {
         const prevIdx = win.lastCommittedIndex;
@@ -145,6 +167,7 @@ Window {
         const prevSubFont = win.lastCommittedSubFont;
         const prevSubIsNext = win.lastCommittedSubIsNext;
         const prevRomaji = win.lastCommittedRomaji;
+        const prevVisibleOp = Math.min(0.96, Math.max(0.0, win.inOpacity));
 
         win.lastCommittedIndex = win.activeIndex;
         win.lastCommittedPrimary = win.isInterlude ? "" : win.primaryText;
@@ -157,109 +180,146 @@ Window {
         if (!win.visible || Motion.reduceMotion) {
             lineTransitionAnim.stop();
             win.outOpacity = 0.0;
+            win.outBlur = 0.0;
             win.inOpacity = 1.0;
             win.inSlideY = 0.0;
             win.inScale = 1.0;
+            win.inBlur = 0.0;
             win.subOpacity = 1.0;
             win.subSlideY = 0.0;
             return;
         }
 
-        if (prevIdx !== -999 && prevPrimary !== "") {
+        if (prevIdx !== -999 && prevPrimary !== "" && prevVisibleOp > 0.05) {
             win.outPrimaryText = prevPrimary;
             win.outPrimaryFont = prevPrimaryFont;
             win.outSubText = prevSub;
             win.outSubFont = prevSubFont;
             win.outSubIsNext = prevSubIsNext;
             win.outRomajiText = prevRomaji;
+            win.outStartOpacity = prevVisibleOp;
+            win.outOpacity = prevVisibleOp;
+            win.outSlideY = 0.0;
+            win.outScale = 1.0;
+            win.outBlur = 0.0;
         } else {
             win.outPrimaryText = "";
+            win.outStartOpacity = 0.0;
+            win.outOpacity = 0.0;
+            win.outBlur = 0.0;
         }
+
+        // Prime incoming state synchronously before animation ticks to eliminate any 1-frame snap/flash.
+        win.inOpacity = 0.0;
+        win.inSlideY = win.slideDist;
+        win.inScale = 0.955;
+        win.inBlur = 0.34;
+        win.subOpacity = 0.0;
+        win.subSlideY = win.subSlideDist;
         lineTransitionAnim.restart();
     }
 
     ParallelAnimation {
         id: lineTransitionAnim
 
-        // Outgoing ghost floats upward and dissolves smoothly
+        // Outgoing ghost drifts upward, softens into shallow depth-of-field blur, and melts away
         ParallelAnimation {
             NumberAnimation {
                 target: win
                 property: "outOpacity"
-                from: win.outPrimaryText !== "" ? 0.90 : 0.0
+                from: win.outStartOpacity
                 to: 0.0
-                duration: win.rapidLinePace ? 120 : 250
-                easing.type: Easing.OutCubic
+                duration: win.outFadeMs
+                easing.type: Easing.InOutSine
             }
             NumberAnimation {
                 target: win
                 property: "outSlideY"
                 from: 0.0
-                to: win.rapidLinePace ? -10.0 : -18.0
-                duration: win.rapidLinePace ? 120 : 260
-                easing.type: Easing.OutCubic
+                to: -win.slideDist * 0.92
+                duration: win.outMoveMs
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.34, 0.0, 0.24, 1.0, 1.0, 1.0]
             }
             NumberAnimation {
                 target: win
                 property: "outScale"
                 from: 1.0
-                to: 0.96
-                duration: win.rapidLinePace ? 120 : 260
-                easing.type: Easing.OutCubic
+                to: 0.945
+                duration: win.outMoveMs
+                easing.type: Easing.InOutSine
+            }
+            NumberAnimation {
+                target: win
+                property: "outBlur"
+                from: 0.0
+                to: 0.42
+                duration: win.outFadeMs
+                easing.type: Easing.InOutSine
             }
         }
 
-        // Incoming active line rises gracefully with silky cubic deceleration
-        NumberAnimation {
-            target: win
-            property: "inOpacity"
-            from: 0.0
-            to: 1.0
-            duration: win.rapidLinePace ? 140 : 320
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
-        }
-        NumberAnimation {
-            target: win
-            property: "inSlideY"
-            from: win.rapidLinePace ? 10.0 : 18.0
-            to: 0.0
-            duration: win.rapidLinePace ? 140 : 360
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
-        }
-        NumberAnimation {
-            target: win
-            property: "inScale"
-            from: 0.968
-            to: 1.0
-            duration: win.rapidLinePace ? 140 : 360
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+        // Incoming active line breathes in softly after a brief lift-off lead, pulling smoothly into crisp focus
+        SequentialAnimation {
+            PauseAnimation { duration: win.inDelayMs }
+            ParallelAnimation {
+                NumberAnimation {
+                    target: win
+                    property: "inOpacity"
+                    from: 0.0
+                    to: 1.0
+                    duration: win.inFadeMs
+                    easing.type: Easing.InOutSine
+                }
+                NumberAnimation {
+                    target: win
+                    property: "inSlideY"
+                    from: win.slideDist
+                    to: 0.0
+                    duration: win.inMoveMs
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.26, 0.08, 0.22, 1.0, 1.0, 1.0]
+                }
+                NumberAnimation {
+                    target: win
+                    property: "inScale"
+                    from: 0.955
+                    to: 1.0
+                    duration: win.inMoveMs
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.26, 0.08, 0.22, 1.0, 1.0, 1.0]
+                }
+                NumberAnimation {
+                    target: win
+                    property: "inBlur"
+                    from: 0.34
+                    to: 0.0
+                    duration: win.inFadeMs
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
 
-        // Staggered translation / sub-line glide (arrives 45 ms after primary for layered depth)
+        // Staggered translation / next-line preview glides gently in beneath the hero line
         SequentialAnimation {
-            PropertyAction { target: win; property: "subOpacity"; value: 0.0 }
-            PropertyAction { target: win; property: "subSlideY"; value: win.rapidLinePace ? 6.0 : 12.0 }
-            PauseAnimation { duration: win.rapidLinePace ? 15 : 45 }
+            PauseAnimation { duration: win.subDelayMs }
             ParallelAnimation {
                 NumberAnimation {
                     target: win
                     property: "subOpacity"
                     from: 0.0
                     to: 1.0
-                    duration: win.rapidLinePace ? 120 : 290
-                    easing.type: Easing.OutCubic
+                    duration: win.subFadeMs
+                    easing.type: Easing.InOutSine
                 }
                 NumberAnimation {
                     target: win
                     property: "subSlideY"
-                    from: win.rapidLinePace ? 6.0 : 12.0
+                    from: win.subSlideDist
                     to: 0.0
-                    duration: win.rapidLinePace ? 120 : 320
+                    duration: win.subMoveMs
                     easing.type: Easing.BezierSpline
-                    easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+                    easing.bezierCurve: [0.26, 0.08, 0.22, 1.0, 1.0, 1.0]
                 }
             }
         }
@@ -269,9 +329,10 @@ Window {
         ? Qt.lighter(PlaybackController.coverAccent, 1.20) : Theme.darkPalette.accent
     readonly property bool controlsShown: !AppSettings.desktopLyricsLocked && hoverHandler.hovered
 
-    readonly property int baseWinHeight: Math.max(164, Math.round(AppSettings.desktopLyricsFontSize * 3.95 + (romajiText !== "" ? 28 : 0) + 64))
+    // Keep window height stable across 1-line and 2-line lyrics so verticalCenter never jolts on line switch.
+    readonly property int baseWinHeight: Math.max(180, Math.round(AppSettings.desktopLyricsFontSize * 4.5 + (romajiText !== "" ? 30 : 0) + 74))
     width: Math.min(1040, Math.max(520, (Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920) - 48))
-    height: Math.max(baseWinHeight, lyricStack.implicitHeight + 84)
+    height: baseWinHeight
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     transientParent: null
     color: "transparent"
@@ -675,6 +736,9 @@ Window {
                 layer.enabled: visible
                 layer.smooth: true
                 layer.effect: MultiEffect {
+                    blurEnabled: !Motion.reduceMotion
+                    blurMax: 16
+                    blur: win.outBlur
                     shadowEnabled: true
                     shadowColor: Qt.rgba(0, 0, 0, 0.82)
                     shadowBlur: 0.45
@@ -750,10 +814,13 @@ Window {
                 transformOrigin: Item.Center
                 transform: Translate { y: win.inSlideY }
 
-                // Soft multi-pass optical drop shadow instead of jagged 1px Text.Outline
+                // Soft multi-pass optical drop shadow + cinema focus-pull blur
                 layer.enabled: true
                 layer.smooth: true
                 layer.effect: MultiEffect {
+                    blurEnabled: !Motion.reduceMotion
+                    blurMax: 16
+                    blur: win.inBlur
                     shadowEnabled: true
                     shadowColor: Qt.rgba(0, 0, 0, 0.88)
                     shadowBlur: 0.48
