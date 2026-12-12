@@ -81,9 +81,8 @@ void pruneRemoteCoversIfNeeded(const QString& remoteDir, qint64 maxBytes) {
         return;
     }
     std::vector<QFileInfo> sorted(entries.begin(), entries.end());
-    std::sort(sorted.begin(), sorted.end(), [](const QFileInfo& a, const QFileInfo& b) {
-        return a.lastModified() < b.lastModified();
-    });
+    std::sort(sorted.begin(), sorted.end(),
+              [](const QFileInfo& a, const QFileInfo& b) { return a.lastModified() < b.lastModified(); });
     const qint64 targetBytes = (maxBytes * 85) / 100;
     for (const QFileInfo& fi : sorted) {
         if (totalBytes <= targetBytes) {
@@ -260,9 +259,8 @@ QImage loadWithDiskCache(const QString& path, bool embedded, const QSize& wanted
 }
 
 bool isNeteaseMirrorHost(const QString& hostLower) {
-    return hostLower.size() == 16 && hostLower.startsWith(QLatin1String("p")) &&
-           hostLower.at(1) >= u'1' && hostLower.at(1) <= u'8' &&
-           hostLower.endsWith(QLatin1String(".music.126.net"));
+    return hostLower.size() == 16 && hostLower.startsWith(QLatin1String("p")) && hostLower.at(1) >= u'1' &&
+           hostLower.at(1) <= u'8' && hostLower.endsWith(QLatin1String(".music.126.net"));
 }
 
 QString canonicalRemoteCoverKey(const QUrl& url) {
@@ -287,8 +285,7 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
         return {};
     }
     const QUrl url(remoteUrl.trimmed());
-    if (!url.isValid() ||
-        (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))) {
+    if (!url.isValid() || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))) {
         return {};
     }
 
@@ -358,7 +355,8 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
             req.setRawHeader("Referer", "https://y.qq.com/");
         } else if (host.endsWith(QLatin1String("kugou.com"))) {
             req.setRawHeader("Referer", "https://www.kugou.com/");
-        } else if (host.endsWith(QLatin1String("hdslb.com")) || host.endsWith(QLatin1String("bilibili.com"))) {
+        } else if (host.endsWith(QLatin1String("hdslb.com")) ||
+                   host.endsWith(QLatin1String("bilibili.com"))) {
             req.setRawHeader("Referer", "https://www.bilibili.com/");
         } else if (host.endsWith(QLatin1String("kuwo.cn"))) {
             req.setRawHeader("Referer", "https://www.kuwo.cn/");
@@ -384,7 +382,8 @@ QImage loadRemoteWithDiskCache(const QString& remoteUrl, const QSize& wanted, in
         }
         cancelPoll.stop();
 
-        const bool ok = reply->error() == QNetworkReply::NoError && !cancelled.load(std::memory_order_acquire);
+        const bool ok =
+            reply->error() == QNetworkReply::NoError && !cancelled.load(std::memory_order_acquire);
         static constexpr qint64 kMaxCoverBytes = 8 * 1024 * 1024;
         const QByteArray bytes = ok ? reply->read(kMaxCoverBytes) : QByteArray();
         const bool truncated = ok && !reply->atEnd();
@@ -537,7 +536,8 @@ public:
             const bool embedded = id.startsWith(QStringLiteral("e:"));
             const QString path = QString::fromUtf8(QByteArray::fromBase64(
                 id.mid(2).toLatin1(), QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
-            result = loadWithDiskCache(path, embedded, m_size, radius, m_cache ? m_cache->diskDir : QString());
+            result =
+                loadWithDiskCache(path, embedded, m_size, radius, m_cache ? m_cache->diskDir : QString());
         }
         if (!m_cancelled.load(std::memory_order_acquire)) {
             if (m_cache && !result.isNull()) {

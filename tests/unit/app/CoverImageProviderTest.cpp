@@ -171,9 +171,9 @@ TEST_F(CoverImageProviderFixture, RemoteCoverDownloadsAndPersistsToDiskCache) {
                     return;
                 }
                 ++requestCount;
-                QByteArray resp =
-                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
-                    QByteArray::number(pngBytes.size()) + "\r\nConnection: close\r\n\r\n" + pngBytes;
+                QByteArray resp = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
+                                  QByteArray::number(pngBytes.size()) + "\r\nConnection: close\r\n\r\n" +
+                                  pngBytes;
                 sock->write(resp);
                 sock->flush();
                 sock->disconnectFromHost();
@@ -182,10 +182,10 @@ TEST_F(CoverImageProviderFixture, RemoteCoverDownloadsAndPersistsToDiskCache) {
         }
     });
 
-    const QString rawUrl = QStringLiteral("http://127.0.0.1:%1/abc/cover.png?param=400y400")
-                               .arg(server.serverPort());
-    const QByteArray b64Url = QUrl::toPercentEncoding(rawUrl).toBase64(
-        QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+    const QString rawUrl =
+        QStringLiteral("http://127.0.0.1:%1/abc/cover.png?param=400y400").arg(server.serverPort());
+    const QByteArray b64Url = QUrl::toPercentEncoding(rawUrl).toBase64(QByteArray::Base64UrlEncoding |
+                                                                       QByteArray::OmitTrailingEquals);
     const QString id = QStringLiteral("u:") + QString::fromLatin1(b64Url) + QStringLiteral("/r12");
 
     {
@@ -236,8 +236,8 @@ TEST_F(CoverImageProviderFixture, FailedCoverReportsNonEmptyErrorAndTransientFai
     {
         CoverImageProvider provider;
         const QString badUrl = QStringLiteral("http://127.0.0.1:1/never-reachable.jpg");
-        const QByteArray b64 = QUrl::toPercentEncoding(badUrl).toBase64(
-            QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const QByteArray b64 = QUrl::toPercentEncoding(badUrl).toBase64(QByteArray::Base64UrlEncoding |
+                                                                        QByteArray::OmitTrailingEquals);
         QQuickImageResponse* resp =
             provider.requestImageResponse(QStringLiteral("u:") + QString::fromLatin1(b64), QSize(64, 64));
         QEventLoop loop;
@@ -263,11 +263,12 @@ TEST_F(CoverImageProviderFixture, FailedCoverReportsNonEmptyErrorAndTransientFai
                 }
                 ++attempts;
                 if (attempts == 1) {
-                    sock->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    sock->write(
+                        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 } else {
-                    const QByteArray resp =
-                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
-                        QByteArray::number(pngBytes.size()) + "\r\nConnection: close\r\n\r\n" + pngBytes;
+                    const QByteArray resp = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
+                                            QByteArray::number(pngBytes.size()) +
+                                            "\r\nConnection: close\r\n\r\n" + pngBytes;
                     sock->write(resp);
                 }
                 sock->flush();
@@ -281,8 +282,8 @@ TEST_F(CoverImageProviderFixture, FailedCoverReportsNonEmptyErrorAndTransientFai
         CoverImageProvider provider;
         const QString flakyUrl =
             QStringLiteral("http://127.0.0.1:%1/flaky/cover.png").arg(flakyServer.serverPort());
-        const QByteArray b64 = QUrl::toPercentEncoding(flakyUrl).toBase64(
-            QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const QByteArray b64 = QUrl::toPercentEncoding(flakyUrl).toBase64(QByteArray::Base64UrlEncoding |
+                                                                          QByteArray::OmitTrailingEquals);
         const QImage img = waitResponse(
             provider.requestImageResponse(QStringLiteral("u:") + QString::fromLatin1(b64), QSize(64, 64)));
         ASSERT_FALSE(img.isNull());

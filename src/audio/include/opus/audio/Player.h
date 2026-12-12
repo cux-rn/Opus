@@ -284,9 +284,7 @@ public:
         m_options.streamHeaders = std::move(headers);
     }
     void setStreamLiveHint(bool isLive) noexcept { m_options.streamLiveHint = isLive; }
-    void setOpenCancelFlag(std::shared_ptr<std::atomic_bool> flag) {
-        m_openCancelFlag = std::move(flag);
-    }
+    void setOpenCancelFlag(std::shared_ptr<std::atomic_bool> flag) { m_openCancelFlag = std::move(flag); }
     /// Non-empty if the active stream aborted mid-playback due to a network/decode I/O error.
     [[nodiscard]] std::string lastDecodeError() const {
         const std::lock_guard lock(m_streamMetaMutex);

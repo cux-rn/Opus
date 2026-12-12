@@ -556,7 +556,8 @@ TEST_F(AppSettingsFixture, SongCategoriesAndOrbBeatSyncPersistAndReset) {
     settings.setShowFolderCategories(false);
     EXPECT_TRUE(settings.toggleBuiltinCategory(QStringLiteral("highBpm")));
     EXPECT_FALSE(settings.toggleBuiltinCategory(QStringLiteral("unheard")));
-    const QString catId = settings.addCustomSongCategory(QStringLiteral("Ballads"), QStringLiteral("bpm:60..100"));
+    const QString catId =
+        settings.addCustomSongCategory(QStringLiteral("Ballads"), QStringLiteral("bpm:60..100"));
     ASSERT_FALSE(catId.isEmpty());
     EXPECT_EQ(AppSettings::customSongCategoryQuery(catId), QStringLiteral("bpm:60..100"));
 

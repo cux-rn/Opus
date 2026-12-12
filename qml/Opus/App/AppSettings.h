@@ -37,7 +37,8 @@ class AppSettings : public QObject {
     /// When true, closing the main window prompts to minimize to system tray or quit completely.
     Q_PROPERTY(bool askOnClose READ askOnClose WRITE setAskOnClose NOTIFY askOnCloseChanged)
     /// Tracks displayed per page on large playlists: 0 = Unlimited, or 10, 20, 50, 100, 200, 500.
-    Q_PROPERTY(int playlistPageSize READ playlistPageSize WRITE setPlaylistPageSize NOTIFY playlistPageSizeChanged)
+    Q_PROPERTY(
+        int playlistPageSize READ playlistPageSize WRITE setPlaylistPageSize NOTIFY playlistPageSizeChanged)
     Q_PROPERTY(bool reducedEffects READ reducedEffects WRITE setReducedEffects NOTIFY reducedEffectsChanged)
     /// Display render frame rate cap in FPS: 0 = Native VSync (follow monitor), 120, 60, or 30.
     Q_PROPERTY(int targetFps READ targetFps WRITE setTargetFps NOTIFY targetFpsChanged)
@@ -69,8 +70,8 @@ class AppSettings : public QObject {
     Q_PROPERTY(
         QString networkProxyUrl READ networkProxyUrl WRITE setNetworkProxyUrl NOTIFY networkProxyChanged)
     /// Maximum disk budget (in MiB) for the LRU online audio stream cache (0 = disabled, default 512).
-    Q_PROPERTY(int streamCacheMaxMb READ streamCacheMaxMb WRITE setStreamCacheMaxMb NOTIFY
-                   onlineEnrichmentChanged)
+    Q_PROPERTY(
+        int streamCacheMaxMb READ streamCacheMaxMb WRITE setStreamCacheMaxMb NOTIFY onlineEnrichmentChanged)
     /// Selectable legal public online data sources for lyrics, covers, metadata & artist info.
     Q_PROPERTY(bool onlineSourceLrclib READ onlineSourceLrclib WRITE setOnlineSourceLrclib NOTIFY
                    onlineEnrichmentChanged)
@@ -96,8 +97,8 @@ class AppSettings : public QObject {
     Q_PROPERTY(bool nowPlayingLyricsOpen READ nowPlayingLyricsOpen WRITE setNowPlayingLyricsOpen NOTIFY
                    nowPlayingLyricsOpenChanged)
     /// Whether to display bilingual lyric translations (from LRC or on-demand online translation).
-    Q_PROPERTY(
-        bool showLyricsTranslation READ showLyricsTranslation WRITE setShowLyricsTranslation NOTIFY lyricsStyleChanged)
+    Q_PROPERTY(bool showLyricsTranslation READ showLyricsTranslation WRITE setShowLyricsTranslation NOTIFY
+                   lyricsStyleChanged)
     /// Whether to display generated Japanese Romaji readings alongside Japanese lyric lines for sing-along.
     Q_PROPERTY(
         bool showRomajiLyrics READ showRomajiLyrics WRITE setShowRomajiLyrics NOTIFY lyricsStyleChanged)

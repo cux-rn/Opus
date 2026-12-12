@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AppSettings.h"
+
 #include "CoverImageProvider.h"
 
 #include <QtCore/QDir>
@@ -255,15 +256,15 @@ public:
         : QObject(window) {
 #ifdef _WIN32
         m_wakeEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        m_waitTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                             TIMER_ALL_ACCESS);
+        m_waitTimer =
+            CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 #endif
-        QObject::connect(window, &QQuickWindow::frameSwapped, this, [this] { onFrameSwapped(); },
-                         Qt::DirectConnection);
-        QObject::connect(window, &QQuickWindow::sceneGraphInvalidated, this, [this] { stopAndWake(); },
-                         Qt::DirectConnection);
-        QObject::connect(window, &QObject::destroyed, this, [this] { stopAndWake(); },
-                         Qt::DirectConnection);
+        QObject::connect(
+            window, &QQuickWindow::frameSwapped, this, [this] { onFrameSwapped(); }, Qt::DirectConnection);
+        QObject::connect(
+            window, &QQuickWindow::sceneGraphInvalidated, this, [this] { stopAndWake(); },
+            Qt::DirectConnection);
+        QObject::connect(window, &QObject::destroyed, this, [this] { stopAndWake(); }, Qt::DirectConnection);
     }
 
     ~WindowFramePacer() override {
@@ -443,7 +444,8 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.showRemainingTime = settings.value(QStringLiteral("ui/showRemainingTime"), true).toBool();
     s.closeToTray = settings.value(QStringLiteral("ui/closeToTray"), false).toBool();
     s.askOnClose = settings.value(QStringLiteral("ui/askOnClose"), true).toBool();
-    s.playlistPageSize = normalizePlaylistPageSize(settings.value(QStringLiteral("ui/playlistPageSize"), 100).toInt());
+    s.playlistPageSize =
+        normalizePlaylistPageSize(settings.value(QStringLiteral("ui/playlistPageSize"), 100).toInt());
     s.reducedEffects = settings.value(QStringLiteral("ui/reducedEffects"), false).toBool();
     s.targetFps = normalizeTargetFps(settings.value(QStringLiteral("ui/targetFps"), 0).toInt());
     g_targetFps.store(s.targetFps, std::memory_order_release);
@@ -505,7 +507,8 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.listenBrainzServerUrl = rawLbUrl.isEmpty() ? QStringLiteral("https://api.listenbrainz.org") : rawLbUrl;
     s.networkProxyUrl = settings.value(QStringLiteral("net/proxyUrl")).toString().trimmed();
     CoverImageProvider::setNetworkProxyUrl(s.networkProxyUrl);
-    s.streamCacheMaxMb = std::clamp(settings.value(QStringLiteral("online/streamCacheMaxMb"), 512).toInt(), 0, 4096);
+    s.streamCacheMaxMb =
+        std::clamp(settings.value(QStringLiteral("online/streamCacheMaxMb"), 512).toInt(), 0, 4096);
     s.onlineSourceLrclib = settings.value(QStringLiteral("online/sourceLrclib"), true).toBool();
     s.onlineSourceMusicBrainz = settings.value(QStringLiteral("online/sourceMusicBrainz"), true).toBool();
     s.onlineSourceItunes = settings.value(QStringLiteral("online/sourceItunes"), true).toBool();
@@ -3082,8 +3085,8 @@ void AppSettings::registerWindowFramePacer(QObject* window) {
     }
     qwin->setProperty("_opusFramePacerAttached", true);
     auto* pacer = new WindowFramePacer(qwin);
-    QObject::connect(this, &AppSettings::targetFpsChanged, pacer, [pacer] { pacer->wake(); },
-                     Qt::DirectConnection);
+    QObject::connect(
+        this, &AppSettings::targetFpsChanged, pacer, [pacer] { pacer->wake(); }, Qt::DirectConnection);
 }
 
 } // namespace opus::ui

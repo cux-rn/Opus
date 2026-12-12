@@ -10,10 +10,10 @@ namespace opus::audio {
 bool SpatialSettings::isActive() const noexcept {
     return crossfeed != CrossfeedPreset::Off || std::abs(balance) > 1e-4 || mono || swapChannels ||
            std::abs(stereoWidth - 1.0) > 1e-3 || vocalRemover || vocalReduction > 1e-4 ||
-           nightDynamics != NightDynamicsMode::Off ||
-           tubeWarmth > 1e-4 || monitorMode != MonitorMode::Stereo || monoBassHz > 0 ||
-           std::abs(channelDelayMs) > 1e-4 || (loudnessCompensation && volumeAttenuationDb > 0.1) ||
-           subsonicFilter || std::abs(tiltDb) >= 0.05 || std::abs(channelTrimDb) >= 0.05 || cdDeEmphasis;
+           nightDynamics != NightDynamicsMode::Off || tubeWarmth > 1e-4 ||
+           monitorMode != MonitorMode::Stereo || monoBassHz > 0 || std::abs(channelDelayMs) > 1e-4 ||
+           (loudnessCompensation && volumeAttenuationDb > 0.1) || subsonicFilter ||
+           std::abs(tiltDb) >= 0.05 || std::abs(channelTrimDb) >= 0.05 || cdDeEmphasis;
 }
 
 Crossfeed::Crossfeed(int sampleRate, int channels)

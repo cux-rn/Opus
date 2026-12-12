@@ -1103,7 +1103,8 @@ QVariantMap LibraryModel::moveTrackToTrash(const QString& path) {
     }
     const QFileInfo fi(cleaned);
     if (!fi.exists() || !fi.isFile()) {
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Audio file no longer exists on disk.")}};
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), tr("Audio file no longer exists on disk.")}};
     }
 
     const QString normTarget = cleaned.toLower();
@@ -1142,9 +1143,8 @@ QVariantMap LibraryModel::moveTrackToTrash(const QString& path) {
 
     // Immediately remove matching entries from in-memory model so the UI updates with zero lag.
     const auto oldSize = m_entries.size();
-    std::erase_if(m_entries, [&](const Entry& e) {
-        return QDir::fromNativeSeparators(e.path).toLower() == normTarget;
-    });
+    std::erase_if(m_entries,
+                  [&](const Entry& e) { return QDir::fromNativeSeparators(e.path).toLower() == normTarget; });
     if (m_entries.size() != oldSize) {
         invalidateLookupIndexes();
         refilter();
@@ -2375,17 +2375,15 @@ bool LibraryModel::matchesParsedQuery(const Entry& entry, const library::SmartQu
     const std::string artistUtf8 = toUtf8(entry.artist.toLower());
     const std::string albumUtf8 = toUtf8(entry.album.toLower());
     const std::string mapperUtf8 = toUtf8(entry.mapper.toLower());
-    const std::string pathUtf8 =
-        (!query.pathTerms.empty() || !query.excludedPathTerms.empty())
-            ? toUtf8(QDir::fromNativeSeparators(entry.path).toLower())
-            : std::string{};
+    const std::string pathUtf8 = (!query.pathTerms.empty() || !query.excludedPathTerms.empty())
+                                     ? toUtf8(QDir::fromNativeSeparators(entry.path).toLower())
+                                     : std::string{};
     const std::string sourceUtf8 = toUtf8(entry.source.toLower());
     const int dot = entry.path.lastIndexOf(QLatin1Char('.'));
     const std::string extUtf8 = dot >= 0 ? toUtf8(entry.path.mid(dot + 1).toLower()) : std::string{};
-    const std::string tagsUtf8 =
-        (!query.tagTerms.empty() || !query.excludedTagTerms.empty())
-            ? UserLibrary::trackTagsJoinedLower(entry.path)
-            : std::string{};
+    const std::string tagsUtf8 = (!query.tagTerms.empty() || !query.excludedTagTerms.empty())
+                                     ? UserLibrary::trackTagsJoinedLower(entry.path)
+                                     : std::string{};
 
     library::SmartQueryTrackView view;
     view.searchKey = searchKeyUtf8;
@@ -2654,7 +2652,8 @@ void LibraryModel::refilter() {
         if (mostPlayedOnly && UserLibrary::trackPlayCount(entry.path) <= 0) {
             continue;
         }
-        if (applyQuick && !matchesQuickFilter(entry, m_quickFilter, m_quickDirPrefix, m_parsedQuickQuery.get())) {
+        if (applyQuick &&
+            !matchesQuickFilter(entry, m_quickFilter, m_quickDirPrefix, m_parsedQuickQuery.get())) {
             continue;
         }
         if (osuColOnly && !osuCollectionTracks.contains(normalizeTrackKey(entry.path))) {
@@ -2870,329 +2869,327 @@ void LibraryModel::startLoudnessScan() {
     auto appCancel = m_cancel;
 
     const std::filesystem::path dbPath = libraryDbPathForProfile(m_activeProfile);
-    m_loudnessThread =
-        QThread::create([this, dbPath, targets = std::move(targets), cancel, appCancel]() mutable {
-            auto isStopped = [&]() noexcept {
-                return cancel->load(std::memory_order_relaxed) || appCancel->load(std::memory_order_relaxed);
-            };
+    m_loudnessThread = QThread::create([this, dbPath, targets = std::move(targets), cancel,
+                                        appCancel]() mutable {
+        auto isStopped = [&]() noexcept {
+            return cancel->load(std::memory_order_relaxed) || appCancel->load(std::memory_order_relaxed);
+        };
 
-            std::unordered_map<std::string, library::LoudnessEntry> cached;
-            std::unordered_map<std::string, library::AlbumLoudnessEntry> cachedAlbums;
-            auto writerDb = library::LibraryDatabase::open(dbPath);
+        std::unordered_map<std::string, library::LoudnessEntry> cached;
+        std::unordered_map<std::string, library::AlbumLoudnessEntry> cachedAlbums;
+        auto writerDb = library::LibraryDatabase::open(dbPath);
+        if (writerDb) {
+            if (auto all = writerDb->loadAllLoudness()) {
+                cached = std::move(*all);
+            }
+            if (auto allAlb = writerDb->loadAllAlbumLoudness()) {
+                cachedAlbums = std::move(*allAlb);
+            }
+        }
+
+        // Count tracks per non-empty album to identify multi-track albums that need BS.1770 pooling.
+        std::unordered_map<std::string, int> albumCounts;
+        albumCounts.reserve(targets.size() / 4 + 1);
+        for (const ScanTarget& t : targets) {
+            if (!t.albumKey.empty()) {
+                ++albumCounts[t.albumKey];
+            }
+        }
+
+        struct AlbumState {
+            std::string albumKey;
+            int totalTracks = 0;
+            int completed = 0;
+            bool aborted = false;
+            double maxPeak = 0.0;
+            std::vector<double> blocks;
+            std::mutex mu;
+        };
+        std::deque<AlbumState> albumStates;
+        std::unordered_map<std::string, AlbumState*> albumStateByKey;
+        for (const auto& [key, count] : albumCounts) {
+            if (count < 2) {
+                continue;
+            }
+            const auto foundAlb = cachedAlbums.find(key);
+            if (foundAlb != cachedAlbums.end() && foundAlb->second.trackCount == count) {
+                continue;
+            }
+            auto& st = albumStates.emplace_back();
+            st.albumKey = key;
+            st.totalTracks = count;
+            albumStateByKey.emplace(key, &st);
+        }
+
+        struct WorkItem {
+            ScanTarget target;
+            bool trackCached = false;
+            AlbumState* albumState = nullptr;
+        };
+        std::vector<WorkItem> workItems;
+        workItems.reserve(targets.size());
+        int skippedCount = 0;
+
+        for (ScanTarget& t : targets) {
+            const auto found = cached.find(t.normPath);
+            const bool trackCached = found != cached.end() && found->second.fileMtime == t.mtime &&
+                                     found->second.fileSize == t.size;
+            AlbumState* albState = nullptr;
+            if (!t.albumKey.empty()) {
+                if (const auto it = albumStateByKey.find(t.albumKey); it != albumStateByKey.end()) {
+                    albState = it->second;
+                }
+            }
+            if (trackCached && albState == nullptr) {
+                ++skippedCount;
+            } else {
+                workItems.push_back({std::move(t), trackCached, albState});
+            }
+        }
+
+        // Group album tracks contiguously so each multi-track album finishes quickly and frees its
+        // gating blocks right away, keeping peak RAM bounded even on 50,000-track libraries.
+        std::stable_sort(workItems.begin(), workItems.end(), [](const WorkItem& a, const WorkItem& b) {
+            if (a.albumState == b.albumState) {
+                return false;
+            }
+            if (a.albumState == nullptr) {
+                return false;
+            }
+            if (b.albumState == nullptr) {
+                return true;
+            }
+            return a.albumState < b.albumState;
+        });
+
+        const int totalCount = static_cast<int>(workItems.size()) + skippedCount;
+        const int workTotal = static_cast<int>(workItems.size());
+
+        auto formatEta = [totalCount, workTotal](int doneAll, int doneWork, double elapsedSec) -> QString {
+            const int pct = totalCount > 0 ? std::clamp((doneAll * 100) / totalCount, 0, 100) : 100;
+            if (doneWork >= 4 && elapsedSec >= 0.4 && doneWork < workTotal) {
+                const double rate = static_cast<double>(doneWork) / elapsedSec;
+                if (rate > 0.05) {
+                    const int etaSec = std::max(
+                        1, static_cast<int>(std::ceil(static_cast<double>(workTotal - doneWork) / rate)));
+                    QString etaStr;
+                    if (etaSec >= 3600) {
+                        etaStr = QStringLiteral("~%1h %2m").arg(etaSec / 3600).arg((etaSec % 3600) / 60);
+                    } else if (etaSec >= 60) {
+                        etaStr = QStringLiteral("~%1m %2s").arg(etaSec / 60).arg(etaSec % 60);
+                    } else {
+                        etaStr = QStringLiteral("~%1s").arg(etaSec);
+                    }
+                    return QStringLiteral("%1% · %2/s · %3")
+                        .arg(pct)
+                        .arg(rate >= 10.0 ? QString::number(static_cast<int>(std::llround(rate)))
+                                          : QString::number(rate, 'f', 1))
+                        .arg(etaStr);
+                }
+            }
+            return QStringLiteral("%1%").arg(pct);
+        };
+
+        if (workItems.empty()) {
+            QMetaObject::invokeMethod(
+                this,
+                [this, totalCount] {
+                    m_loudnessScanned = totalCount;
+                    m_loudnessEtaText.clear();
+                    emit loudnessScanChanged();
+                },
+                Qt::QueuedConnection);
+            return;
+        }
+
+        // Publish initial skipped-cache progress immediately so resuming feels instantaneous.
+        if (skippedCount > 0) {
+            const QString initEta = formatEta(skippedCount, 0, 0.0);
+            QMetaObject::invokeMethod(
+                this,
+                [this, skippedCount, initEta] {
+                    m_loudnessScanned = skippedCount;
+                    m_loudnessEtaText = initEta;
+                    emit loudnessScanChanged();
+                },
+                Qt::QueuedConnection);
+        }
+
+        std::mutex dbMu;
+        std::vector<std::pair<std::string, library::LoudnessEntry>> pendingTrackWrites;
+        std::vector<std::pair<std::string, library::AlbumLoudnessEntry>> pendingAlbumWrites;
+        pendingTrackWrites.reserve(64);
+        pendingAlbumWrites.reserve(16);
+
+        auto flushDbLocked = [&]() {
+            if (!writerDb) {
+                writerDb = library::LibraryDatabase::open(dbPath);
+            }
             if (writerDb) {
-                if (auto all = writerDb->loadAllLoudness()) {
-                    cached = std::move(*all);
+                if (!pendingTrackWrites.empty()) {
+                    (void)writerDb->saveLoudnessBatch(pendingTrackWrites);
                 }
-                if (auto allAlb = writerDb->loadAllAlbumLoudness()) {
-                    cachedAlbums = std::move(*allAlb);
-                }
-            }
-
-            // Count tracks per non-empty album to identify multi-track albums that need BS.1770 pooling.
-            std::unordered_map<std::string, int> albumCounts;
-            albumCounts.reserve(targets.size() / 4 + 1);
-            for (const ScanTarget& t : targets) {
-                if (!t.albumKey.empty()) {
-                    ++albumCounts[t.albumKey];
+                if (!pendingAlbumWrites.empty()) {
+                    (void)writerDb->saveAlbumLoudnessBatch(pendingAlbumWrites);
                 }
             }
+            pendingTrackWrites.clear();
+            pendingAlbumWrites.clear();
+        };
 
-            struct AlbumState {
-                std::string albumKey;
-                int totalTracks = 0;
-                int completed = 0;
-                bool aborted = false;
-                double maxPeak = 0.0;
-                std::vector<double> blocks;
-                std::mutex mu;
-            };
-            std::deque<AlbumState> albumStates;
-            std::unordered_map<std::string, AlbumState*> albumStateByKey;
-            for (const auto& [key, count] : albumCounts) {
-                if (count < 2) {
-                    continue;
-                }
-                const auto foundAlb = cachedAlbums.find(key);
-                if (foundAlb != cachedAlbums.end() && foundAlb->second.trackCount == count) {
-                    continue;
-                }
-                auto& st = albumStates.emplace_back();
-                st.albumKey = key;
-                st.totalTracks = count;
-                albumStateByKey.emplace(key, &st);
-            }
-
-            struct WorkItem {
-                ScanTarget target;
-                bool trackCached = false;
-                AlbumState* albumState = nullptr;
-            };
-            std::vector<WorkItem> workItems;
-            workItems.reserve(targets.size());
-            int skippedCount = 0;
-
-            for (ScanTarget& t : targets) {
-                const auto found = cached.find(t.normPath);
-                const bool trackCached = found != cached.end() && found->second.fileMtime == t.mtime &&
-                                         found->second.fileSize == t.size;
-                AlbumState* albState = nullptr;
-                if (!t.albumKey.empty()) {
-                    if (const auto it = albumStateByKey.find(t.albumKey); it != albumStateByKey.end()) {
-                        albState = it->second;
-                    }
-                }
-                if (trackCached && albState == nullptr) {
-                    ++skippedCount;
-                } else {
-                    workItems.push_back({std::move(t), trackCached, albState});
-                }
-            }
-
-            // Group album tracks contiguously so each multi-track album finishes quickly and frees its
-            // gating blocks right away, keeping peak RAM bounded even on 50,000-track libraries.
-            std::stable_sort(workItems.begin(), workItems.end(), [](const WorkItem& a, const WorkItem& b) {
-                if (a.albumState == b.albumState) {
-                    return false;
-                }
-                if (a.albumState == nullptr) {
-                    return false;
-                }
-                if (b.albumState == nullptr) {
-                    return true;
-                }
-                return a.albumState < b.albumState;
-            });
-
-            const int totalCount = static_cast<int>(workItems.size()) + skippedCount;
-            const int workTotal = static_cast<int>(workItems.size());
-
-            auto formatEta = [totalCount, workTotal](int doneAll, int doneWork, double elapsedSec) -> QString {
-                const int pct = totalCount > 0 ? std::clamp((doneAll * 100) / totalCount, 0, 100) : 100;
-                if (doneWork >= 4 && elapsedSec >= 0.4 && doneWork < workTotal) {
-                    const double rate = static_cast<double>(doneWork) / elapsedSec;
-                    if (rate > 0.05) {
-                        const int etaSec =
-                            std::max(1, static_cast<int>(std::ceil(static_cast<double>(workTotal - doneWork) / rate)));
-                        QString etaStr;
-                        if (etaSec >= 3600) {
-                            etaStr = QStringLiteral("~%1h %2m").arg(etaSec / 3600).arg((etaSec % 3600) / 60);
-                        } else if (etaSec >= 60) {
-                            etaStr = QStringLiteral("~%1m %2s").arg(etaSec / 60).arg(etaSec % 60);
-                        } else {
-                            etaStr = QStringLiteral("~%1s").arg(etaSec);
-                        }
-                        return QStringLiteral("%1% · %2/s · %3")
-                            .arg(pct)
-                            .arg(rate >= 10.0 ? QString::number(static_cast<int>(std::llround(rate)))
-                                              : QString::number(rate, 'f', 1))
-                            .arg(etaStr);
-                    }
-                }
-                return QStringLiteral("%1%").arg(pct);
-            };
-
-            if (workItems.empty()) {
-                QMetaObject::invokeMethod(
-                    this,
-                    [this, totalCount] {
-                        m_loudnessScanned = totalCount;
-                        m_loudnessEtaText.clear();
-                        emit loudnessScanChanged();
-                    },
-                    Qt::QueuedConnection);
-                return;
-            }
-
-            // Publish initial skipped-cache progress immediately so resuming feels instantaneous.
-            if (skippedCount > 0) {
-                const QString initEta = formatEta(skippedCount, 0, 0.0);
-                QMetaObject::invokeMethod(
-                    this,
-                    [this, skippedCount, initEta] {
-                        m_loudnessScanned = skippedCount;
-                        m_loudnessEtaText = initEta;
-                        emit loudnessScanChanged();
-                    },
-                    Qt::QueuedConnection);
-            }
-
-            std::mutex dbMu;
-            std::vector<std::pair<std::string, library::LoudnessEntry>> pendingTrackWrites;
-            std::vector<std::pair<std::string, library::AlbumLoudnessEntry>> pendingAlbumWrites;
-            pendingTrackWrites.reserve(64);
-            pendingAlbumWrites.reserve(16);
-
-            auto flushDbLocked = [&]() {
-                if (!writerDb) {
-                    writerDb = library::LibraryDatabase::open(dbPath);
-                }
-                if (writerDb) {
-                    if (!pendingTrackWrites.empty()) {
-                        (void)writerDb->saveLoudnessBatch(pendingTrackWrites);
-                    }
-                    if (!pendingAlbumWrites.empty()) {
-                        (void)writerDb->saveAlbumLoudnessBatch(pendingAlbumWrites);
-                    }
-                }
-                pendingTrackWrites.clear();
-                pendingAlbumWrites.clear();
-            };
-
-            auto enqueueTrack = [&](std::string normPath, library::LoudnessEntry entry) {
-                std::scoped_lock lk(dbMu);
-                pendingTrackWrites.emplace_back(std::move(normPath), entry);
-                if (pendingTrackWrites.size() >= 64) {
-                    flushDbLocked();
-                }
-            };
-
-            auto enqueueAlbum = [&](std::string albumKey, library::AlbumLoudnessEntry entry) {
-                std::scoped_lock lk(dbMu);
-                pendingAlbumWrites.emplace_back(std::move(albumKey), entry);
-                if (pendingAlbumWrites.size() >= 8) {
-                    flushDbLocked();
-                }
-            };
-
-            std::atomic<std::size_t> nextIdx{0};
-            std::atomic<int> doneWorkCount{0};
-            std::mutex progressMu;
-            const auto startClock = std::chrono::steady_clock::now();
-            auto lastPublishClock = startClock - std::chrono::milliseconds(500);
-
-            auto publishProgress = [&](int doneWork) {
-                const auto now = std::chrono::steady_clock::now();
-                const int doneAll = skippedCount + doneWork;
-                const bool isFinal = (doneWork == workTotal);
-                QString etaText;
-                {
-                    std::scoped_lock lk(progressMu);
-                    if (!isFinal &&
-                        std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPublishClock).count() < 180) {
-                        return;
-                    }
-                    lastPublishClock = now;
-                    const double elapsedSec =
-                        std::chrono::duration<double>(now - startClock).count();
-                    etaText = formatEta(doneAll, doneWork, elapsedSec);
-                }
-                QMetaObject::invokeMethod(
-                    this,
-                    [this, doneAll, etaText] {
-                        m_loudnessScanned = doneAll;
-                        m_loudnessEtaText = etaText;
-                        emit loudnessScanChanged();
-                    },
-                    Qt::QueuedConnection);
-            };
-
-            const unsigned hw = std::thread::hardware_concurrency();
-            const int desiredWorkers = std::clamp<int>(hw > 2 ? static_cast<int>(hw) - 2 : 2, 2, 8);
-            const int workerCount = std::min(desiredWorkers, workTotal);
-
-            std::vector<std::thread> workers;
-            workers.reserve(static_cast<std::size_t>(workerCount));
-            for (int w = 0; w < workerCount; ++w) {
-                workers.emplace_back([&]() {
-#ifdef _WIN32
-                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#endif
-                    while (!isStopped()) {
-                        const std::size_t idx = nextIdx.fetch_add(1, std::memory_order_relaxed);
-                        if (idx >= workItems.size()) {
-                            break;
-                        }
-                        const WorkItem& item = workItems[idx];
-                        const std::filesystem::path fsPath = toPath(item.target.path);
-
-                        if (item.albumState != nullptr) {
-                            // Single-pass decode feeds both track cache and BS.1770 album pooling.
-                            auto detailed = audio::LoudnessAnalyzer::analyzeFileDetailed(fsPath, cancel.get());
-                            if (detailed && detailed->track.valid) {
-                                if (!item.trackCached) {
-                                    enqueueTrack(item.target.normPath,
-                                                 library::LoudnessEntry{item.target.mtime, item.target.size,
-                                                                        detailed->track.replayGainDb,
-                                                                        detailed->track.samplePeak});
-                                }
-                                bool finalizeAlbum = false;
-                                double finalPeak = 0.0;
-                                std::vector<double> finalBlocks;
-                                {
-                                    std::scoped_lock lk(item.albumState->mu);
-                                    if (!item.albumState->aborted) {
-                                        item.albumState->maxPeak =
-                                            std::max(item.albumState->maxPeak, detailed->track.samplePeak);
-                                        item.albumState->blocks.insert(item.albumState->blocks.end(),
-                                                                       detailed->gatingBlocks.begin(),
-                                                                       detailed->gatingBlocks.end());
-                                    }
-                                    ++item.albumState->completed;
-                                    if (item.albumState->completed == item.albumState->totalTracks &&
-                                        !item.albumState->aborted) {
-                                        finalizeAlbum = true;
-                                        finalPeak = item.albumState->maxPeak;
-                                        finalBlocks = std::move(item.albumState->blocks);
-                                        item.albumState->blocks.clear();
-                                        item.albumState->blocks.shrink_to_fit();
-                                    }
-                                }
-                                if (finalizeAlbum && !finalBlocks.empty()) {
-                                    const audio::LoudnessResult alb =
-                                        audio::LoudnessAnalyzer::finishFromBlocks(finalBlocks, finalPeak);
-                                    if (alb.valid) {
-                                        enqueueAlbum(item.albumState->albumKey,
-                                                     library::AlbumLoudnessEntry{item.albumState->totalTracks,
-                                                                                 alb.replayGainDb,
-                                                                                 alb.samplePeak});
-                                    }
-                                }
-                            } else {
-                                std::scoped_lock lk(item.albumState->mu);
-                                item.albumState->aborted = true;
-                                item.albumState->blocks.clear();
-                                item.albumState->blocks.shrink_to_fit();
-                            }
-                        } else {
-                            // Standalone track (or album already cached): fast ReplayGain tag check first,
-                            // caching tag-derived values so subsequent scans skip the file in 0 ms.
-                            const audio::ReplayGainInfo rg = audio::readReplayGain(fsPath);
-                            if (rg.trackGainDb) {
-                                enqueueTrack(item.target.normPath,
-                                             library::LoudnessEntry{item.target.mtime, item.target.size,
-                                                                    *rg.trackGainDb,
-                                                                    rg.trackPeak.value_or(0.0)});
-                            } else if (rg.albumGainDb) {
-                                enqueueTrack(item.target.normPath,
-                                             library::LoudnessEntry{item.target.mtime, item.target.size,
-                                                                    *rg.albumGainDb,
-                                                                    rg.albumPeak.value_or(0.0)});
-                            } else {
-                                auto res = audio::LoudnessAnalyzer::analyzeFile(fsPath, cancel.get());
-                                if (res && res->valid) {
-                                    enqueueTrack(item.target.normPath,
-                                                 library::LoudnessEntry{item.target.mtime, item.target.size,
-                                                                        res->replayGainDb, res->samplePeak});
-                                }
-                            }
-                        }
-
-                        const int doneNow = doneWorkCount.fetch_add(1, std::memory_order_relaxed) + 1;
-                        publishProgress(doneNow);
-                    }
-                });
-            }
-
-            for (std::thread& t : workers) {
-                if (t.joinable()) {
-                    t.join();
-                }
-            }
-            {
-                std::scoped_lock lk(dbMu);
+        auto enqueueTrack = [&](std::string normPath, library::LoudnessEntry entry) {
+            std::scoped_lock lk(dbMu);
+            pendingTrackWrites.emplace_back(std::move(normPath), entry);
+            if (pendingTrackWrites.size() >= 64) {
                 flushDbLocked();
             }
-        });
+        };
+
+        auto enqueueAlbum = [&](std::string albumKey, library::AlbumLoudnessEntry entry) {
+            std::scoped_lock lk(dbMu);
+            pendingAlbumWrites.emplace_back(std::move(albumKey), entry);
+            if (pendingAlbumWrites.size() >= 8) {
+                flushDbLocked();
+            }
+        };
+
+        std::atomic<std::size_t> nextIdx{0};
+        std::atomic<int> doneWorkCount{0};
+        std::mutex progressMu;
+        const auto startClock = std::chrono::steady_clock::now();
+        auto lastPublishClock = startClock - std::chrono::milliseconds(500);
+
+        auto publishProgress = [&](int doneWork) {
+            const auto now = std::chrono::steady_clock::now();
+            const int doneAll = skippedCount + doneWork;
+            const bool isFinal = (doneWork == workTotal);
+            QString etaText;
+            {
+                std::scoped_lock lk(progressMu);
+                if (!isFinal &&
+                    std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPublishClock).count() <
+                        180) {
+                    return;
+                }
+                lastPublishClock = now;
+                const double elapsedSec = std::chrono::duration<double>(now - startClock).count();
+                etaText = formatEta(doneAll, doneWork, elapsedSec);
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, doneAll, etaText] {
+                    m_loudnessScanned = doneAll;
+                    m_loudnessEtaText = etaText;
+                    emit loudnessScanChanged();
+                },
+                Qt::QueuedConnection);
+        };
+
+        const unsigned hw = std::thread::hardware_concurrency();
+        const int desiredWorkers = std::clamp<int>(hw > 2 ? static_cast<int>(hw) - 2 : 2, 2, 8);
+        const int workerCount = std::min(desiredWorkers, workTotal);
+
+        std::vector<std::thread> workers;
+        workers.reserve(static_cast<std::size_t>(workerCount));
+        for (int w = 0; w < workerCount; ++w) {
+            workers.emplace_back([&]() {
+#ifdef _WIN32
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+                while (!isStopped()) {
+                    const std::size_t idx = nextIdx.fetch_add(1, std::memory_order_relaxed);
+                    if (idx >= workItems.size()) {
+                        break;
+                    }
+                    const WorkItem& item = workItems[idx];
+                    const std::filesystem::path fsPath = toPath(item.target.path);
+
+                    if (item.albumState != nullptr) {
+                        // Single-pass decode feeds both track cache and BS.1770 album pooling.
+                        auto detailed = audio::LoudnessAnalyzer::analyzeFileDetailed(fsPath, cancel.get());
+                        if (detailed && detailed->track.valid) {
+                            if (!item.trackCached) {
+                                enqueueTrack(item.target.normPath,
+                                             library::LoudnessEntry{item.target.mtime, item.target.size,
+                                                                    detailed->track.replayGainDb,
+                                                                    detailed->track.samplePeak});
+                            }
+                            bool finalizeAlbum = false;
+                            double finalPeak = 0.0;
+                            std::vector<double> finalBlocks;
+                            {
+                                std::scoped_lock lk(item.albumState->mu);
+                                if (!item.albumState->aborted) {
+                                    item.albumState->maxPeak =
+                                        std::max(item.albumState->maxPeak, detailed->track.samplePeak);
+                                    item.albumState->blocks.insert(item.albumState->blocks.end(),
+                                                                   detailed->gatingBlocks.begin(),
+                                                                   detailed->gatingBlocks.end());
+                                }
+                                ++item.albumState->completed;
+                                if (item.albumState->completed == item.albumState->totalTracks &&
+                                    !item.albumState->aborted) {
+                                    finalizeAlbum = true;
+                                    finalPeak = item.albumState->maxPeak;
+                                    finalBlocks = std::move(item.albumState->blocks);
+                                    item.albumState->blocks.clear();
+                                    item.albumState->blocks.shrink_to_fit();
+                                }
+                            }
+                            if (finalizeAlbum && !finalBlocks.empty()) {
+                                const audio::LoudnessResult alb =
+                                    audio::LoudnessAnalyzer::finishFromBlocks(finalBlocks, finalPeak);
+                                if (alb.valid) {
+                                    enqueueAlbum(item.albumState->albumKey,
+                                                 library::AlbumLoudnessEntry{item.albumState->totalTracks,
+                                                                             alb.replayGainDb,
+                                                                             alb.samplePeak});
+                                }
+                            }
+                        } else {
+                            std::scoped_lock lk(item.albumState->mu);
+                            item.albumState->aborted = true;
+                            item.albumState->blocks.clear();
+                            item.albumState->blocks.shrink_to_fit();
+                        }
+                    } else {
+                        // Standalone track (or album already cached): fast ReplayGain tag check first,
+                        // caching tag-derived values so subsequent scans skip the file in 0 ms.
+                        const audio::ReplayGainInfo rg = audio::readReplayGain(fsPath);
+                        if (rg.trackGainDb) {
+                            enqueueTrack(item.target.normPath,
+                                         library::LoudnessEntry{item.target.mtime, item.target.size,
+                                                                *rg.trackGainDb, rg.trackPeak.value_or(0.0)});
+                        } else if (rg.albumGainDb) {
+                            enqueueTrack(item.target.normPath,
+                                         library::LoudnessEntry{item.target.mtime, item.target.size,
+                                                                *rg.albumGainDb, rg.albumPeak.value_or(0.0)});
+                        } else {
+                            auto res = audio::LoudnessAnalyzer::analyzeFile(fsPath, cancel.get());
+                            if (res && res->valid) {
+                                enqueueTrack(item.target.normPath,
+                                             library::LoudnessEntry{item.target.mtime, item.target.size,
+                                                                    res->replayGainDb, res->samplePeak});
+                            }
+                        }
+                    }
+
+                    const int doneNow = doneWorkCount.fetch_add(1, std::memory_order_relaxed) + 1;
+                    publishProgress(doneNow);
+                }
+            });
+        }
+
+        for (std::thread& t : workers) {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        {
+            std::scoped_lock lk(dbMu);
+            flushDbLocked();
+        }
+    });
 
     connect(m_loudnessThread, &QThread::finished, this, [this] {
         if (m_loudnessThread) {
@@ -3641,20 +3638,34 @@ unsigned trackVersionQualifierMask(const QString& raw) {
     static const QRegularExpression kLive(QStringLiteral(R"((?:\blive\b|\bconcert\b|现场版?))"));
     static const QRegularExpression kRemix(
         QStringLiteral(R"((?:\bremix\b|\bbootleg\b|\bmashup\b|\bvip\s+mix\b))"));
-    static const QRegularExpression kShort(
-        QStringLiteral(R"((?:\btv[\s-]*size\b|\bshort[\s-]*ver|\bgame[\s-]*ver|\banime[\s-]*size\b|\bcut[\s-]*ver))"));
+    static const QRegularExpression kShort(QStringLiteral(
+        R"((?:\btv[\s-]*size\b|\bshort[\s-]*ver|\bgame[\s-]*ver|\banime[\s-]*size\b|\bcut[\s-]*ver))"));
     static const QRegularExpression kAcoustic(
         QStringLiteral(R"((?:\bacoustic\b|\bunplugged\b|\bpiano\s+ver))"));
     static const QRegularExpression kSpeed(
         QStringLiteral(R"((?:\bnightcore\b|\bsped[\s-]*up\b|\bslowed\b))"));
     static const QRegularExpression kCover(QStringLiteral(R"((?:\bcover\b|翻唱))"));
-    if (kInst.match(s).hasMatch()) mask |= 1u << 0;
-    if (kLive.match(s).hasMatch()) mask |= 1u << 1;
-    if (kRemix.match(s).hasMatch()) mask |= 1u << 2;
-    if (kShort.match(s).hasMatch()) mask |= 1u << 3;
-    if (kAcoustic.match(s).hasMatch()) mask |= 1u << 4;
-    if (kSpeed.match(s).hasMatch()) mask |= 1u << 5;
-    if (kCover.match(s).hasMatch()) mask |= 1u << 6;
+    if (kInst.match(s).hasMatch()) {
+        mask |= 1u << 0;
+    }
+    if (kLive.match(s).hasMatch()) {
+        mask |= 1u << 1;
+    }
+    if (kRemix.match(s).hasMatch()) {
+        mask |= 1u << 2;
+    }
+    if (kShort.match(s).hasMatch()) {
+        mask |= 1u << 3;
+    }
+    if (kAcoustic.match(s).hasMatch()) {
+        mask |= 1u << 4;
+    }
+    if (kSpeed.match(s).hasMatch()) {
+        mask |= 1u << 5;
+    }
+    if (kCover.match(s).hasMatch()) {
+        mask |= 1u << 6;
+    }
     return mask;
 }
 
@@ -4222,8 +4233,7 @@ void LibraryModel::requestSharedLocalLyricsAsync(const QString& title, const QSt
                 std::abs(e.duration - targetDurationSec) > 12.0) {
                 continue;
             }
-            candidates.push_back(
-                {e.path, e.artist, UserLibrary::trackCustomLyricPath(e.path), e.duration});
+            candidates.push_back({e.path, e.artist, UserLibrary::trackCustomLyricPath(e.path), e.duration});
             if (candidates.size() >= 16) {
                 return;
             }
@@ -4284,8 +4294,7 @@ void LibraryModel::requestSharedLocalLyricsAsync(const QString& title, const QSt
                         static const QRegularExpression kSep(
                             QStringLiteral(R"((?:[,&/、×x]+|\s+(?:feat\.?|ft\.?|featuring|vs\.?|with)\s+))"),
                             QRegularExpression::CaseInsensitiveOption);
-                        const QStringList eaParts =
-                            c.artist.toCaseFolded().split(kSep, Qt::SkipEmptyParts);
+                        const QStringList eaParts = c.artist.toCaseFolded().split(kSep, Qt::SkipEmptyParts);
                         for (const QString& p : qaParts) {
                             const QString np = normalizeCompanionMeta(p, false);
                             if (np.size() < 2) {
@@ -4311,8 +4320,8 @@ void LibraryModel::requestSharedLocalLyricsAsync(const QString& title, const QSt
 
             std::string rawText;
             if (!c.customLyricPath.isEmpty()) {
-                if (auto txt = lyrics::readLyricsFileText(
-                        std::filesystem::path(c.customLyricPath.toStdWString()));
+                if (auto txt =
+                        lyrics::readLyricsFileText(std::filesystem::path(c.customLyricPath.toStdWString()));
                     txt && !txt->empty()) {
                     rawText = std::move(*txt);
                 }

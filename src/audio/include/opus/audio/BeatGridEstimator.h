@@ -34,8 +34,7 @@ struct BeatGrid {
 /// Estimates tempo (`beatLengthMs`) and phase (`offsetMs`) from a uniformly sampled onset-strength
 /// envelope (default 100 Hz, i.e. `hopMs = 10.0`).
 /// [thread: any]
-[[nodiscard]] BeatGrid estimateBeatGridFromEnvelope(std::span<const float> onsetEnvelope,
-                                                    double hopMs = 10.0,
+[[nodiscard]] BeatGrid estimateBeatGridFromEnvelope(std::span<const float> onsetEnvelope, double hopMs = 10.0,
                                                     double hintBpm = 0.0);
 
 /// Result of cross-correlating two audio recordings of the same song (e.g. local FLAC vs osu! MP3)
@@ -57,8 +56,7 @@ struct AudioAlignment {
 [[nodiscard]] Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double startSeconds = 0.0,
                                                 double endSeconds = -1.0,
                                                 const std::atomic_bool* cancel = nullptr,
-                                                std::string_view httpProxy = {},
-                                                double hintBpm = 0.0);
+                                                std::string_view httpProxy = {}, double hintBpm = 0.0);
 
 /// Cross-correlates zero-mean onset envelopes of @p localPath and @p referencePath to find their exact
 /// time offset (in ms) when both files are encodings of the same recording with different intro padding.

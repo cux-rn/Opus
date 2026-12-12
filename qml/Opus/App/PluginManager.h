@@ -74,7 +74,8 @@ class PluginManager : public QObject {
     Q_PROPERTY(QVariantList onlineAlbumResults READ onlineAlbumResults NOTIFY onlineTracksChanged)
     Q_PROPERTY(QVariantList onlinePlaylistResults READ onlinePlaylistResults NOTIFY onlineTracksChanged)
     Q_PROPERTY(QStringList onlineSearchHistory READ onlineSearchHistory NOTIFY onlineSearchHistoryChanged)
-    Q_PROPERTY(QVariantList onlineSearchSuggestions READ onlineSearchSuggestions NOTIFY onlineSuggestionsChanged)
+    Q_PROPERTY(
+        QVariantList onlineSearchSuggestions READ onlineSearchSuggestions NOTIFY onlineSuggestionsChanged)
     Q_PROPERTY(QStringList onlineHotKeywords READ onlineHotKeywords NOTIFY onlineHotKeywordsChanged)
     Q_PROPERTY(bool onlineArtistOpen READ onlineArtistOpen NOTIFY onlineArtistChanged)
     Q_PROPERTY(bool onlineArtistLoading READ onlineArtistLoading NOTIFY onlineArtistChanged)
@@ -85,11 +86,14 @@ class PluginManager : public QObject {
     Q_PROPERTY(QString onlineArtistSongsOrder READ onlineArtistSongsOrder NOTIFY onlineArtistChanged)
     Q_PROPERTY(bool onlineArtistSongsCanLoadMore READ onlineArtistSongsCanLoadMore NOTIFY onlineArtistChanged)
     Q_PROPERTY(bool onlineArtistSongsLoadingMore READ onlineArtistSongsLoadingMore NOTIFY onlineArtistChanged)
-    Q_PROPERTY(bool onlineArtistAlbumsCanLoadMore READ onlineArtistAlbumsCanLoadMore NOTIFY onlineArtistChanged)
-    Q_PROPERTY(bool onlineArtistAlbumsLoadingMore READ onlineArtistAlbumsLoadingMore NOTIFY onlineArtistChanged)
+    Q_PROPERTY(
+        bool onlineArtistAlbumsCanLoadMore READ onlineArtistAlbumsCanLoadMore NOTIFY onlineArtistChanged)
+    Q_PROPERTY(
+        bool onlineArtistAlbumsLoadingMore READ onlineArtistAlbumsLoadingMore NOTIFY onlineArtistChanged)
     Q_PROPERTY(QString onlineArtistSearchKeyword READ onlineArtistSearchKeyword NOTIFY onlineArtistChanged)
     Q_PROPERTY(bool onlineArtistSearchLoading READ onlineArtistSearchLoading NOTIFY onlineArtistChanged)
-    Q_PROPERTY(QVariantList onlineArtistSearchResults READ onlineArtistSearchResults NOTIFY onlineArtistChanged)
+    Q_PROPERTY(
+        QVariantList onlineArtistSearchResults READ onlineArtistSearchResults NOTIFY onlineArtistChanged)
     Q_PROPERTY(bool onlineAlbumOpen READ onlineAlbumOpen NOTIFY onlineAlbumChanged)
     Q_PROPERTY(bool onlineAlbumLoading READ onlineAlbumLoading NOTIFY onlineAlbumChanged)
     Q_PROPERTY(QVariantMap activeOnlineAlbum READ activeOnlineAlbum NOTIFY onlineAlbumChanged)
@@ -113,19 +117,29 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool accountPlaylistsLoading READ accountPlaylistsLoading NOTIFY accountPlaylistsChanged)
     Q_PROPERTY(QVariantList accountPlaylists READ accountPlaylists NOTIFY accountPlaylistsChanged)
     Q_PROPERTY(QString accountPlaylistsError READ accountPlaylistsError NOTIFY accountPlaylistsChanged)
-    /// Per-plugin cloud account errors (`[{ pluginId, pluginName, error }]`) so partial auth failures stay visible.
+    /// Per-plugin cloud account errors (`[{ pluginId, pluginName, error }]`) so partial auth failures stay
+    /// visible.
     Q_PROPERTY(QVariantList accountPlaylistErrors READ accountPlaylistErrors NOTIFY accountPlaylistsChanged)
-    Q_PROPERTY(bool accountPlaylistTracksLoading READ accountPlaylistTracksLoading NOTIFY accountPlaylistTracksChanged)
-    Q_PROPERTY(QVariantList accountPlaylistTracks READ accountPlaylistTracks NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(bool accountPlaylistTracksLoading READ accountPlaylistTracksLoading NOTIFY
+                   accountPlaylistTracksChanged)
+    Q_PROPERTY(
+        QVariantList accountPlaylistTracks READ accountPlaylistTracks NOTIFY accountPlaylistTracksChanged)
     Q_PROPERTY(QString activeCloudPlaylistId READ activeCloudPlaylistId NOTIFY accountPlaylistTracksChanged)
-    Q_PROPERTY(QString activeCloudPlaylistName READ activeCloudPlaylistName NOTIFY accountPlaylistTracksChanged)
-    Q_PROPERTY(QString activeCloudPlaylistSource READ activeCloudPlaylistSource NOTIFY accountPlaylistTracksChanged)
-    Q_PROPERTY(QString activeCloudPlaylistCover READ activeCloudPlaylistCover NOTIFY accountPlaylistTracksChanged)
-    Q_PROPERTY(QString activeCloudPlaylistPluginId READ activeCloudPlaylistPluginId NOTIFY accountPlaylistTracksChanged)
-    Q_PROPERTY(bool activeCloudPlaylistEditable READ activeCloudPlaylistEditable NOTIFY accountPlaylistTracksChanged)
-    /// Metadata of the currently streaming online plugin track (`{ pluginId, id, title, artist, ... }`), empty for local files.
+    Q_PROPERTY(
+        QString activeCloudPlaylistName READ activeCloudPlaylistName NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(
+        QString activeCloudPlaylistSource READ activeCloudPlaylistSource NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(
+        QString activeCloudPlaylistCover READ activeCloudPlaylistCover NOTIFY accountPlaylistTracksChanged)
+    Q_PROPERTY(QString activeCloudPlaylistPluginId READ activeCloudPlaylistPluginId NOTIFY
+                   accountPlaylistTracksChanged)
+    Q_PROPERTY(
+        bool activeCloudPlaylistEditable READ activeCloudPlaylistEditable NOTIFY accountPlaylistTracksChanged)
+    /// Metadata of the currently streaming online plugin track (`{ pluginId, id, title, artist, ... }`),
+    /// empty for local files.
     Q_PROPERTY(QVariantMap activeOnlineTrack READ activeOnlineTrack NOTIFY activeOnlineTrackChanged)
-    /// Canonical `online://<pluginId>/<trackId>` key of `activeOnlineTrack` (for highlighting in History / Most Played).
+    /// Canonical `online://<pluginId>/<trackId>` key of `activeOnlineTrack` (for highlighting in History /
+    /// Most Played).
     Q_PROPERTY(QString activeOnlineTrackKey READ activeOnlineTrackKey NOTIFY activeOnlineTrackChanged)
     /// Upcoming tracks in the active cloud/online playback queue (formatted for QueuePanel).
     Q_PROPERTY(QVariantList onlineUpNext READ onlineUpNext NOTIFY onlineQueueChanged)
@@ -136,7 +150,8 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool cloudActionRunning READ cloudActionRunning NOTIFY cloudActionChanged)
     Q_PROPERTY(bool cloudActionOk READ cloudActionOk NOTIFY cloudActionChanged)
     Q_PROPERTY(QString cloudActionMessage READ cloudActionMessage NOTIFY cloudActionChanged)
-    /// Disk usage stats across all Opus caches (`thumbsBytes`, `remoteCoversBytes`, `streamsBytes`, `cloudBytes`, `mvBytes`, `totalBytes`, ...).
+    /// Disk usage stats across all Opus caches (`thumbsBytes`, `remoteCoversBytes`, `streamsBytes`,
+    /// `cloudBytes`, `mvBytes`, `totalBytes`, ...).
     Q_PROPERTY(QVariantMap cacheStats READ cacheStats NOTIFY cacheStatsChanged)
     /// True when at least one enabled plugin exports `resolveTrackMv(query)` for online MV video backdrops.
     Q_PROPERTY(bool hasOnlineMvPlugins READ hasOnlineMvPlugins NOTIFY pluginsChanged)
@@ -309,14 +324,17 @@ public:
     /// Dispatches `onTrackChanged(track)` to all loaded plugins with `playback.read` permission.
     void notifyTrackChanged(const QVariantMap& trackInfo);
 
-    /// Searches all enabled plugins (or a single `pluginFilterId` if non-empty) implementing `searchTracks(query)`.
+    /// Searches all enabled plugins (or a single `pluginFilterId` if non-empty) implementing
+    /// `searchTracks(query)`.
     Q_INVOKABLE void searchOnlineTracks(const QString& keyword, const QString& pluginFilterId = {});
-    /// Multi-entity commercial online search (`type`: "track", "artist", "album", "playlist") with pagination.
+    /// Multi-entity commercial online search (`type`: "track", "artist", "album", "playlist") with
+    /// pagination.
     Q_INVOKABLE void searchOnline(const QString& keyword, const QString& type = QStringLiteral("track"),
                                   const QString& pluginFilterId = {}, bool loadMore = false);
     Q_INVOKABLE void removeOnlineSearchHistory(const QString& keyword);
     Q_INVOKABLE void clearOnlineSearchHistory();
-    Q_INVOKABLE void requestOnlineSearchSuggestions(const QString& keyword, const QString& pluginFilterId = {});
+    Q_INVOKABLE void requestOnlineSearchSuggestions(const QString& keyword,
+                                                    const QString& pluginFilterId = {});
     Q_INVOKABLE void clearOnlineSearchSuggestions();
     Q_INVOKABLE void loadOnlineHotKeywords(const QString& pluginFilterId = {});
     Q_INVOKABLE void openOnlineArtist(const QVariantMap& artist);
@@ -386,12 +404,10 @@ public:
                                                               const QString& artist) const;
     /// Searches the entire scanned local library (plus `Music/Opus Downloads/`) for an already-present
     /// local file matching `(title, artist, durationSec)`, preferring lossless copies.
-    Q_INVOKABLE [[nodiscard]] QString findLocalLibraryTrackPath(const QString& title,
-                                                                const QString& artist,
+    Q_INVOKABLE [[nodiscard]] QString findLocalLibraryTrackPath(const QString& title, const QString& artist,
                                                                 double durationSec = 0.0) const;
     /// True if a matching audio file for `(title, artist)` already exists in `Music/Opus Downloads/`.
-    Q_INVOKABLE [[nodiscard]] bool isOnlineTrackDownloaded(const QString& title,
-                                                           const QString& artist) const;
+    Q_INVOKABLE [[nodiscard]] bool isOnlineTrackDownloaded(const QString& title, const QString& artist) const;
     /// Downloads an online track search result (resolving stream + lyrics if needed) into
     /// `Music/Opus Downloads/` off the UI thread with live progress and optional `.lrc` sidecar.
     Q_INVOKABLE void downloadOnlineTrack(const QVariantMap& track, const QString& proxyUrl = {});
@@ -415,8 +431,7 @@ public:
     /// True if plugin `pluginId` exports `modifyAccountPlaylistTrack(req)`.
     Q_INVOKABLE [[nodiscard]] bool pluginSupportsCloudPlaylistEdit(const QString& pluginId) const;
     /// True if `(pluginId, trackId)` is currently in the cached cloud account liked set.
-    Q_INVOKABLE [[nodiscard]] bool isCloudTrackLiked(const QString& pluginId,
-                                                     const QString& trackId) const;
+    Q_INVOKABLE [[nodiscard]] bool isCloudTrackLiked(const QString& pluginId, const QString& trackId) const;
     /// Returns editable cloud playlists owned by `pluginId` (favorite playlist first).
     Q_INVOKABLE [[nodiscard]] QVariantList editableAccountPlaylists(const QString& pluginId) const;
     /// Likes or unlikes a cloud track in its owning plugin account (`toggleAccountLike`).

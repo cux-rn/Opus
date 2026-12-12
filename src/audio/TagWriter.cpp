@@ -544,7 +544,8 @@ Result<void> embedMetadataAndCoverInPlace(const std::filesystem::path& path, con
         av_dict_free(&muxOpts);
         if (hdrRc < 0) {
             removeTemp();
-            return makeError(ErrorCode::IoError, "cannot write container header: " + ffmpeg::errorText(hdrRc));
+            return makeError(ErrorCode::IoError,
+                             "cannot write container header: " + ffmpeg::errorText(hdrRc));
         }
 
         PacketPtr pkt(av_packet_alloc());
@@ -564,8 +565,7 @@ Result<void> embedMetadataAndCoverInPlace(const std::filesystem::path& path, con
                 av_packet_unref(pkt.get());
                 if (picRc < 0) {
                     removeTemp();
-                    return makeError(ErrorCode::IoError,
-                                     "cover write failed: " + ffmpeg::errorText(picRc));
+                    return makeError(ErrorCode::IoError, "cover write failed: " + ffmpeg::errorText(picRc));
                 }
             }
         }

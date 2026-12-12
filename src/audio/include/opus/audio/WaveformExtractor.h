@@ -15,11 +15,9 @@ namespace opus::audio {
 /// fixed-duration HTTP/HTTPS VOD stream (respecting optional CUE `[startSeconds, endSeconds)`
 /// subrange) for waveform progress scrubbing. Infinite live streams return `Unsupported`.
 /// Pure C++, no Qt; intended for background worker threads only.
-[[nodiscard]] Result<std::vector<float>> extractWaveformPeaks(const std::filesystem::path& path,
-                                                              std::size_t bucketCount = 96,
-                                                              double startSeconds = 0.0,
-                                                              double endSeconds = -1.0,
-                                                              const std::atomic_bool* cancel = nullptr,
-                                                              std::string_view httpProxy = {});
+[[nodiscard]] Result<std::vector<float>>
+extractWaveformPeaks(const std::filesystem::path& path, std::size_t bucketCount = 96,
+                     double startSeconds = 0.0, double endSeconds = -1.0,
+                     const std::atomic_bool* cancel = nullptr, std::string_view httpProxy = {});
 
 } // namespace opus::audio

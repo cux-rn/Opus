@@ -1775,9 +1775,10 @@ void Player::processLoop(Point start) {
                         const std::string xUtf8(reinterpret_cast<const char*>(xU8.data()), xU8.size());
                         Result<std::unique_ptr<Decoder>> opened =
                             Decoder::isStreamUrl(xUtf8)
-                                ? Decoder::openUrl(xUtf8,
-                                                   StreamOpenOptions{m_options.httpProxyUrl, m_options.streamHeaders,
-                                                                     m_options.streamLiveHint, m_openCancelFlag})
+                                ? Decoder::openUrl(xUtf8, StreamOpenOptions{m_options.httpProxyUrl,
+                                                                            m_options.streamHeaders,
+                                                                            m_options.streamLiveHint,
+                                                                            m_openCancelFlag})
                                 : Decoder::open(nextPath);
                         if (opened) {
                             const SourceFormat& nf = (*opened)->format();

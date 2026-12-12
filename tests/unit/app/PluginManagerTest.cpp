@@ -475,7 +475,8 @@ TEST(PluginManagerTest, SupportsCloudTrackLikeAndPlaylistEditLifecycle) {
 
     // Open editable playlist, add track, then remove track.
     mgr.openAccountPlaylist(editable.at(1).toMap());
-    waitDone([&] { return mgr.accountPlaylistTracksLoading(); }, &PluginManager::accountPlaylistTracksChanged);
+    waitDone([&] { return mgr.accountPlaylistTracksLoading(); },
+             &PluginManager::accountPlaylistTracksChanged);
     EXPECT_TRUE(mgr.activeCloudPlaylistEditable());
     ASSERT_EQ(mgr.accountPlaylistTracks().size(), 1);
 
@@ -504,7 +505,8 @@ TEST(PluginManagerTest, MultiPlatformSearchFilterPartialAuthErrorsAndCacheStats)
         ASSERT_TRUE(QDir().mkpath(dirA));
         QFile mf(QDir(dirA).filePath(QStringLiteral("manifest.json")));
         ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
-        mf.write(R"({"id":"plat-a","name":"Platform A","version":"1.0.0","entry":"main.js","permissions":[]})");
+        mf.write(
+            R"({"id":"plat-a","name":"Platform A","version":"1.0.0","entry":"main.js","permissions":[]})");
         QFile js(QDir(dirA).filePath(QStringLiteral("main.js")));
         ASSERT_TRUE(js.open(QIODevice::WriteOnly));
         js.write(R"js(
@@ -522,7 +524,8 @@ TEST(PluginManagerTest, MultiPlatformSearchFilterPartialAuthErrorsAndCacheStats)
         ASSERT_TRUE(QDir().mkpath(dirB));
         QFile mf(QDir(dirB).filePath(QStringLiteral("manifest.json")));
         ASSERT_TRUE(mf.open(QIODevice::WriteOnly));
-        mf.write(R"({"id":"plat-b","name":"Platform B","version":"1.0.0","entry":"main.js","permissions":[]})");
+        mf.write(
+            R"({"id":"plat-b","name":"Platform B","version":"1.0.0","entry":"main.js","permissions":[]})");
         QFile js(QDir(dirB).filePath(QStringLiteral("main.js")));
         ASSERT_TRUE(js.open(QIODevice::WriteOnly));
         js.write(R"js(

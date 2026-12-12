@@ -123,11 +123,10 @@ TEST_F(UserLibraryFixture, LyricOffsetAndCustomPathPersistPerTrack) {
 
 TEST_F(UserLibraryFixture, LyricsModelAlignsLargeDjIntroOffsetAndSkipsCredits) {
     LyricsModel model;
-    model.loadLrcText(QStringLiteral(
-        "[00:00.00]作词 : 李晓杰\n"
-        "[00:01.00]作曲 : 李晓杰\n"
-        "[00:12.00]昨日一去不复回\n"
-        "[00:16.50]哦也开心比什么都贵\n"));
+    model.loadLrcText(QStringLiteral("[00:00.00]作词 : 李晓杰\n"
+                                     "[00:01.00]作曲 : 李晓杰\n"
+                                     "[00:12.00]昨日一去不复回\n"
+                                     "[00:16.50]哦也开心比什么都贵\n"));
 
     ASSERT_TRUE(model.alignFirstVocalLineToPosition(48.5));
     EXPECT_EQ(model.offsetMs(), -36500);

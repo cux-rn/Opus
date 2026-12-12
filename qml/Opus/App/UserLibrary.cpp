@@ -784,11 +784,11 @@ void saveState() {
 
 bool isGenericRhythmFilename(const QString& lowerName) {
     static const QSet<QString> kGeneric{
-        QStringLiteral("audio.mp3"),   QStringLiteral("audio.ogg"),   QStringLiteral("audio.wav"),
-        QStringLiteral("audio.flac"),  QStringLiteral("audio.m4a"),   QStringLiteral("song.mp3"),
-        QStringLiteral("song.ogg"),    QStringLiteral("song.wav"),    QStringLiteral("music.mp3"),
-        QStringLiteral("music.ogg"),   QStringLiteral("bgm.mp3"),     QStringLiteral("bgm.ogg"),
-        QStringLiteral("track.mp3"),   QStringLiteral("preview.mp3"), QStringLiteral("sound.mp3"),
+        QStringLiteral("audio.mp3"),  QStringLiteral("audio.ogg"),   QStringLiteral("audio.wav"),
+        QStringLiteral("audio.flac"), QStringLiteral("audio.m4a"),   QStringLiteral("song.mp3"),
+        QStringLiteral("song.ogg"),   QStringLiteral("song.wav"),    QStringLiteral("music.mp3"),
+        QStringLiteral("music.ogg"),  QStringLiteral("bgm.mp3"),     QStringLiteral("bgm.ogg"),
+        QStringLiteral("track.mp3"),  QStringLiteral("preview.mp3"), QStringLiteral("sound.mp3"),
     };
     return kGeneric.contains(lowerName);
 }
@@ -1155,10 +1155,9 @@ int UserLibrary::pruneMissingPlaylistTracks(const QString& id) {
     kept.reserve(pl->tracks.size());
     int removed = 0;
     for (const QString& k : pl->tracks) {
-        const bool isOnline =
-            k.startsWith(QLatin1String("online://")) && s.onlineTracks.contains(k);
-        const bool isPresent = isOnline ||
-                               (s.hasKnownLibrary ? s.knownLibraryKeys.contains(k) : QFileInfo::exists(k));
+        const bool isOnline = k.startsWith(QLatin1String("online://")) && s.onlineTracks.contains(k);
+        const bool isPresent =
+            isOnline || (s.hasKnownLibrary ? s.knownLibraryKeys.contains(k) : QFileInfo::exists(k));
         if (isPresent) {
             kept.append(k);
         } else {
@@ -1486,10 +1485,12 @@ QString UserLibrary::recordOnlinePlay(const QVariantMap& track) {
     }
     ensureLoaded();
     QVariantMap clean = track;
-    // Strip transient signed CDN URLs / local stream cache paths so replaying from history re-resolves cleanly.
+    // Strip transient signed CDN URLs / local stream cache paths so replaying from history re-resolves
+    // cleanly.
     clean.remove(QStringLiteral("streamHeaders"));
     const QString localPath = clean.value(QStringLiteral("localPath")).toString();
-    if (QDir::fromNativeSeparators(localPath).contains(QLatin1String("/cache/streams/"), Qt::CaseInsensitive)) {
+    if (QDir::fromNativeSeparators(localPath).contains(QLatin1String("/cache/streams/"),
+                                                       Qt::CaseInsensitive)) {
         clean.remove(QStringLiteral("localPath"));
     }
     OnlineTrackData rec;
@@ -1502,18 +1503,31 @@ QString UserLibrary::recordOnlinePlay(const QVariantMap& track) {
     rec.coverUrl = clean.value(QStringLiteral("coverUrl")).toString().trimmed();
     rec.source = clean.value(QStringLiteral("source")).toString().trimmed();
     rec.duration = std::max(0.0, clean.value(QStringLiteral("duration"), 0.0).toDouble());
-    rec.metaJson = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(clean)).toJson(QJsonDocument::Compact));
+    rec.metaJson =
+        QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(clean)).toJson(QJsonDocument::Compact));
 
     UserState& s = state();
     // Preserve richer existing fields if the new call omitted cover/album/duration.
     if (s.onlineTracks.contains(key)) {
         const OnlineTrackData prev = s.onlineTracks.value(key);
-        if (rec.title.isEmpty()) rec.title = prev.title;
-        if (rec.artist.isEmpty()) rec.artist = prev.artist;
-        if (rec.album.isEmpty()) rec.album = prev.album;
-        if (rec.coverUrl.isEmpty()) rec.coverUrl = prev.coverUrl;
-        if (rec.source.isEmpty()) rec.source = prev.source;
-        if (rec.duration <= 0.0) rec.duration = prev.duration;
+        if (rec.title.isEmpty()) {
+            rec.title = prev.title;
+        }
+        if (rec.artist.isEmpty()) {
+            rec.artist = prev.artist;
+        }
+        if (rec.album.isEmpty()) {
+            rec.album = prev.album;
+        }
+        if (rec.coverUrl.isEmpty()) {
+            rec.coverUrl = prev.coverUrl;
+        }
+        if (rec.source.isEmpty()) {
+            rec.source = prev.source;
+        }
+        if (rec.duration <= 0.0) {
+            rec.duration = prev.duration;
+        }
     }
     s.onlineTracks.insert(key, std::move(rec));
     recordPlayAtForTests(key, QDateTime::currentMSecsSinceEpoch());
@@ -1535,14 +1549,30 @@ QVariantMap UserLibrary::onlineTrackMeta(const QString& key) const {
             out = doc.object().toVariantMap();
         }
     }
-    if (!rec.pluginId.isEmpty()) out.insert(QStringLiteral("pluginId"), rec.pluginId);
-    if (!rec.trackId.isEmpty()) out.insert(QStringLiteral("id"), rec.trackId);
-    if (!rec.title.isEmpty()) out.insert(QStringLiteral("title"), rec.title);
-    if (!rec.artist.isEmpty()) out.insert(QStringLiteral("artist"), rec.artist);
-    if (!rec.album.isEmpty()) out.insert(QStringLiteral("album"), rec.album);
-    if (!rec.coverUrl.isEmpty()) out.insert(QStringLiteral("coverUrl"), rec.coverUrl);
-    if (!rec.source.isEmpty()) out.insert(QStringLiteral("source"), rec.source);
-    if (rec.duration > 0.0) out.insert(QStringLiteral("duration"), rec.duration);
+    if (!rec.pluginId.isEmpty()) {
+        out.insert(QStringLiteral("pluginId"), rec.pluginId);
+    }
+    if (!rec.trackId.isEmpty()) {
+        out.insert(QStringLiteral("id"), rec.trackId);
+    }
+    if (!rec.title.isEmpty()) {
+        out.insert(QStringLiteral("title"), rec.title);
+    }
+    if (!rec.artist.isEmpty()) {
+        out.insert(QStringLiteral("artist"), rec.artist);
+    }
+    if (!rec.album.isEmpty()) {
+        out.insert(QStringLiteral("album"), rec.album);
+    }
+    if (!rec.coverUrl.isEmpty()) {
+        out.insert(QStringLiteral("coverUrl"), rec.coverUrl);
+    }
+    if (!rec.source.isEmpty()) {
+        out.insert(QStringLiteral("source"), rec.source);
+    }
+    if (rec.duration > 0.0) {
+        out.insert(QStringLiteral("duration"), rec.duration);
+    }
     return out;
 }
 

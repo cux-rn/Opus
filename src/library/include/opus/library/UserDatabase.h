@@ -133,7 +133,8 @@ struct UserSnapshot {
     std::unordered_map<std::string, ArtistInfoRecord>
         artistInfo; ///< Lowercased artist key -> cached biography, tags, origin & local portrait path.
     std::unordered_map<std::string, OnlineTrackRecord>
-        onlineTracks; ///< Canonical `online://<pluginId>/<trackId>` key -> metadata for play history & replay.
+        onlineTracks; ///< Canonical `online://<pluginId>/<trackId>` key -> metadata for play history &
+                      ///< replay.
 };
 
 /// SQLite 3 (WAL) backing store for precious user data (`user.db`, ADR-0003).

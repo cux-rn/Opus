@@ -278,21 +278,20 @@ TEST(LrcParser, MergesBilingualLinesWithinSmallTimestampJitterAndGeneratesJapane
 TEST(LrcParser, NormalizesSimplifiedChineseKanjiInJapaneseLyricsWithoutLeakingRawKanji) {
     // Real-world NetEase/QQ Japanese lyrics (Euthanasia — Himawari) often mix Simplified Chinese
     // characters (纹, 伤, 闭, 饮, 终, 优, 绽, 时, 间, 离, 还, 连, 许, 鸣) into Japanese lines.
-    const Lyrics parsed = parseLyrics(
-        "[00:26.90]静寂に落ちた雫は\n"
-        "[00:32.98]波纹を描き消えた\n"
-        "[00:39.37]感伤の小波(さざなみ)に抱かれ\n"
-        "[00:45.41]私は目を闭じた\n"
-        "[00:57.01]そっと 饮み干して\n"
-        "[01:17.07]一つの终わり 儚くて优しい\n"
-        "[01:42.40]绽びた时间の中で\n"
-        "[01:48.71]繋いだ指も离れ\n"
-        "[01:55.47]感伤の残骸はやがて\n"
-        "[02:01.01]土へと还るでしょう\n"
-        "[02:51.71]深い闇から 私を连れだした\n"
-        "[02:58.48]その手を ずっと离せずにいた\n"
-        "[03:04.90]それはきっと 许されぬ罪\n"
-        "[03:11.17]鸣り止まない La folia\n");
+    const Lyrics parsed = parseLyrics("[00:26.90]静寂に落ちた雫は\n"
+                                      "[00:32.98]波纹を描き消えた\n"
+                                      "[00:39.37]感伤の小波(さざなみ)に抱かれ\n"
+                                      "[00:45.41]私は目を闭じた\n"
+                                      "[00:57.01]そっと 饮み干して\n"
+                                      "[01:17.07]一つの终わり 儚くて优しい\n"
+                                      "[01:42.40]绽びた时间の中で\n"
+                                      "[01:48.71]繋いだ指も离れ\n"
+                                      "[01:55.47]感伤の残骸はやがて\n"
+                                      "[02:01.01]土へと还るでしょう\n"
+                                      "[02:51.71]深い闇から 私を连れだした\n"
+                                      "[02:58.48]その手を ずっと离せずにいた\n"
+                                      "[03:04.90]それはきっと 许されぬ罪\n"
+                                      "[03:11.17]鸣り止まない La folia\n");
 
     Lyrics lyrics = parsed;
     populateJapaneseRomaji(lyrics);

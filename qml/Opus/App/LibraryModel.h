@@ -320,8 +320,7 @@ public:
     /// Non-blocking variant for automatic local lyric sharing on track switch: looks up candidates
     /// in an O(1) title index and reads sidecar/embedded lyrics strictly on a worker thread, emitting
     /// `sharedLocalLyricsReady(forTrackPath, lyricsText)` on the UI thread when a match is found.
-    Q_INVOKABLE void requestSharedLocalLyricsAsync(const QString& title,
-                                                   const QString& artist,
+    Q_INVOKABLE void requestSharedLocalLyricsAsync(const QString& title, const QString& artist,
                                                    const QString& excludePath,
                                                    double targetDurationSec = 0.0);
     /// Test hook: populates in-memory entries directly without disk/SQLite scanning.

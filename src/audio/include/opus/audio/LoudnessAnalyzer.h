@@ -28,8 +28,8 @@ struct AlbumLoudnessResult {
 /// Single-pass per-track loudness result together with its 400 ms BS.1770 gating blocks,
 /// enabling album integrated loudness without decoding the file a second time.
 struct DetailedLoudnessResult {
-    LoudnessResult track;              ///< Integrated loudness & peak for this single track.
-    std::vector<double> gatingBlocks;  ///< Raw 400 ms gating block powers for album pooling.
+    LoudnessResult track;             ///< Integrated loudness & peak for this single track.
+    std::vector<double> gatingBlocks; ///< Raw 400 ms gating block powers for album pooling.
 };
 
 /// Pure C++ ITU-R BS.1770-4 / EBU R128 integrated loudness meter (K-weighting + 400 ms / 75%

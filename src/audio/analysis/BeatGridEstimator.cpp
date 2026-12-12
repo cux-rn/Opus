@@ -2108,7 +2108,8 @@ BeatGrid estimateBeatGridInternal(std::span<const float> fullRaw, std::span<cons
                         const int totalWins = win0 + win1;
                         const double winRatio =
                             totalWins > 0 ? static_cast<double>(win1) / static_cast<double>(totalWins) : 0.0;
-                        const bool edmFlip = (env1 >= env0 * 0.72) && (low1 >= low0 * 1.28) && (winRatio >= 0.70);
+                        const bool edmFlip =
+                            (env1 >= env0 * 0.72) && (low1 >= low0 * 1.28) && (winRatio >= 0.70);
                         bool snareFlip = false;
                         if (!edmFlip && winRatio >= 0.75) {
                             const double rise0 = evalLowRise(bestPhase);
@@ -2736,7 +2737,8 @@ BeatGrid estimateBeatGridFromEnvelope(std::span<const float> onsetEnvelope, doub
 }
 
 Result<BeatGrid> estimateBeatGrid(const std::filesystem::path& path, double startSeconds, double endSeconds,
-                                  const std::atomic_bool* cancel, std::string_view httpProxy, double hintBpm) {
+                                  const std::atomic_bool* cancel, std::string_view httpProxy,
+                                  double hintBpm) {
     const std::u8string u8 = path.u8string();
     const std::string_view utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
     const bool isHttp = Decoder::isStreamUrl(utf8);

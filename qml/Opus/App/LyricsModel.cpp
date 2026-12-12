@@ -132,8 +132,7 @@ void LyricsModel::setTrackPath(const QString& path) {
     }
 
     applyLyrics({}, {});
-    if (path.isEmpty() ||
-        path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+    if (path.isEmpty() || path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
         path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
         m_genAtomic->store(++m_generation, std::memory_order_release);
         return;
@@ -239,16 +238,16 @@ bool LyricsModel::alignFirstVocalLineToPosition(double playbackPositionSec) {
             return true;
         }
         static const QStringList kPrefixes = {
-            QStringLiteral("作词"),   QStringLiteral("作詞"),   QStringLiteral("作曲"),
-            QStringLiteral("编曲"),   QStringLiteral("編曲"),   QStringLiteral("词"),
-            QStringLiteral("曲"),     QStringLiteral("演唱"),   QStringLiteral("原唱"),
-            QStringLiteral("歌手"),   QStringLiteral("制作"),   QStringLiteral("製作"),
-            QStringLiteral("混音"),   QStringLiteral("母带"),   QStringLiteral("和声"),
-            QStringLiteral("监制"),   QStringLiteral("出品"),   QStringLiteral("录音"),
-            QStringLiteral("吉他"),   QStringLiteral("贝斯"),   QStringLiteral("鼓"),
-            QStringLiteral("词曲"),   QStringLiteral("Lyrics"), QStringLiteral("Composed"),
-            QStringLiteral("Music"),  QStringLiteral("Arrange"), QStringLiteral("Producer"),
-            QStringLiteral("Vocal"),  QStringLiteral("Mix"),
+            QStringLiteral("作词"),  QStringLiteral("作詞"),    QStringLiteral("作曲"),
+            QStringLiteral("编曲"),  QStringLiteral("編曲"),    QStringLiteral("词"),
+            QStringLiteral("曲"),    QStringLiteral("演唱"),    QStringLiteral("原唱"),
+            QStringLiteral("歌手"),  QStringLiteral("制作"),    QStringLiteral("製作"),
+            QStringLiteral("混音"),  QStringLiteral("母带"),    QStringLiteral("和声"),
+            QStringLiteral("监制"),  QStringLiteral("出品"),    QStringLiteral("录音"),
+            QStringLiteral("吉他"),  QStringLiteral("贝斯"),    QStringLiteral("鼓"),
+            QStringLiteral("词曲"),  QStringLiteral("Lyrics"),  QStringLiteral("Composed"),
+            QStringLiteral("Music"), QStringLiteral("Arrange"), QStringLiteral("Producer"),
+            QStringLiteral("Vocal"), QStringLiteral("Mix"),
         };
         for (const QString& p : kPrefixes) {
             if (t.startsWith(p, Qt::CaseInsensitive) && t.size() > p.size()) {
@@ -687,109 +686,108 @@ void LyricsModel::translateCurrentLyrics(const QString& targetLang, const QStrin
     auto genAtomic = m_genAtomic;
     const QPointer<LyricsModel> self(this);
 
-    QThreadPool::globalInstance()->start(
-        [self, alive, genAtomic, lyricsGen, transGen, lang, proxy, pending = std::move(pending)]() {
-            QNetworkAccessManager nam;
-            if (!proxy.isEmpty()) {
-                nam.setProxy(AppSettings::parseNetworkProxy(proxy));
-            }
+    QThreadPool::globalInstance()->start([self, alive, genAtomic, lyricsGen, transGen, lang, proxy,
+                                          pending = std::move(pending)]() {
+        QNetworkAccessManager nam;
+        if (!proxy.isEmpty()) {
+            nam.setProxy(AppSettings::parseNetworkProxy(proxy));
+        }
 
-            std::vector<std::pair<std::size_t, QString>> results;
-            results.reserve(pending.size());
-            QString firstError;
+        std::vector<std::pair<std::size_t, QString>> results;
+        results.reserve(pending.size());
+        QString firstError;
 
-            constexpr int kMaxBatchLines = 24;
-            constexpr int kMaxBatchChars = 900;
-            std::size_t cursor = 0;
-            while (cursor < pending.size()) {
-                if (!alive->load(std::memory_order_acquire) ||
-                    genAtomic->load(std::memory_order_acquire) != lyricsGen) {
-                    return;
-                }
-                QStringList batch;
-                std::vector<std::size_t> batchRows;
-                int charSum = 0;
-                while (cursor < pending.size() && batch.size() < kMaxBatchLines &&
-                       (batch.isEmpty() || charSum + pending[cursor].text.size() <= kMaxBatchChars)) {
-                    batch.append(pending[cursor].text);
-                    batchRows.push_back(pending[cursor].row);
-                    charSum += static_cast<int>(pending[cursor].text.size()) + 1;
-                    ++cursor;
-                }
-
-                QStringList translated;
-                QString err;
-                if (!translateBatchGoogleGtx(nam, batch, lang, translated, err)) {
-                    if (firstError.isEmpty()) {
-                        firstError = err;
-                    }
-                    break;
-                }
-                for (int i = 0; i < batch.size() && i < translated.size(); ++i) {
-                    const QString trLine = translated.at(i).trimmed();
-                    if (trLine.isEmpty()) {
-                        continue;
-                    }
-                    if (normalizeCompareKey(trLine) == normalizeCompareKey(batch.at(i))) {
-                        continue;
-                    }
-                    results.emplace_back(batchRows[static_cast<std::size_t>(i)], trLine);
-                }
-            }
-
-            if (!alive->load(std::memory_order_acquire) || !self) {
+        constexpr int kMaxBatchLines = 24;
+        constexpr int kMaxBatchChars = 900;
+        std::size_t cursor = 0;
+        while (cursor < pending.size()) {
+            if (!alive->load(std::memory_order_acquire) ||
+                genAtomic->load(std::memory_order_acquire) != lyricsGen) {
                 return;
             }
-            QMetaObject::invokeMethod(
-                self.data(),
-                [self, lyricsGen, transGen, results = std::move(results), firstError]() {
-                    if (!self || self->m_generation != lyricsGen || self->m_translateGen != transGen) {
-                        return;
+            QStringList batch;
+            std::vector<std::size_t> batchRows;
+            int charSum = 0;
+            while (cursor < pending.size() && batch.size() < kMaxBatchLines &&
+                   (batch.isEmpty() || charSum + pending[cursor].text.size() <= kMaxBatchChars)) {
+                batch.append(pending[cursor].text);
+                batchRows.push_back(pending[cursor].row);
+                charSum += static_cast<int>(pending[cursor].text.size()) + 1;
+                ++cursor;
+            }
+
+            QStringList translated;
+            QString err;
+            if (!translateBatchGoogleGtx(nam, batch, lang, translated, err)) {
+                if (firstError.isEmpty()) {
+                    firstError = err;
+                }
+                break;
+            }
+            for (int i = 0; i < batch.size() && i < translated.size(); ++i) {
+                const QString trLine = translated.at(i).trimmed();
+                if (trLine.isEmpty()) {
+                    continue;
+                }
+                if (normalizeCompareKey(trLine) == normalizeCompareKey(batch.at(i))) {
+                    continue;
+                }
+                results.emplace_back(batchRows[static_cast<std::size_t>(i)], trLine);
+            }
+        }
+
+        if (!alive->load(std::memory_order_acquire) || !self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, lyricsGen, transGen, results = std::move(results), firstError]() {
+                if (!self || self->m_generation != lyricsGen || self->m_translateGen != transGen) {
+                    return;
+                }
+                self->m_translating = false;
+                int applied = 0;
+                for (const auto& [row, trText] : results) {
+                    if (row < self->m_lyrics.lines.size()) {
+                        const QByteArray utf8 = trText.toUtf8();
+                        self->m_lyrics.lines[row].translation.assign(utf8.constData(),
+                                                                     static_cast<std::size_t>(utf8.size()));
+                        if (row < self->m_lineCache.size()) {
+                            self->m_lineCache[row].reset();
+                        }
+                        ++applied;
                     }
-                    self->m_translating = false;
-                    int applied = 0;
-                    for (const auto& [row, trText] : results) {
-                        if (row < self->m_lyrics.lines.size()) {
-                            const QByteArray utf8 = trText.toUtf8();
-                            self->m_lyrics.lines[row].translation.assign(
-                                utf8.constData(), static_cast<std::size_t>(utf8.size()));
-                            if (row < self->m_lineCache.size()) {
-                                self->m_lineCache[row].reset();
-                            }
-                            ++applied;
+                }
+                if (applied > 0) {
+                    self->m_hasTranslation = true;
+                    self->m_translationError.clear();
+                    if (!self->m_lyrics.lines.empty()) {
+                        emit self->dataChanged(self->index(0), self->index(self->count() - 1),
+                                               {TranslationRole, TranslationFontRole});
+                    }
+                    emit self->lyricsChanged();
+                    // Persist translated bilingual LRC in Opus's own cache for local synced tracks
+                    // (skip word-synced tracks so per-word karaoke timings stay untouched).
+                    const bool isRemote =
+                        self->m_trackPath.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
+                        self->m_trackPath.startsWith(QLatin1String("https://"), Qt::CaseInsensitive);
+                    if (!isRemote && !self->m_trackPath.isEmpty() && self->m_lyrics.synced &&
+                        !self->m_lyrics.wordSynced) {
+                        const QString exported = self->exportCurrentLrcText();
+                        if (!exported.trimmed().isEmpty()) {
+                            (void)self->saveAndBindLyricsText(exported);
                         }
                     }
-                    if (applied > 0) {
-                        self->m_hasTranslation = true;
-                        self->m_translationError.clear();
-                        if (!self->m_lyrics.lines.empty()) {
-                            emit self->dataChanged(self->index(0),
-                                                   self->index(self->count() - 1),
-                                                   {TranslationRole, TranslationFontRole});
-                        }
-                        emit self->lyricsChanged();
-                        // Persist translated bilingual LRC in Opus's own cache for local synced tracks
-                        // (skip word-synced tracks so per-word karaoke timings stay untouched).
-                        const bool isRemote =
-                            self->m_trackPath.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
-                            self->m_trackPath.startsWith(QLatin1String("https://"), Qt::CaseInsensitive);
-                        if (!isRemote && !self->m_trackPath.isEmpty() && self->m_lyrics.synced &&
-                            !self->m_lyrics.wordSynced) {
-                            const QString exported = self->exportCurrentLrcText();
-                            if (!exported.trimmed().isEmpty()) {
-                                (void)self->saveAndBindLyricsText(exported);
-                            }
-                        }
-                    } else if (!firstError.isEmpty()) {
-                        self->m_translationError = firstError;
-                    } else {
-                        self->m_translationError =
-                            tr("Lyrics are already in the target language or could not be translated.");
-                    }
-                    emit self->translationStatusChanged();
-                },
-                Qt::QueuedConnection);
-        });
+                } else if (!firstError.isEmpty()) {
+                    self->m_translationError = firstError;
+                } else {
+                    self->m_translationError =
+                        tr("Lyrics are already in the target language or could not be translated.");
+                }
+                emit self->translationStatusChanged();
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 } // namespace opus::ui

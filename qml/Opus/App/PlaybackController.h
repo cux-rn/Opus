@@ -113,7 +113,8 @@ class PlaybackController : public QObject {
     Q_PROPERTY(double stereoWidth READ stereoWidth WRITE setStereoWidth NOTIFY spatialChanged)
     /// Bass-protected Karaoke vocal remover (>140 Hz center suppression, <140 Hz bass preserved).
     Q_PROPERTY(bool vocalRemover READ vocalRemover WRITE setVocalRemover NOTIFY spatialChanged)
-    /// Continuous Apple Music Sing-style vocal reduction in [0.0, 1.0] (0.0 = original vocals, 1.0 = karaoke).
+    /// Continuous Apple Music Sing-style vocal reduction in [0.0, 1.0] (0.0 = original vocals, 1.0 =
+    /// karaoke).
     Q_PROPERTY(double vocalReduction READ vocalReduction WRITE setVocalReduction NOTIFY spatialChanged)
     /// 64-bit stereo-linked soft-knee Night Mode dynamics compressor: "off", "gentle", "night".
     Q_PROPERTY(QString nightDynamics READ nightDynamics WRITE setNightDynamics NOTIFY spatialChanged)
@@ -568,17 +569,14 @@ public:
     /// queue (Next/Prev and end-of-track advance continue through PluginManager's cloud queue).
     /// Falls back to `fallbackCoverUrl` / metadata if the local file lacks embedded artwork or tags.
     void playLocalTrackInCloudQueue(LibraryModel* library, const QString& localPath,
-                                    const QString& fallbackTitle = {},
-                                    const QString& fallbackArtist = {},
-                                    const QString& fallbackCoverUrl = {},
-                                    double fallbackDuration = 0.0,
-                                    const QString& fallbackAlbum = {},
-                                    const QString& sourcePlatform = {},
-                                    bool fromStreamCache = false,
-                                    double startPosition = 0.0,
+                                    const QString& fallbackTitle = {}, const QString& fallbackArtist = {},
+                                    const QString& fallbackCoverUrl = {}, double fallbackDuration = 0.0,
+                                    const QString& fallbackAlbum = {}, const QString& sourcePlatform = {},
+                                    bool fromStreamCache = false, double startPosition = 0.0,
                                     bool startPaused = false);
     /// Restores an uncached online track in paused UI state (artwork, title, artist, duration,
-    /// saved position) with zero startup network traffic; hitting Play triggers `deferredOnlinePlayRequested`.
+    /// saved position) with zero startup network traffic; hitting Play triggers
+    /// `deferredOnlinePlayRequested`.
     void prepareDeferredOnlineTrack(const QString& trackKey, const QString& title, const QString& artist,
                                     const QString& coverUrl, double durationSec, double positionSec,
                                     const QString& album, const QString& sourcePlatform);
@@ -893,8 +891,9 @@ private:
     QString m_abxMode = QStringLiteral("stretch");
     QString m_abxChoice = QStringLiteral("X");
     bool m_abxOverrideActive = false;
-    std::atomic_int m_generation{0};         ///< Bumped for every new queue; stale snapshots & opens are dropped.
-    std::atomic_int m_pendingLocalSteps{0};  ///< Coalesces rapid local Next/Prev clicks so skipping never stalls.
+    std::atomic_int m_generation{0}; ///< Bumped for every new queue; stale snapshots & opens are dropped.
+    std::atomic_int m_pendingLocalSteps{
+        0};                             ///< Coalesces rapid local Next/Prev clicks so skipping never stalls.
     std::uint64_t m_pendingSeekSeq = 0; ///< Latest UI seek request; suppresses stale pre-seek snapshots.
     std::uint64_t m_uiClockSeq = 0; ///< Monotonic UI-side clock tag (bit 63 set, never collides with engine).
 };
