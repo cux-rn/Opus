@@ -2324,11 +2324,13 @@ Window {
                         border.width: 1
                         border.color: root.closeDontAskAgain ? Theme.color.accent : Theme.color.separator
 
-                        Label {
+                        // An icon, not a "✓" character: no UI face has that glyph, and the
+                        // system font fallback it triggers costs ~0.4 s before the first frame.
+                        Icon {
                             anchors.centerIn: parent
                             visible: root.closeDontAskAgain
-                            text: "✓"
-                            textStyle: Theme.typography.captionStrong
+                            name: "check"
+                            size: 14
                             color: Theme.color.onAccentFill
                         }
                     }

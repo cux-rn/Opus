@@ -237,10 +237,16 @@ Item {
             opacity: lcd.metaOpacity
             transform: Translate { y: lcd.metaSlideY }
 
+            // The title and its face change on the same signal, in no fixed order. The text waits
+            // (empty) until the applied face (`font.family`, which Label derives from `family` in a
+            // binding of its own) has caught up, so a Japanese title is never laid out once in the
+            // previous face: that starts Qt's system font fallback search, 0.1-0.2 s before the
+            // first frame (DESIGN_SYSTEM §3.1).
             Label {
                 width: parent.width
-                text: bar.active ? PlaybackController.title : qsTr("Not playing")
                 family: bar.active ? PlaybackController.titleFont : ""
+                text: !bar.active ? qsTr("Not playing")
+                    : font.family === PlaybackController.titleFont ? PlaybackController.title : ""
                 textStyle: Theme.typography.calloutStrong
             }
             Item {
@@ -252,8 +258,10 @@ Item {
                     anchors.left: parent.left
                     anchors.right: format.left
                     anchors.rightMargin: Theme.spacing.s8
-                    text: bar.active ? PlaybackController.artist : qsTr("Pick a song to start")
                     family: bar.active ? PlaybackController.artistFont : ""
+                    // Waits for its face like the title above.
+                    text: !bar.active ? qsTr("Pick a song to start")
+                        : font.family === PlaybackController.artistFont ? PlaybackController.artist : ""
                     textStyle: Theme.typography.caption
                     color: Theme.color.labelSecondary
                 }

@@ -55,7 +55,8 @@ QtObject {
         "exitFullscreen": { d: "M9 4.5V8a1 1 0 0 1-1 1H4.5M19.5 9H16a1 1 0 0 1-1-1V4.5M15 19.5V16a1 1 0 0 1 1-1h3.5M4.5 15H8a1 1 0 0 1 1 1v3.5", filled: false },
         "locate": { d: "M5.5 12a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3", filled: false },
         "power": { d: "M12 3.5v8M6.8 6.5a8 8 0 1 0 10.4 0", filled: false },
-        "mic": { d: "M9 6.5a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6", filled: false }
+        "mic": { d: "M9 6.5a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6", filled: false },
+        "check": { d: "M5 12.5l4.5 4.5L19 7.5", filled: false }
     })
 
     readonly property list<string> names: Object.keys(glyphs).filter(name => name !== "missing")
