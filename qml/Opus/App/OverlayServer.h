@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QtCore/QByteArray>
+#include <QtCore/QHash>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QString>
@@ -92,11 +93,24 @@ private:
     void refreshCoverCache();
     void handleNewConnection();
     void handleHttpRequest(QTcpSocket* socket, const QByteArray& rawRequest);
-    [[nodiscard]] bool checkPin(const QByteArray& rawRequest, const QByteArray& queryPart) const;
+
+    enum class PinCheck {
+        Granted,
+        Denied,
+        LockedOut
+    };
+    /// Checks the PIN of a request to a private endpoint (library, streams, playback control).
+    /// Other devices always need a PIN; wrong PINs lock the sender out for a while, so the six
+    /// digits cannot be guessed by trying them all (from the LAN, or from a web page via localhost).
+    [[nodiscard]] PinCheck checkPin(QTcpSocket* socket, const QByteArray& rawRequest,
+                                    const QByteArray& queryPart);
     static void writeAudioFileResponse(QTcpSocket* socket, const QByteArray& rawRequest,
                                        const QByteArray& method, const QString& filePath);
+    /// `crossOrigin` adds `Access-Control-Allow-Origin: *`: only for the public overlay data
+    /// (`/api/state`, `/cover`), never for the library, streams or controls.
     static void writeResponse(QTcpSocket* socket, int statusCode, const char* statusText,
-                              const QByteArray& contentType, const QByteArray& body);
+                              const QByteArray& contentType, const QByteArray& body,
+                              bool crossOrigin = false);
 
     QTcpServer* m_server = nullptr;
     QPointer<PlaybackController> m_playback;
@@ -113,6 +127,11 @@ private:
 
     bool m_allowLan = false;
     QString m_pin;
+    struct PinFailures {
+        int count = 0;
+        qint64 lockedUntilMs = 0;
+    };
+    QHash<QString, PinFailures> m_pinFailures; ///< by peer address
     QString m_cachedCoverTrack;
     QByteArray m_cachedCoverBytes;
     QByteArray m_cachedCoverMime;

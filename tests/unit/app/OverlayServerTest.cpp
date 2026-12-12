@@ -222,5 +222,134 @@ TEST(OverlayServerTest, SharedLibrarySearchPlayRangeStreamAndListenRoomWork) {
     EXPECT_TRUE(streamResp.endsWith("SHARED"));
 }
 
+/// Sends `request` as is (it must end with an empty line) and returns the whole response.
+QByteArray httpRaw(std::uint16_t port, const QByteArray& request) {
+    QTcpSocket sock;
+    sock.connectToHost(QHostAddress::LocalHost, port);
+    if (!sock.waitForConnected(2000)) {
+        return {};
+    }
+    sock.write(request);
+    sock.flush();
+    QByteArray response;
+    QEventLoop loop;
+    QObject::connect(&sock, &QTcpSocket::readyRead, &loop, [&] { response.append(sock.readAll()); });
+    QObject::connect(&sock, &QTcpSocket::disconnected, &loop, &QEventLoop::quit);
+    QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+    loop.exec();
+    response.append(sock.readAll());
+    return response;
+}
+
+QByteArray headersOf(const QByteArray& response) {
+    const qsizetype end = response.indexOf("\r\n\r\n");
+    return end >= 0 ? response.left(end) : response;
+}
+
+void addSharedTrack(OverlayServer& server, const QString& filePath) {
+    server.setSharedLibraryProviders(
+        [](const QString&, int) {
+            return std::vector<OverlayServer::SharedTrack>{
+                {3, QStringLiteral("Song"), QStringLiteral("Artist"), QStringLiteral("Album"), 60.0}};
+        },
+        [filePath](int idx) { return idx == 3 ? filePath : QString(); }, [filePath]() { return filePath; },
+        [](int) { return true; });
+}
+
+TEST(OverlayServerTest, PrivateEndpointsAnswerOnlyTheirOwnPages) {
+    ensureApp();
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString audioPath = dir.filePath(QStringLiteral("a.flac"));
+    {
+        QFile f(audioPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("fLaC_PRIVATE");
+    }
+    OverlayServer server([] { return OverlayServer::StateSnapshot{}; },
+                         [] { return std::pair<QByteArray, QByteArray>{}; });
+    addSharedTrack(server, audioPath);
+    ASSERT_TRUE(server.start(0, false, QStringLiteral("135790")));
+    const QByteArray port = QByteArray::number(server.port());
+    const QByteArray ownHost = "Host: 127.0.0.1:" + port + "\r\n";
+
+    // A page on another site cannot use the library, even with the right PIN (it could only
+    // have guessed it), and responses to the server's own pages carry no CORS opening.
+    const QByteArray foreign = httpRaw(server.port(), "GET /api/library?pin=135790 HTTP/1.1\r\n" + ownHost +
+                                                          "Origin: http://evil.example\r\n\r\n");
+    EXPECT_TRUE(foreign.startsWith("HTTP/1.1 403 Forbidden"));
+    const QByteArray own = httpRaw(server.port(), "GET /api/library?pin=135790 HTTP/1.1\r\n" + ownHost +
+                                                      "Origin: http://127.0.0.1:" + port + "\r\n\r\n");
+    EXPECT_TRUE(own.startsWith("HTTP/1.1 200 OK"));
+    EXPECT_EQ(headersOf(own).indexOf("Access-Control-Allow-Origin"), -1);
+    const QByteArray stream =
+        httpRaw(server.port(), "GET /api/stream?entry=3&pin=135790 HTTP/1.1\r\n" + ownHost + "\r\n");
+    EXPECT_TRUE(stream.startsWith("HTTP/1.1 200 OK"));
+    EXPECT_EQ(headersOf(stream).indexOf("Access-Control-Allow-Origin"), -1);
+
+    // Preflights open only the public overlay data.
+    const QByteArray preflightPrivate = httpRaw(server.port(), "OPTIONS /api/library HTTP/1.1\r\n" + ownHost +
+                                                                   "Origin: http://evil.example\r\n\r\n");
+    EXPECT_EQ(preflightPrivate.indexOf("Access-Control-Allow-Origin"), -1);
+    const QByteArray preflightState = httpRaw(server.port(), "OPTIONS /api/state HTTP/1.1\r\n" + ownHost +
+                                                                 "Origin: http://evil.example\r\n\r\n");
+    EXPECT_NE(preflightState.indexOf("Access-Control-Allow-Origin: *"), -1);
+
+    // Overlays on any origin can still read the now-playing state.
+    const QByteArray state = httpRaw(server.port(), "GET /api/state HTTP/1.1\r\n" + ownHost +
+                                                        "Origin: http://overlay.example\r\n\r\n");
+    EXPECT_TRUE(state.startsWith("HTTP/1.1 200 OK"));
+    EXPECT_NE(headersOf(state).indexOf("Access-Control-Allow-Origin: *"), -1);
+
+    // DNS rebinding: a foreign domain that resolves to 127.0.0.1 is not this server.
+    const QByteArray rebound =
+        httpRaw(server.port(), "GET /api/state HTTP/1.1\r\nHost: rebind.evil.example:" + port + "\r\n\r\n");
+    EXPECT_TRUE(rebound.startsWith("HTTP/1.1 403 Forbidden"));
+    for (const QByteArray& localName :
+         {QByteArrayLiteral("localhost"), QByteArrayLiteral("DESKTOP-OPUS"),
+          QByteArrayLiteral("opus-pc.local"), QByteArrayLiteral("192.168.1.20")}) {
+        const QByteArray resp =
+            httpRaw(server.port(), "GET /api/state HTTP/1.1\r\nHost: " + localName + ":" + port + "\r\n\r\n");
+        EXPECT_TRUE(resp.startsWith("HTTP/1.1 200 OK")) << localName.constData();
+    }
+}
+
+TEST(OverlayServerTest, WrongPinsLockTheSenderOut) {
+    ensureApp();
+    int dispatched = 0;
+    OverlayServer server([] { return OverlayServer::StateSnapshot{}; },
+                         [] { return std::pair<QByteArray, QByteArray>{}; },
+                         [&](const QString&, double) {
+                             ++dispatched;
+                             return true;
+                         });
+    ASSERT_TRUE(server.start(0, false, QStringLiteral("135790")));
+
+    for (int i = 0; i < 10; ++i) {
+        EXPECT_TRUE(httpPost(server.port(), "/api/control/toggle", QByteArray::number(100000 + i))
+                        .startsWith("HTTP/1.1 403 Forbidden"));
+    }
+    // Locked out: even the right PIN is refused until the lockout ends.
+    EXPECT_TRUE(httpPost(server.port(), "/api/control/toggle", "135790").startsWith("HTTP/1.1 429"));
+    EXPECT_EQ(dispatched, 0);
+
+    // Restarting the server (a new PIN from the settings) clears the lockout.
+    server.stop();
+    ASSERT_TRUE(server.start(0, false, QStringLiteral("135790")));
+    EXPECT_TRUE(httpPost(server.port(), "/api/control/toggle", "135790").startsWith("HTTP/1.1 200 OK"));
+    EXPECT_EQ(dispatched, 1);
+}
+
+TEST(OverlayServerTest, WithoutPinThisComputerMayStillUsePrivateEndpoints) {
+    ensureApp();
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    OverlayServer server([] { return OverlayServer::StateSnapshot{}; },
+                         [] { return std::pair<QByteArray, QByteArray>{}; });
+    addSharedTrack(server, dir.filePath(QStringLiteral("missing.flac")));
+    ASSERT_TRUE(server.start(0)); // localhost only, no PIN: requests come from this computer
+    EXPECT_TRUE(httpGet(server.port(), "/api/library?q=").startsWith("HTTP/1.1 200 OK"));
+}
+
 } // namespace
 } // namespace opus::ui

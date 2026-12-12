@@ -8,6 +8,7 @@
 #include "PlaybackController.h"
 #include "opus/audio/Tags.h"
 
+#include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -261,6 +262,7 @@ async function searchLib() {
       headers: { 'X-Opus-Pin': pinInput.value.trim() }
     });
     if (r.status === 403) { err.textContent = 'Enter valid PIN to browse shared library'; return; }
+    if (r.status === 429) { err.textContent = 'Too many wrong PINs. Try again in a few minutes.'; return; }
     const data = await r.json();
     list.innerHTML = '';
     for (const t of (data.tracks || [])) {
@@ -297,6 +299,7 @@ async function cmd(action, val) {
       method: 'POST', headers: { 'X-Opus-Pin': pinInput.value.trim() }
     });
     if (r.status === 403) err.textContent = 'Invalid or missing PIN';
+    else if (r.status === 429) err.textContent = 'Too many wrong PINs. Try again in a few minutes.';
     else if (r.ok) tick();
   } catch (_) { err.textContent = 'Connection error'; }
 }
@@ -435,6 +438,61 @@ QByteArray detectImageMime(const QByteArray& bytes) {
         return QByteArrayLiteral("image/gif");
     }
     return QByteArrayLiteral("image/jpeg");
+}
+
+/// Wrong PINs allowed from one address before it is locked out, and for how long.
+constexpr int kMaxPinFailures = 10;
+constexpr qint64 kPinLockoutMs = 5 * 60 * 1000;
+
+/// The value of header `name` (lower case, without the colon), searched in the header block only.
+QByteArray headerValue(const QByteArray& rawRequest, const QByteArray& name) {
+    const qsizetype headerEnd = rawRequest.indexOf("\r\n\r\n");
+    const QByteArray head = headerEnd >= 0 ? rawRequest.left(headerEnd) : rawRequest;
+    const QList<QByteArray> lines = head.split('\n');
+    for (qsizetype i = 1; i < lines.size(); ++i) { // line 0 is the request line
+        const QByteArray line = lines[i].trimmed();
+        const qsizetype colon = line.indexOf(':');
+        if (colon > 0 && line.left(colon).trimmed().toLower() == name) {
+            return line.mid(colon + 1).trimmed();
+        }
+    }
+    return {};
+}
+
+/// Only an IP address or a local name ("localhost", a computer name, "*.local") may name this
+/// server. A page that rebinds its own public domain to 127.0.0.1 (DNS rebinding) then cannot
+/// pass for a same-origin page: public domains always contain a dot and are not ".local".
+bool isAllowedHost(const QByteArray& hostHeader) {
+    QByteArray name = hostHeader.trimmed().toLower();
+    if (name.startsWith('[')) { // [IPv6]:port
+        const qsizetype close = name.indexOf(']');
+        if (close < 0) {
+            return false;
+        }
+        name = name.mid(1, close - 1);
+    } else if (const qsizetype colon = name.lastIndexOf(':'); colon >= 0) {
+        name = name.left(colon);
+    }
+    if (name.isEmpty()) {
+        return false;
+    }
+    if (!name.contains('.') || name.endsWith(".local")) {
+        return true;
+    }
+    QHostAddress address;
+    return address.setAddress(QString::fromLatin1(name));
+}
+
+/// Compares in time that does not depend on where the inputs first differ.
+bool constantTimeEquals(const QByteArray& a, const QByteArray& b) {
+    unsigned diff = a.size() == b.size() ? 0u : 1u;
+    const qsizetype n = std::max(a.size(), b.size());
+    for (qsizetype i = 0; i < n; ++i) {
+        const auto x = i < a.size() ? static_cast<unsigned char>(a[i]) : 0u;
+        const auto y = i < b.size() ? static_cast<unsigned char>(b[i]) : 0u;
+        diff |= static_cast<unsigned>(x ^ y);
+    }
+    return diff == 0;
 }
 
 } // namespace
@@ -671,6 +729,7 @@ bool OverlayServer::start(std::uint16_t port, bool allowLan, const QString& pin)
     }
     m_allowLan = allowLan;
     m_pin = pin;
+    m_pinFailures.clear();
     return m_server->listen(allowLan ? QHostAddress::AnyIPv4 : QHostAddress::LocalHost, port);
 }
 
@@ -709,23 +768,34 @@ void OverlayServer::handleNewConnection() {
     }
 }
 
-bool OverlayServer::checkPin(const QByteArray& rawRequest, const QByteArray& queryPart) const {
+OverlayServer::PinCheck OverlayServer::checkPin(QTcpSocket* socket, const QByteArray& rawRequest,
+                                                const QByteArray& queryPart) {
+    const QHostAddress peer = socket->peerAddress();
     if (m_pin.isEmpty()) {
-        return true;
+        // Without a PIN only this computer may use the private endpoints, never another device.
+        return peer.isLoopback() ? PinCheck::Granted : PinCheck::Denied;
     }
-    QString providedPin;
-    const QList<QByteArray> lines = rawRequest.split('\n');
-    for (const QByteArray& rawLine : lines) {
-        const QByteArray trimmed = rawLine.trimmed();
-        if (trimmed.toLower().startsWith("x-opus-pin:")) {
-            providedPin = QString::fromUtf8(trimmed.mid(11).trimmed());
-            break;
-        }
+    const QString key = peer.toString();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (const auto it = m_pinFailures.constFind(key); it != m_pinFailures.cend() && it->lockedUntilMs > now) {
+        return PinCheck::LockedOut;
     }
-    if (providedPin.isEmpty() && !queryPart.isEmpty()) {
-        providedPin = QUrlQuery(QString::fromUtf8(queryPart)).queryItemValue(QStringLiteral("pin"));
+    QByteArray provided = headerValue(rawRequest, "x-opus-pin");
+    if (provided.isEmpty() && !queryPart.isEmpty()) {
+        provided = QUrlQuery(QString::fromUtf8(queryPart))
+                       .queryItemValue(QStringLiteral("pin"), QUrl::FullyDecoded)
+                       .toUtf8();
     }
-    return providedPin == m_pin;
+    if (constantTimeEquals(provided, m_pin.toUtf8())) {
+        m_pinFailures.remove(key);
+        return PinCheck::Granted;
+    }
+    PinFailures& failures = m_pinFailures[key];
+    if (++failures.count >= kMaxPinFailures) {
+        failures.count = 0;
+        failures.lockedUntilMs = now + kPinLockoutMs;
+    }
+    return PinCheck::Denied;
 }
 
 void OverlayServer::writeAudioFileResponse(QTcpSocket* socket, const QByteArray& rawRequest,
@@ -768,7 +838,7 @@ void OverlayServer::writeAudioFileResponse(QTcpSocket* socket, const QByteArray&
         header = "HTTP/1.1 200 OK\r\n";
     }
     header += "Content-Type: " + mime.toLatin1() +
-              "\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\n"
+              "\r\nAccept-Ranges: bytes\r\n"
               "Cache-Control: no-store\r\nContent-Length: " +
               QByteArray::number(contentLen) + "\r\nConnection: close\r\n\r\n";
     socket->write(header);
@@ -800,17 +870,6 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
         return;
     }
     const QByteArray method = parts[0];
-    if (method == "OPTIONS") {
-        QByteArray resp("HTTP/1.1 204 No Content\r\n"
-                        "Access-Control-Allow-Origin: *\r\n"
-                        "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-                        "Access-Control-Allow-Headers: X-Opus-Pin, Content-Type\r\n"
-                        "Connection: close\r\n\r\n");
-        socket->write(resp);
-        socket->disconnectFromHost();
-        return;
-    }
-
     QByteArray target = parts[1];
     QByteArray queryPart;
     if (const qsizetype q = target.indexOf('?'); q >= 0) {
@@ -818,10 +877,56 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
         target = target.left(q);
     }
 
+    const QByteArray host = headerValue(rawRequest, "host");
+    if (!host.isEmpty() && !isAllowedHost(host)) {
+        writeResponse(socket, 403, "Forbidden", QByteArrayLiteral("text/plain; charset=utf-8"),
+                      QByteArrayLiteral("Forbidden"));
+        return;
+    }
+    // The now-playing data is meant for overlays, which may live on any origin. Everything else
+    // (library, streams, controls, the pages that use them) answers only its own pages: a web
+    // page elsewhere must not be able to call it from the user's browser.
+    const bool publicData = target == "/api/state" || target == "/cover";
+    if (method == "OPTIONS") {
+        QByteArray resp("HTTP/1.1 204 No Content\r\n");
+        if (publicData) {
+            resp += "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\n";
+        }
+        resp += "Connection: close\r\n\r\n";
+        socket->write(resp);
+        socket->disconnectFromHost();
+        return;
+    }
+    if (const QByteArray origin = headerValue(rawRequest, "origin").toLower();
+        !publicData && !origin.isEmpty() && origin != "http://" + host.toLower()) {
+        writeResponse(socket, 403, "Forbidden", QByteArrayLiteral("text/plain; charset=utf-8"),
+                      QByteArrayLiteral("Forbidden"));
+        return;
+    }
+
+    // Answers a request to a private endpoint that did not pass checkPin(); true when it did.
+    const auto pinOk = [&](bool json) {
+        const PinCheck check = checkPin(socket, rawRequest, queryPart);
+        if (check == PinCheck::Granted) {
+            return true;
+        }
+        const bool locked = check == PinCheck::LockedOut;
+        if (json) {
+            writeResponse(socket, locked ? 429 : 403, locked ? "Too Many Requests" : "Forbidden",
+                          QByteArrayLiteral("application/json; charset=utf-8"),
+                          locked ? QByteArrayLiteral("{\"ok\":false,\"error\":\"too_many_attempts\"}")
+                                 : QByteArrayLiteral("{\"ok\":false,\"error\":\"invalid_pin\"}"));
+        } else {
+            writeResponse(socket, locked ? 429 : 403, locked ? "Too Many Requests" : "Forbidden",
+                          QByteArrayLiteral("text/plain; charset=utf-8"),
+                          locked ? QByteArrayLiteral("Too many wrong PINs, try again later")
+                                 : QByteArrayLiteral("Invalid PIN"));
+        }
+        return false;
+    };
+
     if (method == "POST" && target.startsWith("/api/control/")) {
-        if (!checkPin(rawRequest, queryPart)) {
-            writeResponse(socket, 403, "Forbidden", QByteArrayLiteral("application/json; charset=utf-8"),
-                          QByteArrayLiteral("{\"ok\":false,\"error\":\"invalid_pin\"}"));
+        if (!pinOk(true)) {
             return;
         }
         const QString action = QString::fromUtf8(target.mid(13));
@@ -839,9 +944,7 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
     }
 
     if (method == "POST" && target == "/api/play") {
-        if (!checkPin(rawRequest, queryPart)) {
-            writeResponse(socket, 403, "Forbidden", QByteArrayLiteral("application/json; charset=utf-8"),
-                          QByteArrayLiteral("{\"ok\":false,\"error\":\"invalid_pin\"}"));
+        if (!pinOk(true)) {
             return;
         }
         const QUrlQuery qq(QString::fromUtf8(queryPart));
@@ -879,9 +982,7 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
     }
 
     if (target == "/api/library") {
-        if (!checkPin(rawRequest, queryPart)) {
-            writeResponse(socket, 403, "Forbidden", QByteArrayLiteral("application/json; charset=utf-8"),
-                          QByteArrayLiteral("{\"ok\":false,\"error\":\"invalid_pin\"}"));
+        if (!pinOk(true)) {
             return;
         }
         const QUrlQuery qq(QString::fromUtf8(queryPart));
@@ -904,9 +1005,7 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
     }
 
     if (target == "/api/stream") {
-        if (!checkPin(rawRequest, queryPart)) {
-            writeResponse(socket, 403, "Forbidden", QByteArrayLiteral("text/plain; charset=utf-8"),
-                          QByteArrayLiteral("Invalid PIN"));
+        if (!pinOk(false)) {
             return;
         }
         const QUrlQuery qq(QString::fromUtf8(queryPart));
@@ -918,9 +1017,7 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
     }
 
     if (target == "/api/stream/current") {
-        if (!checkPin(rawRequest, queryPart)) {
-            writeResponse(socket, 403, "Forbidden", QByteArrayLiteral("text/plain; charset=utf-8"),
-                          QByteArrayLiteral("Invalid PIN"));
+        if (!pinOk(false)) {
             return;
         }
         const QString filePath = m_currentFileProvider ? m_currentFileProvider() : QString();
@@ -947,7 +1044,7 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
         obj.insert(QStringLiteral("coverSeq"), static_cast<qint64>(s.coverSeq));
         obj.insert(QStringLiteral("trackSeq"), static_cast<qint64>(s.trackSeq));
         writeResponse(socket, 200, "OK", QByteArrayLiteral("application/json; charset=utf-8"),
-                      QJsonDocument(obj).toJson(QJsonDocument::Compact));
+                      QJsonDocument(obj).toJson(QJsonDocument::Compact), true);
         return;
     }
 
@@ -955,10 +1052,11 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
         const auto [bytes, mime] = m_coverProvider ? m_coverProvider() : std::pair<QByteArray, QByteArray>{};
         if (bytes.isEmpty()) {
             writeResponse(socket, 404, "Not Found", QByteArrayLiteral("text/plain; charset=utf-8"),
-                          QByteArrayLiteral("No Cover"));
+                          QByteArrayLiteral("No Cover"), true);
             return;
         }
-        writeResponse(socket, 200, "OK", mime.isEmpty() ? QByteArrayLiteral("image/jpeg") : mime, bytes);
+        writeResponse(socket, 200, "OK", mime.isEmpty() ? QByteArrayLiteral("image/jpeg") : mime, bytes,
+                      true);
         return;
     }
 
@@ -967,7 +1065,7 @@ void OverlayServer::handleHttpRequest(QTcpSocket* socket, const QByteArray& rawR
 }
 
 void OverlayServer::writeResponse(QTcpSocket* socket, int statusCode, const char* statusText,
-                                  const QByteArray& contentType, const QByteArray& body) {
+                                  const QByteArray& contentType, const QByteArray& body, bool crossOrigin) {
     QByteArray header;
     header.reserve(256);
     header.append("HTTP/1.1 ");
@@ -978,8 +1076,10 @@ void OverlayServer::writeResponse(QTcpSocket* socket, int statusCode, const char
     header.append(contentType);
     header.append("\r\nContent-Length: ");
     header.append(QByteArray::number(body.size()));
-    header.append(
-        "\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+    if (crossOrigin) {
+        header.append("\r\nAccess-Control-Allow-Origin: *");
+    }
+    header.append("\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
     socket->write(header);
     socket->write(body);
     socket->disconnectFromHost();
