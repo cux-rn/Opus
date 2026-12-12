@@ -370,6 +370,10 @@
         <translation>再生中画面と歌詞を切り替え</translation>
     </message>
     <message>
+        <source>Locate Currently Playing Song in Playlist</source>
+        <translation>プレイリスト内で再生中の曲へ移動</translation>
+    </message>
+    <message>
         <source>Cinema Mode (Pure Video / Storyboard)</source>
         <translation>シネマモード（動画・ストーリーボード専用）</translation>
     </message>
@@ -654,6 +658,14 @@
         <translation>再生履歴へ移動</translation>
     </message>
     <message>
+        <source>Go to Online Music &amp; Cloud Playlists</source>
+        <translation>オンライン音楽・クラウドプレイリストへ移動</translation>
+    </message>
+    <message>
+        <source>Go to Internet Radio, Podcasts &amp; Network Libraries</source>
+        <translation>インターネットラジオ・ポッドキャスト・ネットワークライブラリへ移動</translation>
+    </message>
+    <message>
         <source>Open Settings</source>
         <translation>設定を開く</translation>
     </message>
@@ -769,8 +781,8 @@
         <translation>中央に戻す</translation>
     </message>
     <message>
-        <source>Lock Desktop Lyrics (Click-Through)</source>
-        <translation>デスクトップ歌詞をロック（クリック透過）</translation>
+        <source>Lock Desktop Lyrics (Ctrl+Shift+L to unlock)</source>
+        <translation>デスクトップ歌詞をロック（Ctrl+Shift+L で解除）</translation>
     </message>
     <message>
         <source>Close Desktop Lyrics</source>
@@ -1419,6 +1431,46 @@
         <source>Audio files and folders start playing immediately; .m3u / .m3u8 files import as a playlist.</source>
         <translation>音声ファイルやフォルダはすぐに再生され、.m3u / .m3u8 ファイルはプレイリストとして読み込まれます。</translation>
     </message>
+    <message>
+        <source>Close Opus</source>
+        <translation>Opus を閉じる</translation>
+    </message>
+    <message>
+        <source>Choose what should happen when closing the main window:</source>
+        <translation>メインウィンドウを閉じたときの動作を選んでください：</translation>
+    </message>
+    <message>
+        <source>Minimize to system tray</source>
+        <translation>システムトレイに最小化</translation>
+    </message>
+    <message>
+        <source>Keep music playing in the background; click the tray icon to restore.</source>
+        <translation>バックグラウンドで再生を続けます。トレイアイコンをクリックすると元に戻ります。</translation>
+    </message>
+    <message>
+        <source>Quit Opus completely</source>
+        <translation>Opus を完全に終了</translation>
+    </message>
+    <message>
+        <source>Stop playback and exit the application.</source>
+        <translation>再生を停止してアプリを終了します。</translation>
+    </message>
+    <message>
+        <source>Don&apos;t ask again</source>
+        <translation>今後は確認しない</translation>
+    </message>
+    <message>
+        <source>You can change this anytime in Settings.</source>
+        <translation>設定からいつでも変更できます。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>確定</translation>
+    </message>
 </context>
 <context>
     <name>MiniPlayerWindow</name>
@@ -1443,24 +1495,8 @@
         <translation>前へ</translation>
     </message>
     <message>
-        <source>Pause</source>
-        <translation>一時停止</translation>
-    </message>
-    <message>
-        <source>Play</source>
-        <translation>再生</translation>
-    </message>
-    <message>
         <source>Next</source>
         <translation>次へ</translation>
-    </message>
-    <message>
-        <source>Unlove</source>
-        <translation>お気に入りから外す</translation>
-    </message>
-    <message>
-        <source>Love</source>
-        <translation>お気に入りに追加</translation>
     </message>
     <message>
         <source>Unpin from top</source>
@@ -1806,30 +1842,6 @@
         <translation>保存済み</translation>
     </message>
     <message>
-        <source>Open Folder</source>
-        <translation>フォルダを開く</translation>
-    </message>
-    <message>
-        <source>Resolving download stream…</source>
-        <translation>ダウンロードURLを取得中…</translation>
-    </message>
-    <message>
-        <source>Downloading… %1%</source>
-        <translation>ダウンロード中… %1%</translation>
-    </message>
-    <message>
-        <source>Saved to %1</source>
-        <translation>保存完了：%1</translation>
-    </message>
-    <message>
-        <source>Already downloaded: %1</source>
-        <translation>ダウンロード済み：%1</translation>
-    </message>
-    <message>
-        <source>Embedding cover &amp; tags…</source>
-        <translation>アートワークとタグを書き込み中…</translation>
-    </message>
-    <message>
         <source>Lyrics Style</source>
         <translation>歌詞スタイル</translation>
     </message>
@@ -1878,6 +1890,50 @@
         <translation>オンライン再翻訳</translation>
     </message>
     <message>
+        <source>%1%</source>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Liked</source>
+        <translation>お気に入り済み</translation>
+    </message>
+    <message>
+        <source>Like</source>
+        <translation>お気に入りに追加</translation>
+    </message>
+    <message>
+        <source>Collect</source>
+        <translation>プレイリストに保存</translation>
+    </message>
+    <message>
+        <source>MV %1%</source>
+        <translation>MV %1%</translation>
+    </message>
+    <message>
+        <source>MV…</source>
+        <translation>MV…</translation>
+    </message>
+    <message>
+        <source>MV</source>
+        <translation>MV</translation>
+    </message>
+    <message>
+        <source>Downloading MV backdrop — click to cancel</source>
+        <translation>MV 背景をダウンロード中 — クリックでキャンセル</translation>
+    </message>
+    <message>
+        <source>Fetch online MV as synchronized background video</source>
+        <translation>オンラインの MV を同期背景動画として取得</translation>
+    </message>
+    <message>
+        <source>Vocal Level</source>
+        <translation>ボーカル音量</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>リセット</translation>
+    </message>
+    <message>
         <source>Translating online…</source>
         <translation>オンライン翻訳中…</translation>
     </message>
@@ -1888,6 +1944,34 @@
     <message>
         <source>Align Romaji to Words</source>
         <translation>ローマ字を単語に揃える</translation>
+    </message>
+    <message>
+        <source>Original (100%)</source>
+        <translation>原曲 (100%)</translation>
+    </message>
+    <message>
+        <source>Vocals %1%</source>
+        <translation>ボーカル %1%</translation>
+    </message>
+    <message>
+        <source>0%</source>
+        <translation>0%</translation>
+    </message>
+    <message>
+        <source>100%</source>
+        <translation>100%</translation>
+    </message>
+    <message>
+        <source>Guide 35%</source>
+        <translation>ガイド 35%</translation>
+    </message>
+    <message>
+        <source>Original</source>
+        <translation>原曲</translation>
+    </message>
+    <message>
+        <source>64-bit Mid/Side vocal reduction · 140 Hz sub-bass protection</source>
+        <translation>64 ビット Mid/Side ボーカル調整 · 140 Hz 低域保護</translation>
     </message>
     <message>
         <source>Visual Theme</source>
@@ -1940,6 +2024,18 @@
     <message>
         <source>Spectrum Height</source>
         <translation>スペクトラムの高さ</translation>
+    </message>
+    <message>
+        <source>Pulse Mode</source>
+        <translation>パルスモード</translation>
+    </message>
+    <message>
+        <source>BPM Beat</source>
+        <translation>BPM に合わせて拍動</translation>
+    </message>
+    <message>
+        <source>Breathing</source>
+        <translation>ゆったり呼吸</translation>
     </message>
     <message>
         <source>Beat Intensity</source>
@@ -2138,6 +2234,26 @@
         <translation>同期歌詞</translation>
     </message>
     <message>
+        <source>Dismiss</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Add to Cloud Playlist</source>
+        <translation>クラウドプレイリストに追加</translation>
+    </message>
+    <message>
+        <source>Loading your cloud playlists…</source>
+        <translation>クラウドプレイリストを読み込み中…</translation>
+    </message>
+    <message>
+        <source>No editable cloud playlists found. Configure your account Cookie in Settings → Plugins.</source>
+        <translation>編集できるクラウドプレイリストが見つかりません。「設定 → プラグイン」でアカウントの Cookie を設定してください。</translation>
+    </message>
+    <message>
+        <source>%1 tracks</source>
+        <translation>%1 曲</translation>
+    </message>
+    <message>
         <source>Instrumental</source>
         <translation>インスト</translation>
     </message>
@@ -2175,6 +2291,18 @@
     <message>
         <source>Pick a song to start</source>
         <translation>曲を選んで再生しましょう</translation>
+    </message>
+    <message>
+        <source>Cached</source>
+        <translation>キャッシュ済み</translation>
+    </message>
+    <message>
+        <source>Resolving…</source>
+        <translation>取得中…</translation>
+    </message>
+    <message>
+        <source>Buffering…</source>
+        <translation>バッファリング中…</translation>
     </message>
     <message>
         <source>Signal Path</source>
@@ -2583,10 +2711,6 @@ Title - Artist
         <translation>ラジオ</translation>
     </message>
     <message>
-        <source>Online &amp; Cloud</source>
-        <translation>オンライン・クラウド</translation>
-    </message>
-    <message>
         <source>Network</source>
         <translation>ネットワーク</translation>
     </message>
@@ -2779,8 +2903,176 @@ Title - Artist
         <translation>検索</translation>
     </message>
     <message>
-        <source>Search songs, artists, or albums online…</source>
-        <translation>曲名・アーティスト・アルバムをオンライン検索…</translation>
+        <source>Filter tracks in this playlist…</source>
+        <translation>このプレイリスト内の曲を絞り込む…</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>絞り込みを解除</translation>
+    </message>
+    <message>
+        <source>Per page:</source>
+        <translation>1 ページの件数：</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>すべて</translation>
+    </message>
+    <message>
+        <source>Prev</source>
+        <translation>前へ</translation>
+    </message>
+    <message>
+        <source>Page %1 / %2</source>
+        <translation>%1 / %2 ページ</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>次へ</translation>
+    </message>
+    <message>
+        <source>Page</source>
+        <translation>ページ</translation>
+    </message>
+    <message>
+        <source>Go</source>
+        <translation>移動</translation>
+    </message>
+    <message>
+        <source>Previous Page</source>
+        <translation>前のページ</translation>
+    </message>
+    <message>
+        <source>Page %1 / %2 (%3 tracks)</source>
+        <translation>%1 / %2 ページ（全 %3 曲）</translation>
+    </message>
+    <message>
+        <source>Next Page</source>
+        <translation>次のページ</translation>
+    </message>
+    <message>
+        <source>Remove from Cloud Playlist</source>
+        <translation>クラウドプレイリストから削除</translation>
+    </message>
+    <message>
+        <source>Locate #%1</source>
+        <translation>現在の曲へ #%1</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>戻る</translation>
+    </message>
+    <message>
+        <source>Loading artist discography…</source>
+        <translation>アーティストの作品を読み込み中…</translation>
+    </message>
+    <message>
+        <source>%1 MVs</source>
+        <translation>MV %1 本</translation>
+    </message>
+    <message>
+        <source>Play Songs</source>
+        <translation>曲を再生</translation>
+    </message>
+    <message>
+        <source>Full Profile</source>
+        <translation>詳しいプロフィール</translation>
+    </message>
+    <message>
+        <source>All Songs (%1 / %2)</source>
+        <translation>すべての曲（%1 / %2）</translation>
+    </message>
+    <message>
+        <source>All Songs (%1)</source>
+        <translation>すべての曲（%1）</translation>
+    </message>
+    <message>
+        <source>Albums (%1 / %2)</source>
+        <translation>アルバム（%1 / %2）</translation>
+    </message>
+    <message>
+        <source>About Artist</source>
+        <translation>アーティストについて</translation>
+    </message>
+    <message>
+        <source>Popular</source>
+        <translation>人気順</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>新着順</translation>
+    </message>
+    <message>
+        <source>Search songs by %1…</source>
+        <translation>%1 の曲を検索…</translation>
+    </message>
+    <message>
+        <source>Searching %1&apos;s catalog for &quot;%2&quot;… (%3 matches so far)</source>
+        <translation>%1 の曲から「%2」を検索中…（現在 %3 件）</translation>
+    </message>
+    <message>
+        <source>Found %1 songs by %2 matching &quot;%3&quot;</source>
+        <translation>%2 の曲から「%3」に一致する %1 曲が見つかりました</translation>
+    </message>
+    <message>
+        <source>Biography</source>
+        <translation>経歴</translation>
+    </message>
+    <message>
+        <source>No additional biography details provided by this platform.</source>
+        <translation>このプラットフォームでは詳しい経歴が提供されていません。</translation>
+    </message>
+    <message>
+        <source>Loading more songs…</source>
+        <translation>曲をさらに読み込み中…</translation>
+    </message>
+    <message>
+        <source>Load More Songs (%1 / %2)</source>
+        <translation>曲をさらに読み込む（%1 / %2）</translation>
+    </message>
+    <message>
+        <source>Load More Songs</source>
+        <translation>曲をさらに読み込む</translation>
+    </message>
+    <message>
+        <source>Loading more albums…</source>
+        <translation>アルバムをさらに読み込み中…</translation>
+    </message>
+    <message>
+        <source>Load More Albums (%1 / %2)</source>
+        <translation>アルバムをさらに読み込む（%1 / %2）</translation>
+    </message>
+    <message>
+        <source>Loading album tracks…</source>
+        <translation>アルバムの曲を読み込み中…</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Loading your cloud playlists…</source>
+        <translation>クラウドプレイリストを読み込み中…</translation>
+    </message>
+    <message>
+        <source>No editable cloud playlists found. Make sure your account Cookie is configured and click Refresh.</source>
+        <translation>編集できるクラウドプレイリストが見つかりません。アカウントの Cookie が設定されているか確認して、「更新」をクリックしてください。</translation>
+    </message>
+    <message>
+        <source>Remove from Cloud Playlist?</source>
+        <translation>クラウドプレイリストから削除しますか？</translation>
+    </message>
+    <message>
+        <source>Remove &quot;%1&quot; from &quot;%2&quot;?</source>
+        <translation>「%1」を「%2」から削除しますか？</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>削除</translation>
     </message>
     <message>
         <source>Searching…</source>
@@ -2807,12 +3099,136 @@ Title - Artist
         <translation>フォルダを開く</translation>
     </message>
     <message>
+        <source>亿</source>
+        <translation>億</translation>
+    </message>
+    <message>
+        <source>万</source>
+        <translation>万</translation>
+    </message>
+    <message>
+        <source>Search songs, artists, albums, or playlists online…</source>
+        <translation>曲・アーティスト・アルバム・プレイリストをオンラインで検索…</translation>
+    </message>
+    <message>
+        <source>Clear search</source>
+        <translation>検索をクリア</translation>
+    </message>
+    <message>
+        <source>Artist</source>
+        <translation>アーティスト</translation>
+    </message>
+    <message>
+        <source>Album</source>
+        <translation>アルバム</translation>
+    </message>
+    <message>
+        <source>Songs</source>
+        <translation>曲</translation>
+    </message>
+    <message>
+        <source>Artists</source>
+        <translation>アーティスト</translation>
+    </message>
+    <message>
+        <source>Albums</source>
+        <translation>アルバム</translation>
+    </message>
+    <message>
+        <source>Playlists</source>
+        <translation>プレイリスト</translation>
+    </message>
+    <message>
+        <source>All Platforms</source>
+        <translation>すべてのプラットフォーム</translation>
+    </message>
+    <message>
+        <source>Recent Searches</source>
+        <translation>最近の検索</translation>
+    </message>
+    <message>
+        <source>Clear History</source>
+        <translation>履歴を消去</translation>
+    </message>
+    <message>
+        <source>Remove search history item</source>
+        <translation>この検索履歴を削除</translation>
+    </message>
+    <message>
+        <source>Trending Searches</source>
+        <translation>人気の検索</translation>
+    </message>
+    <message>
         <source>Dismiss</source>
         <translation>閉じる</translation>
     </message>
     <message>
         <source>Search Results (%1)</source>
         <translation>検索結果（%1）</translation>
+    </message>
+    <message>
+        <source>Local</source>
+        <translation>ローカル</translation>
+    </message>
+    <message>
+        <source>Open Artist Page</source>
+        <translation>アーティストページを開く</translation>
+    </message>
+    <message>
+        <source>Unlike on Cloud</source>
+        <translation>クラウドのお気に入りを解除</translation>
+    </message>
+    <message>
+        <source>Like on Cloud</source>
+        <translation>クラウドでお気に入りに追加</translation>
+    </message>
+    <message>
+        <source>Add to Cloud Playlist</source>
+        <translation>クラウドプレイリストに追加</translation>
+    </message>
+    <message>
+        <source>Already in Local Library</source>
+        <translation>ローカルライブラリにあります</translation>
+    </message>
+    <message>
+        <source>Play Next</source>
+        <translation>次に再生</translation>
+    </message>
+    <message>
+        <source>Resolving…</source>
+        <translation>取得中…</translation>
+    </message>
+    <message>
+        <source>Load More</source>
+        <translation>さらに読み込む</translation>
+    </message>
+    <message>
+        <source>Artists (%1)</source>
+        <translation>アーティスト（%1）</translation>
+    </message>
+    <message>
+        <source>%1 songs</source>
+        <translation>%1 曲</translation>
+    </message>
+    <message>
+        <source>%1 albums</source>
+        <translation>アルバム %1 枚</translation>
+    </message>
+    <message>
+        <source>Artist Page</source>
+        <translation>アーティストページ</translation>
+    </message>
+    <message>
+        <source>Albums (%1)</source>
+        <translation>アルバム（%1）</translation>
+    </message>
+    <message>
+        <source>Playlists (%1)</source>
+        <translation>プレイリスト（%1）</translation>
+    </message>
+    <message>
+        <source>%1 plays</source>
+        <translation>%1 回再生</translation>
     </message>
     <message>
         <source>My Cloud Playlists</source>
@@ -2835,12 +3251,28 @@ Title - Artist
         <translation>%1 曲</translation>
     </message>
     <message>
+        <source>All Accounts</source>
+        <translation>すべてのアカウント</translation>
+    </message>
+    <message>
         <source>Loading playlist tracks…</source>
         <translation>プレイリストの曲を読み込み中…</translation>
     </message>
     <message>
+        <source>%1 · %2 / %3 tracks</source>
+        <translation>%1 · %2 / %3 曲</translation>
+    </message>
+    <message>
         <source>%1 · %2 tracks</source>
         <translation>%1 · %2 曲</translation>
+    </message>
+    <message>
+        <source>Locate</source>
+        <translation>現在の曲へ</translation>
+    </message>
+    <message>
+        <source>Jump to currently playing song</source>
+        <translation>再生中の曲の位置へ移動</translation>
     </message>
     <message>
         <source>Play All</source>
@@ -3102,6 +3534,54 @@ Title - Artist
     <message>
         <source>Video / SB</source>
         <translation>動画 / SB</translation>
+    </message>
+    <message>
+        <source>Songs page categories</source>
+        <translation>曲ページのカテゴリタブ</translation>
+    </message>
+    <message>
+        <source>Choose which category tabs appear above your Songs list. Folders you add above appear automatically; rhythm-game sources only show when present.</source>
+        <translation>曲リストの上に表示するカテゴリタブを選びます。上で追加したフォルダーは自動で表示され、音ゲーのソースは該当する曲がある場合のみ表示されます。</translation>
+    </message>
+    <message>
+        <source>Follow added library folders automatically</source>
+        <translation>追加したライブラリフォルダーに自動で合わせる</translation>
+    </message>
+    <message>
+        <source>Built-in filter tabs (click to show or hide)</source>
+        <translation>組み込みのフィルタータブ（クリックで表示 / 非表示）</translation>
+    </message>
+    <message>
+        <source>Unheard</source>
+        <translation>未再生</translation>
+    </message>
+    <message>
+        <source>Rated 4★+</source>
+        <translation>評価 4★ 以上</translation>
+    </message>
+    <message>
+        <source>180+ BPM</source>
+        <translation>180+ BPM</translation>
+    </message>
+    <message>
+        <source>Custom categories (keyword, artist:, ext:, bpm:, #tag)</source>
+        <translation>カスタムカテゴリ（キーワード、artist:、ext:、bpm:、#タグ）</translation>
+    </message>
+    <message>
+        <source>Remove category</source>
+        <translation>カテゴリを削除</translation>
+    </message>
+    <message>
+        <source>Name (e.g. Ballads)</source>
+        <translation>名前（例：バラード）</translation>
+    </message>
+    <message>
+        <source>Rule (e.g. ext:flac, artist:Aimer, bpm:60..100)</source>
+        <translation>ルール（例：ext:flac、artist:Aimer、bpm:60..100）</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>追加</translation>
     </message>
     <message>
         <source>rhythm visuals</source>
@@ -3444,6 +3924,18 @@ Title - Artist
         <translation>64 ビット Mid/Side で 140 Hz 以上の中央ボーカルを抑制しつつ、サブベースとキックの迫力を保ちます。</translation>
     </message>
     <message>
+        <source>Vocal Level</source>
+        <translation>ボーカル音量</translation>
+    </message>
+    <message>
+        <source>Instrumental</source>
+        <translation>インスト</translation>
+    </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1%</translation>
+    </message>
+    <message>
         <source>Night Mode dynamics (Soft-Knee Compressor)</source>
         <translation>ナイトモード・ダイナミクス（ソフトニー圧縮）</translation>
     </message>
@@ -3784,14 +4276,6 @@ Title - Artist
         <translation>40 px の狭い行高でより多くの曲を一度に表示します。</translation>
     </message>
     <message>
-        <source>Minimize to system tray on close</source>
-        <translation>閉じる時にシステムトレイへ最小化</translation>
-    </message>
-    <message>
-        <source>Keep music playing in the Windows notification area when closing the main window.</source>
-        <translation>メインウィンドウを閉じても Windows 通知領域に常駐して再生を続けます。</translation>
-    </message>
-    <message>
         <source>Global media hotkeys</source>
         <translation>グローバルメディアホットキー</translation>
     </message>
@@ -4016,6 +4500,18 @@ Title - Artist
         <translation>ローカルのロスレス音源を再生する際、ライブラリ内の一致する osu! / Malody 譜面から正確なタイミング点・Kiai・背景動画・ストーリーボード・ヒットサウンドを自動で連携し、音声自体はビットパーフェクトに再生します。</translation>
     </message>
     <message>
+        <source>Display frame rate limit</source>
+        <translation>表示フレームレートの上限</translation>
+    </message>
+    <message>
+        <source>Follows your monitor&apos;s native VSync refresh rate by default (60–240 Hz). Capping FPS reduces GPU and battery usage on high-refresh displays.</source>
+        <translation>既定ではモニター本来の垂直同期リフレッシュレート（60–240 Hz）に従います。フレームレートを制限すると、高リフレッシュレートのディスプレイで GPU 負荷とバッテリー消費を抑えられます。</translation>
+    </message>
+    <message>
+        <source>Follow Screen</source>
+        <translation>画面に合わせる</translation>
+    </message>
+    <message>
         <source>Low-spec mode (reduce blur &amp; motion)</source>
         <translation>軽量モード（ぼかしとアニメーションを軽減）</translation>
     </message>
@@ -4030,6 +4526,26 @@ Title - Artist
     <message>
         <source>Maintenance</source>
         <translation>メンテナンス</translation>
+    </message>
+    <message>
+        <source>When closing main window</source>
+        <translation>メインウィンドウを閉じるとき</translation>
+    </message>
+    <message>
+        <source>Choose whether closing the window asks every time, minimizes to the system tray, or quits Opus.</source>
+        <translation>ウィンドウを閉じたときに毎回確認するか、システムトレイに最小化するか、Opus を終了するかを選びます。</translation>
+    </message>
+    <message>
+        <source>Ask every time</source>
+        <translation>毎回確認</translation>
+    </message>
+    <message>
+        <source>Minimize to tray</source>
+        <translation>トレイに最小化</translation>
+    </message>
+    <message>
+        <source>Quit</source>
+        <translation>終了</translation>
     </message>
     <message>
         <source>Online covers, artist info &amp; lyrics</source>
@@ -4136,22 +4652,6 @@ Title - Artist
         <translation>拡張機能</translation>
     </message>
     <message>
-        <source>Cover thumbnail cache</source>
-        <translation>ジャケットのサムネイルキャッシュ</translation>
-    </message>
-    <message>
-        <source>Removes cached disk thumbnails only; thumbnails regenerate automatically as you scroll.</source>
-        <translation>ディスク上のサムネイルキャッシュのみを削除します。スクロール時に自動再生成されます。</translation>
-    </message>
-    <message>
-        <source>Click Again to Clear</source>
-        <translation>もう一度クリックして削除</translation>
-    </message>
-    <message>
-        <source>Clear Cache</source>
-        <translation>キャッシュを削除</translation>
-    </message>
-    <message>
         <source>Rebuild library index</source>
         <translation>ライブラリインデックスを再構築</translation>
     </message>
@@ -4246,6 +4746,50 @@ Title - Artist
     <message>
         <source>Copied</source>
         <translation>コピーしました</translation>
+    </message>
+    <message>
+        <source>Cache &amp; Offline Storage</source>
+        <translation>キャッシュとオフライン保存</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>Click Again to Clear All</source>
+        <translation>もう一度クリックですべて消去</translation>
+    </message>
+    <message>
+        <source>Clear All</source>
+        <translation>すべて消去</translation>
+    </message>
+    <message>
+        <source>Local thumbnails: %1  ·  Remote covers: %2  ·  Online streams: %3  ·  MV backdrops: %4  ·  Cloud playlists: %5</source>
+        <translation>ローカルサムネイル：%1  ·  オンラインカバー：%2  ·  オンライン音声：%3  ·  MV 背景：%4  ·  クラウドプレイリスト：%5</translation>
+    </message>
+    <message>
+        <source>Online stream cache limit:</source>
+        <translation>オンライン音声キャッシュの上限：</translation>
+    </message>
+    <message>
+        <source>Clear Streams</source>
+        <translation>音声キャッシュを消去</translation>
+    </message>
+    <message>
+        <source>Clear Remote Covers</source>
+        <translation>オンラインカバーを消去</translation>
+    </message>
+    <message>
+        <source>Clear MV Cache</source>
+        <translation>MV キャッシュを消去</translation>
+    </message>
+    <message>
+        <source>Clear Cloud Cache</source>
+        <translation>プレイリストキャッシュを消去</translation>
+    </message>
+    <message>
+        <source>Clear Thumbnails</source>
+        <translation>サムネイルを消去</translation>
     </message>
     <message>
         <source>Copy Diagnostics</source>
@@ -4361,6 +4905,10 @@ Title - Artist
     <message>
         <source>Toggle Up Next Queue</source>
         <translation>再生キューを切り替え</translation>
+    </message>
+    <message>
+        <source>Locate Currently Playing Song</source>
+        <translation>再生中の曲へ移動</translation>
     </message>
     <message>
         <source>Focus Library Search</source>
@@ -4701,6 +5249,14 @@ Title - Artist
         <translation>ビューを削除</translation>
     </message>
     <message>
+        <source>Locate</source>
+        <translation>現在の曲へ</translation>
+    </message>
+    <message>
+        <source>Jump to currently playing song</source>
+        <translation>再生中の曲の位置へ移動</translation>
+    </message>
+    <message>
         <source>More actions</source>
         <translation>その他の操作</translation>
     </message>
@@ -4833,6 +5389,10 @@ Title - Artist
         <translation>評価済み</translation>
     </message>
     <message>
+        <source>Categories</source>
+        <translation>カテゴリ</translation>
+    </message>
+    <message>
         <source>Dups Hidden</source>
         <translation>重複非表示中</translation>
     </message>
@@ -4913,6 +5473,14 @@ Title - Artist
         <translation>osu! を除外</translation>
     </message>
     <message>
+        <source>Online</source>
+        <translation>オンライン</translation>
+    </message>
+    <message>
+        <source>Locate #%1</source>
+        <translation>現在の曲へ #%1</translation>
+    </message>
+    <message>
         <source>Similar BPM (%1 ± 8)</source>
         <translation>近い BPM（%1 ± 8）</translation>
     </message>
@@ -4963,10 +5531,6 @@ Title - Artist
     <message>
         <source>All</source>
         <translation>すべて</translation>
-    </message>
-    <message>
-        <source>Music</source>
-        <translation>音楽</translation>
     </message>
     <message>
         <source>Lossless</source>
@@ -5545,6 +6109,57 @@ Title - Artist
     </message>
 </context>
 <context>
+    <name>TrayMenuWindow</name>
+    <message>
+        <source>Opus</source>
+        <translation>Opus</translation>
+    </message>
+    <message>
+        <source>Ready to play</source>
+        <translation>再生待機中</translation>
+    </message>
+    <message>
+        <source>Playing</source>
+        <translation>再生中</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>前へ</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>次へ</translation>
+    </message>
+    <message>
+        <source>Toggle Mute</source>
+        <translation>ミュート切り替え</translation>
+    </message>
+    <message>
+        <source>Hide to Tray</source>
+        <translation>トレイに隠す</translation>
+    </message>
+    <message>
+        <source>Show Opus</source>
+        <translation>Opus を表示</translation>
+    </message>
+    <message>
+        <source>Desktop Lyrics</source>
+        <translation>デスクトップ歌詞</translation>
+    </message>
+    <message>
+        <source>Mini Player</source>
+        <translation>ミニプレーヤー</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>設定</translation>
+    </message>
+    <message>
+        <source>Quit Opus</source>
+        <translation>Opus を終了</translation>
+    </message>
+</context>
+<context>
     <name>opus::app::TrayBinder</name>
     <message>
         <source>Show Opus</source>
@@ -5615,6 +6230,13 @@ Title - Artist
     <message>
         <source>Failed to move file to Recycle Bin (it may be open in another program).</source>
         <translation>ごみ箱への移動に失敗しました（他のアプリで使用中の可能性があります）。</translation>
+    </message>
+</context>
+<context>
+    <name>opus::ui::LyricsModel</name>
+    <message>
+        <source>Lyrics are already in the target language or could not be translated.</source>
+        <translation>歌詞はすでに対象言語であるか、翻訳を取得できませんでした。</translation>
     </message>
 </context>
 <context>
@@ -5746,6 +6368,10 @@ Title - Artist
         <translation>インターネットラジオ</translation>
     </message>
     <message>
+        <source>Radio</source>
+        <translation>ラジオ</translation>
+    </message>
+    <message>
         <source>Offline WAV export is available for local files only.</source>
         <translation>オフライン WAV 書き出しはローカルファイルのみ対応しています。</translation>
     </message>
@@ -5763,13 +6389,6 @@ Title - Artist
     </message>
 </context>
 <context>
-    <name>opus::ui::LyricsModel</name>
-    <message>
-        <source>Lyrics are already in the target language or could not be translated.</source>
-        <translation>歌詞はすでに対象言語であるか、翻訳を取得できませんでした。</translation>
-    </message>
-</context>
-<context>
     <name>opus::ui::PluginManager</name>
     <message>
         <source>No playable online tracks matched this query.</source>
@@ -5780,12 +6399,172 @@ Title - Artist
         <translation>オンライン検索プラグインが有効になっていません。「設定 → プラグイン」で searchTracks プラグインを有効にしてください。</translation>
     </message>
     <message>
+        <source>No enabled online plugin supports this search category yet.</source>
+        <translation>有効なオンラインプラグインの中に、この検索カテゴリに対応しているものがありません。</translation>
+    </message>
+    <message>
+        <source>No enabled online plugin can load this artist page.</source>
+        <translation>有効なオンラインプラグインではこのアーティストページを読み込めません。</translation>
+    </message>
+    <message>
+        <source>Unable to load artist songs right now.</source>
+        <translation>現在アーティストの曲を読み込めません。</translation>
+    </message>
+    <message>
+        <source>This plugin cannot load album tracklists.</source>
+        <translation>このプラグインはアルバムの曲目リストを読み込めません。</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>試聴</translation>
+    </message>
+    <message>
         <source>This track has no playable stream URL.</source>
         <translation>この楽曲には再生可能なストリーム URL がありません。</translation>
     </message>
     <message>
         <source>Unable to resolve a playable stream for this track.</source>
         <translation>この楽曲の再生ストリームを解決できませんでした。</translation>
+    </message>
+    <message>
+        <source>Skipped unplayable track: %1</source>
+        <translation>再生できない曲をスキップしました：%1</translation>
+    </message>
+    <message>
+        <source>Skipped「%1」: %2</source>
+        <translation>「%1」をスキップしました：%2</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 consecutive unplayable tracks. Last error: %2</source>
+        <translation>再生できない曲が %1 曲続いたため停止しました。最後のエラー：%2</translation>
+    </message>
+    <message>
+        <source>Added「%1」to queue</source>
+        <translation>「%1」をキューに追加しました</translation>
+    </message>
+    <message>
+        <source>Playing「%1」next</source>
+        <translation>「%1」を次に再生します</translation>
+    </message>
+    <message>
+        <source>Skipped download: only a short VIP preview clip is available for this track.</source>
+        <translation>ダウンロードをスキップしました：この曲は VIP 向けの短い試聴クリップしか取得できません。</translation>
+    </message>
+    <message>
+        <source>Live radio streams cannot be downloaded.</source>
+        <translation>ライブラジオのストリームはダウンロードできません。</translation>
+    </message>
+    <message>
+        <source>Saving from cache…</source>
+        <translation>キャッシュから保存中…</translation>
+    </message>
+    <message>
+        <source>No cloud playlists found. Configure your streaming account credentials in Settings → Plugins first.</source>
+        <translation>クラウドプレイリストが見つかりません。先に「設定 → プラグイン」で配信サービスのアカウント情報を設定してください。</translation>
+    </message>
+    <message>
+        <source>Liking &quot;%1&quot;…</source>
+        <translation>「%1」をお気に入りに追加中…</translation>
+    </message>
+    <message>
+        <source>Removing like for &quot;%1&quot;…</source>
+        <translation>「%1」のお気に入りを解除中…</translation>
+    </message>
+    <message>
+        <source>Liked &quot;%1&quot; on cloud account.</source>
+        <translation>クラウドアカウントで「%1」をお気に入りに追加しました。</translation>
+    </message>
+    <message>
+        <source>Removed like for &quot;%1&quot;.</source>
+        <translation>「%1」のお気に入りを解除しました。</translation>
+    </message>
+    <message>
+        <source>Failed to update cloud like.</source>
+        <translation>クラウドのお気に入りを更新できませんでした。</translation>
+    </message>
+    <message>
+        <source>Adding &quot;%1&quot; to &quot;%2&quot;…</source>
+        <translation>「%1」を「%2」に追加中…</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is already in &quot;%2&quot;.</source>
+        <translation>「%1」はすでに「%2」にあります。</translation>
+    </message>
+    <message>
+        <source>Added &quot;%1&quot; to &quot;%2&quot;.</source>
+        <translation>「%1」を「%2」に追加しました。</translation>
+    </message>
+    <message>
+        <source>Failed to add track to cloud playlist.</source>
+        <translation>クラウドプレイリストに追加できませんでした。</translation>
+    </message>
+    <message>
+        <source>Removing &quot;%1&quot; from playlist…</source>
+        <translation>プレイリストから「%1」を削除中…</translation>
+    </message>
+    <message>
+        <source>Removed &quot;%1&quot; from cloud playlist.</source>
+        <translation>クラウドプレイリストから「%1」を削除しました。</translation>
+    </message>
+    <message>
+        <source>Failed to remove track from cloud playlist.</source>
+        <translation>クラウドプレイリストから削除できませんでした。</translation>
+    </message>
+    <message>
+        <source>Cleared online audio stream cache.</source>
+        <translation>オンライン音声キャッシュを消去しました。</translation>
+    </message>
+    <message>
+        <source>Cleared remote cover art cache.</source>
+        <translation>オンラインカバーのキャッシュを消去しました。</translation>
+    </message>
+    <message>
+        <source>Cleared cloud playlist metadata cache.</source>
+        <translation>クラウドプレイリストのキャッシュを消去しました。</translation>
+    </message>
+    <message>
+        <source>Cleared online MV backdrop cache.</source>
+        <translation>オンライン MV 背景のキャッシュを消去しました。</translation>
+    </message>
+    <message>
+        <source>Cleared all online caches.</source>
+        <translation>すべてのオンラインキャッシュを消去しました。</translation>
+    </message>
+    <message>
+        <source>No track metadata available to search for an MV.</source>
+        <translation>曲のメタデータがないため、MV を検索できません。</translation>
+    </message>
+    <message>
+        <source>Enable a music provider plugin to fetch online MVs.</source>
+        <translation>オンライン MV を取得するには、音楽ソースのプラグインを有効にしてください。</translation>
+    </message>
+    <message>
+        <source>MV Ready</source>
+        <translation>MV 準備完了</translation>
+    </message>
+    <message>
+        <source>Finding MV…</source>
+        <translation>MV を検索中…</translation>
+    </message>
+    <message>
+        <source>No online MV found for this track.</source>
+        <translation>この曲のオンライン MV は見つかりませんでした。</translation>
+    </message>
+    <message>
+        <source>Loading MV %1%</source>
+        <translation>MV を読み込み中 %1%</translation>
+    </message>
+    <message>
+        <source>Loading MV (%1) %2%</source>
+        <translation>MV を読み込み中 (%1) %2%</translation>
+    </message>
+    <message>
+        <source>MV download failed: %1</source>
+        <translation>MV のダウンロードに失敗しました：%1</translation>
+    </message>
+    <message>
+        <source>Failed to download MV video.</source>
+        <translation>MV 動画をダウンロードできませんでした。</translation>
     </message>
     <message>
         <source>Please paste a link or tracklist.</source>
@@ -5848,6 +6627,18 @@ Title - Artist
         <translation>この曲にはダウンロード可能なストリームURLがありません。</translation>
     </message>
     <message>
+        <source>No matching artists found.</source>
+        <translation>一致するアーティストが見つかりません。</translation>
+    </message>
+    <message>
+        <source>No matching albums found.</source>
+        <translation>一致するアルバムが見つかりません。</translation>
+    </message>
+    <message>
+        <source>No matching playlists found.</source>
+        <translation>一致するプレイリストが見つかりません。</translation>
+    </message>
+    <message>
         <source>Online Track</source>
         <translation>オンライン曲</translation>
     </message>
@@ -5886,10 +6677,6 @@ Title - Artist
     <message>
         <source>No enabled streaming plugin supports cloud account playlists.</source>
         <translation>クラウドアカウントのプレイリストに対応する有効なプラグインがありません。</translation>
-    </message>
-    <message>
-        <source>No cloud playlists found. Configure your account Cookie in Settings → Plugins first.</source>
-        <translation>クラウドプレイリストが見つかりません。「設定 → プラグイン」でアカウント Cookie を設定してください。</translation>
     </message>
     <message>
         <source>This plugin cannot load cloud playlist tracks.</source>

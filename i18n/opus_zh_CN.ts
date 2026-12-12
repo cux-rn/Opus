@@ -226,22 +226,6 @@
         <translation>歌曲</translation>
     </message>
     <message>
-        <source>Locate</source>
-        <translation>定位当前</translation>
-    </message>
-    <message>
-        <source>Jump to currently playing song</source>
-        <translation>跳转到当前播放歌曲的位置</translation>
-    </message>
-    <message>
-        <source>Locate #%1</source>
-        <translation>定位当前 #%1</translation>
-    </message>
-    <message>
-        <source>Categories</source>
-        <translation>自定义分类</translation>
-    </message>
-    <message>
         <source>Albums</source>
         <translation>专辑</translation>
     </message>
@@ -312,66 +296,6 @@
     <message>
         <source>Settings</source>
         <translation>设置</translation>
-    </message>
-    <message>
-        <source>Display frame rate limit</source>
-        <translation>显示帧率上限</translation>
-    </message>
-    <message>
-        <source>Follows your monitor&apos;s native VSync refresh rate by default (60–240 Hz). Capping FPS reduces GPU and battery usage on high-refresh displays.</source>
-        <translation>默认跟随显示器原生垂直同步刷新率（60–240 Hz）。限制帧率可降低高刷屏与笔记本的 GPU 占用和功耗，立即生效。</translation>
-    </message>
-    <message>
-        <source>Follow Screen</source>
-        <translation>跟随屏幕</translation>
-    </message>
-    <message>
-        <source>Songs page categories</source>
-        <translation>歌曲页顶部分类标签</translation>
-    </message>
-    <message>
-        <source>Choose which category tabs appear above your Songs list. Folders you add above appear automatically; rhythm-game sources only show when present.</source>
-        <translation>自定义歌曲列表上方显示的分类标签。上方已添加的音乐目录会自动生成分类；音游来源仅在曲库中实际存在对应歌曲时才显示。</translation>
-    </message>
-    <message>
-        <source>Follow added library folders automatically</source>
-        <translation>自动跟随上方已添加的目录</translation>
-    </message>
-    <message>
-        <source>Built-in filter tabs (click to show or hide)</source>
-        <translation>内置筛选分类（点击开启或隐藏）</translation>
-    </message>
-    <message>
-        <source>Unheard</source>
-        <translation>未听过</translation>
-    </message>
-    <message>
-        <source>Rated 4★+</source>
-        <translation>4★ 以上</translation>
-    </message>
-    <message>
-        <source>180+ BPM</source>
-        <translation>180+ BPM</translation>
-    </message>
-    <message>
-        <source>Custom categories (keyword, artist:, ext:, bpm:, #tag)</source>
-        <translation>自定义分类（支持关键词、artist:、ext:、bpm:、#标签）</translation>
-    </message>
-    <message>
-        <source>Remove category</source>
-        <translation>移除分类</translation>
-    </message>
-    <message>
-        <source>Name (e.g. Ballads)</source>
-        <translation>分类名称（如：抒情慢歌）</translation>
-    </message>
-    <message>
-        <source>Rule (e.g. ext:flac, artist:Aimer, bpm:60..100)</source>
-        <translation>筛选规则（如：ext:flac、artist:周杰伦、bpm:60..100）</translation>
-    </message>
-    <message>
-        <source>Add</source>
-        <translation>添加</translation>
     </message>
 </context>
 <context>
@@ -855,10 +779,6 @@
     <message>
         <source>Center</source>
         <translation>居中</translation>
-    </message>
-    <message>
-        <source>Lock Desktop Lyrics (Click-Through)</source>
-        <translation>锁定桌面歌词（鼠标穿透）</translation>
     </message>
     <message>
         <source>Close Desktop Lyrics</source>
@@ -1512,22 +1432,6 @@
         <translation>确定</translation>
     </message>
     <message>
-        <source>Locate</source>
-        <translation>定位当前</translation>
-    </message>
-    <message>
-        <source>Jump to currently playing song</source>
-        <translation>跳转到当前播放歌曲的位置</translation>
-    </message>
-    <message>
-        <source>Locate #%1</source>
-        <translation>定位当前 #%1</translation>
-    </message>
-    <message>
-        <source>Categories</source>
-        <translation>自定义分类</translation>
-    </message>
-    <message>
         <source>Click the heart on any song to keep it here.</source>
         <translation>点任意一首歌的红心，就会收藏在这里。</translation>
     </message>
@@ -1591,24 +1495,8 @@
         <translation>上一首</translation>
     </message>
     <message>
-        <source>Pause</source>
-        <translation>暂停</translation>
-    </message>
-    <message>
-        <source>Play</source>
-        <translation>播放</translation>
-    </message>
-    <message>
         <source>Next</source>
         <translation>下一首</translation>
-    </message>
-    <message>
-        <source>Unlove</source>
-        <translation>取消喜欢</translation>
-    </message>
-    <message>
-        <source>Love</source>
-        <translation>喜欢</translation>
     </message>
     <message>
         <source>Unpin from top</source>
@@ -1964,30 +1852,6 @@
     <message>
         <source>Saved</source>
         <translation>已下载</translation>
-    </message>
-    <message>
-        <source>Open Folder</source>
-        <translation>打开文件夹</translation>
-    </message>
-    <message>
-        <source>Resolving download stream…</source>
-        <translation>正在解析下载链接…</translation>
-    </message>
-    <message>
-        <source>Downloading… %1%</source>
-        <translation>下载中… %1%</translation>
-    </message>
-    <message>
-        <source>Saved to %1</source>
-        <translation>已保存：%1</translation>
-    </message>
-    <message>
-        <source>Already downloaded: %1</source>
-        <translation>已下载：%1</translation>
-    </message>
-    <message>
-        <source>Embedding cover &amp; tags…</source>
-        <translation>正在写入封面与标签…</translation>
     </message>
     <message>
         <source>Lyrics Style</source>
@@ -2907,14 +2771,6 @@ Title - Artist
         <translation>返回</translation>
     </message>
     <message>
-        <source>Play Top Songs</source>
-        <translation>播放热门歌曲</translation>
-    </message>
-    <message>
-        <source>Top Songs (%1)</source>
-        <translation>热门歌曲（%1）</translation>
-    </message>
-    <message>
         <source>Loading artist discography…</source>
         <translation>正在加载艺人主页与作品…</translation>
     </message>
@@ -2925,10 +2781,6 @@ Title - Artist
     <message>
         <source>%1 songs</source>
         <translation>%1 首单曲</translation>
-    </message>
-    <message>
-        <source>%1 top songs</source>
-        <translation>%1 首热门歌曲</translation>
     </message>
     <message>
         <source>%1 albums</source>
@@ -2971,16 +2823,8 @@ Title - Artist
         <translation>定位当前 #%1</translation>
     </message>
     <message>
-        <source>Categories</source>
-        <translation>自定义分类</translation>
-    </message>
-    <message>
         <source>Radio</source>
         <translation>电台</translation>
-    </message>
-    <message>
-        <source>Online &amp; Cloud</source>
-        <translation>在线与云歌单</translation>
     </message>
     <message>
         <source>Network</source>
@@ -3173,10 +3017,6 @@ Title - Artist
     <message>
         <source>Search</source>
         <translation>搜索</translation>
-    </message>
-    <message>
-        <source>Search songs, artists, or albums online…</source>
-        <translation>在线搜索歌名、艺人或专辑…</translation>
     </message>
     <message>
         <source>Searching…</source>
@@ -4436,14 +4276,6 @@ Title - Artist
         <translation>使用 40 px 紧凑行高，在同屏内展示更多曲目。</translation>
     </message>
     <message>
-        <source>Minimize to system tray on close</source>
-        <translation>关闭窗口时最小化到系统托盘</translation>
-    </message>
-    <message>
-        <source>Keep music playing in the Windows notification area when closing the main window.</source>
-        <translation>关闭主窗口时退居 Windows 通知区域继续后台播放。</translation>
-    </message>
-    <message>
         <source>Global media hotkeys</source>
         <translation>系统全局媒体热键</translation>
     </message>
@@ -4788,22 +4620,6 @@ Title - Artist
         <translation>扩展</translation>
     </message>
     <message>
-        <source>Cover thumbnail cache</source>
-        <translation>封面缩略图缓存</translation>
-    </message>
-    <message>
-        <source>Removes cached disk thumbnails only; thumbnails regenerate automatically as you scroll.</source>
-        <translation>仅清理磁盘上的封面缩略图缓存，滚动浏览时会自动重新生成。</translation>
-    </message>
-    <message>
-        <source>Click Again to Clear</source>
-        <translation>再次点击确认清理</translation>
-    </message>
-    <message>
-        <source>Clear Cache</source>
-        <translation>清理缓存</translation>
-    </message>
-    <message>
         <source>Rebuild library index</source>
         <translation>重建曲库索引</translation>
     </message>
@@ -5085,10 +4901,6 @@ Title - Artist
     <message>
         <source>Toggle Now Playing &amp; Lyrics</source>
         <translation>切换正在播放与歌词</translation>
-    </message>
-    <message>
-        <source>Locate Currently Playing Song in Playlist</source>
-        <translation>在歌单中定位当前播放歌曲</translation>
     </message>
     <message>
         <source>Immersive Full Screen</source>
@@ -5721,10 +5533,6 @@ Title - Artist
         <translation>全部</translation>
     </message>
     <message>
-        <source>Music</source>
-        <translation>音乐目录</translation>
-    </message>
-    <message>
         <source>Lossless</source>
         <translation>无损</translation>
     </message>
@@ -6301,6 +6109,57 @@ Title - Artist
     </message>
 </context>
 <context>
+    <name>TrayMenuWindow</name>
+    <message>
+        <source>Opus</source>
+        <translation>Opus</translation>
+    </message>
+    <message>
+        <source>Ready to play</source>
+        <translation>等待播放</translation>
+    </message>
+    <message>
+        <source>Playing</source>
+        <translation>正在播放</translation>
+    </message>
+    <message>
+        <source>Previous</source>
+        <translation>上一首</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>下一首</translation>
+    </message>
+    <message>
+        <source>Toggle Mute</source>
+        <translation>静音切换</translation>
+    </message>
+    <message>
+        <source>Hide to Tray</source>
+        <translation>隐藏到系统托盘</translation>
+    </message>
+    <message>
+        <source>Show Opus</source>
+        <translation>显示 Opus 主窗口</translation>
+    </message>
+    <message>
+        <source>Desktop Lyrics</source>
+        <translation>桌面歌词</translation>
+    </message>
+    <message>
+        <source>Mini Player</source>
+        <translation>迷你播放器</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>偏好设置</translation>
+    </message>
+    <message>
+        <source>Quit Opus</source>
+        <translation>彻底退出 Opus</translation>
+    </message>
+</context>
+<context>
     <name>opus::app::TrayBinder</name>
     <message>
         <source>Show Opus</source>
@@ -6371,6 +6230,13 @@ Title - Artist
     <message>
         <source>Failed to move file to Recycle Bin (it may be open in another program).</source>
         <translation>移至回收站失败（文件可能正被其他程序占用）。</translation>
+    </message>
+</context>
+<context>
+    <name>opus::ui::LyricsModel</name>
+    <message>
+        <source>Lyrics are already in the target language or could not be translated.</source>
+        <translation>当前歌词已是目标语言，或未能获取到有效译文。</translation>
     </message>
 </context>
 <context>
@@ -6523,13 +6389,6 @@ Title - Artist
     </message>
 </context>
 <context>
-    <name>opus::ui::LyricsModel</name>
-    <message>
-        <source>Lyrics are already in the target language or could not be translated.</source>
-        <translation>当前歌词已是目标语言，或未能获取到有效译文。</translation>
-    </message>
-</context>
-<context>
     <name>opus::ui::PluginManager</name>
     <message>
         <source>No playable online tracks matched this query.</source>
@@ -6648,10 +6507,6 @@ Title - Artist
         <translation>当前已启用的插件不支持读取账号云端歌单。</translation>
     </message>
     <message>
-        <source>No cloud playlists found. Configure your account Cookie in Settings → Plugins first.</source>
-        <translation>未获取到云端歌单，请先在「设置 → 插件」中配置对应平台的账号 Cookie。</translation>
-    </message>
-    <message>
         <source>This plugin cannot load cloud playlist tracks.</source>
         <translation>该插件暂不支持展开歌单曲目列表。</translation>
     </message>
@@ -6720,19 +6575,23 @@ Title - Artist
         <translation>正在从缓存保存…</translation>
     </message>
     <message>
-        <source>Liking "%1"…</source>
+        <source>No cloud playlists found. Configure your streaming account credentials in Settings → Plugins first.</source>
+        <translation>未找到云端歌单，请先在「设置 → 插件」中配置音乐平台账号。</translation>
+    </message>
+    <message>
+        <source>Liking &quot;%1&quot;…</source>
         <translation>正在喜欢「%1」…</translation>
     </message>
     <message>
-        <source>Removing like for "%1"…</source>
+        <source>Removing like for &quot;%1&quot;…</source>
         <translation>正在取消喜欢「%1」…</translation>
     </message>
     <message>
-        <source>Liked "%1" on cloud account.</source>
+        <source>Liked &quot;%1&quot; on cloud account.</source>
         <translation>已在云端账号中喜欢「%1」。</translation>
     </message>
     <message>
-        <source>Removed like for "%1".</source>
+        <source>Removed like for &quot;%1&quot;.</source>
         <translation>已取消喜欢「%1」。</translation>
     </message>
     <message>
@@ -6740,15 +6599,15 @@ Title - Artist
         <translation>更新云端喜欢状态失败。</translation>
     </message>
     <message>
-        <source>Adding "%1" to "%2"…</source>
+        <source>Adding &quot;%1&quot; to &quot;%2&quot;…</source>
         <translation>正在将「%1」添加到「%2」…</translation>
     </message>
     <message>
-        <source>"%1" is already in "%2".</source>
+        <source>&quot;%1&quot; is already in &quot;%2&quot;.</source>
         <translation>「%1」已在「%2」中。</translation>
     </message>
     <message>
-        <source>Added "%1" to "%2".</source>
+        <source>Added &quot;%1&quot; to &quot;%2&quot;.</source>
         <translation>已将「%1」添加到「%2」。</translation>
     </message>
     <message>
@@ -6756,11 +6615,11 @@ Title - Artist
         <translation>添加到云端歌单失败。</translation>
     </message>
     <message>
-        <source>Removing "%1" from playlist…</source>
+        <source>Removing &quot;%1&quot; from playlist…</source>
         <translation>正在从歌单移除「%1」…</translation>
     </message>
     <message>
-        <source>Removed "%1" from cloud playlist.</source>
+        <source>Removed &quot;%1&quot; from cloud playlist.</source>
         <translation>已从云端歌单移除「%1」。</translation>
     </message>
     <message>
@@ -6849,57 +6708,6 @@ Title - Artist
     <message>
         <source>Failed to load podcast feed: %1</source>
         <translation>加载播客订阅源失败：%1</translation>
-    </message>
-</context>
-<context>
-    <name>TrayMenuWindow</name>
-    <message>
-        <source>Opus</source>
-        <translation>Opus</translation>
-    </message>
-    <message>
-        <source>Ready to play</source>
-        <translation>等待播放</translation>
-    </message>
-    <message>
-        <source>Playing</source>
-        <translation>正在播放</translation>
-    </message>
-    <message>
-        <source>Previous</source>
-        <translation>上一首</translation>
-    </message>
-    <message>
-        <source>Next</source>
-        <translation>下一首</translation>
-    </message>
-    <message>
-        <source>Toggle Mute</source>
-        <translation>静音切换</translation>
-    </message>
-    <message>
-        <source>Hide to Tray</source>
-        <translation>隐藏到系统托盘</translation>
-    </message>
-    <message>
-        <source>Show Opus</source>
-        <translation>显示 Opus 主窗口</translation>
-    </message>
-    <message>
-        <source>Desktop Lyrics</source>
-        <translation>桌面歌词</translation>
-    </message>
-    <message>
-        <source>Mini Player</source>
-        <translation>迷你播放器</translation>
-    </message>
-    <message>
-        <source>Settings</source>
-        <translation>偏好设置</translation>
-    </message>
-    <message>
-        <source>Quit Opus</source>
-        <translation>彻底退出 Opus</translation>
     </message>
 </context>
 <context>
