@@ -4,11 +4,11 @@
 
 [English](README.md) · 简体中文
 
-> 当前面向 Windows 10/11 持续迭代（C++20 + Qt 6.11 Quick + MSVC 2022，冷启动首帧 `< 500 ms`，**337 项 Debug & Release 自动化单元测试全绿**，`all_qmllint` 全仓 0 警告，英 / 简中 / 日三语 1,280+ 条 100% 翻译）。核心 64 位 Hi-Fi DSP 链路（含免费实时 5 阶 PCM→DSD64/128 DoP、20-bit HDCD 解码、64 位卷积、内置 AutoEQ + 按需同步 4,000+ 开源 OPRA 耳机库、PEQ 自动前级与自定义预设库、Mid/Side、超低频收敛、音箱时间对齐、ISO 226 动态等响度、静音跳过、电子管暖声、深夜压缩、离线 24-bit WAV 渲染等）、多变 BPM 节拍网格引擎（BeatGridEstimator v4.2 + SQLite v13 `beat_grid_cache` 持久化与一键批量 BPM 分析）、律动圆球与 3D 环绕歌词舞台、跨来源伴生谱面互相关精准偏移对齐（Timing / Kiai / 打击音 / 视频 / 故事版全同步）、双层权限门控插件系统（沙盒 JS + 纯 C ABI v1 原生只读音频容器插件）、支持未命中曲目手动关联的歌单导入弹窗，以及六大音游曲库（含 **osu! stable 与纯 C++ 只读 `osu! lazer` `client.realm`**）均已完整落地并验证。
+> 当前面向 Windows 10/11 持续迭代（C++20 + Qt 6.11 Quick + MSVC 2022，冷启动首帧在普通台式机上约 0.6–0.8 s（目标 `< 500 ms`），**376 项自动化单元测试全绿**，`all_qmllint` 全仓 0 警告，英 / 简中 / 日三语 1,630+ 条 100% 翻译）。核心 64 位 Hi-Fi DSP 链路（含免费实时 5 阶 PCM→DSD64/128 DoP、20-bit HDCD 解码、64 位卷积、内置 AutoEQ + 按需同步 4,000+ 开源 OPRA 耳机库、PEQ 自动前级与自定义预设库、Mid/Side、超低频收敛、音箱时间对齐、ISO 226 动态等响度、静音跳过、电子管暖声、深夜压缩、离线 24-bit WAV 渲染等）、多变 BPM 节拍网格引擎（BeatGridEstimator v4.2 + SQLite v13 `beat_grid_cache` 持久化与一键批量 BPM 分析）、律动圆球与 3D 环绕歌词舞台、跨来源伴生谱面互相关精准偏移对齐（Timing / Kiai / 打击音 / 视频 / 故事版全同步）、双层权限门控插件系统（沙盒 JS + 纯 C ABI v1 原生只读音频容器插件）、支持未命中曲目手动关联的歌单导入弹窗，以及六大音游曲库（含 **osu! stable 与纯 C++ 只读 `osu! lazer` `client.realm`**）均已完整落地并验证。
 
 ## 核心亮点
 
-- **原生极速，冷启动 `< 500 ms`**：纯 C++20 领域层 + Qt 6 Quick（QML），零 Electron / WebView 负担。内置 SQLite 3 WAL + FTS5 曲库引擎，原生支持中文拼音全拼/首字母与日语假名罗马音秒搜、**多曲库配置文件切换**、**结构化智能查询语法**（`bpm:170-210`、`rating:>=4`、`tag:chill` / `#chill`、`mapper:`、`source:`、`ext:flac`、`has:video/sb`、`is:dup`）、纯 C++ 解封装 128-bit **`audioHash` 内容指纹**、增量极速重扫（30×+ 提速）、实时目录监听与视口优先异步缩略图缓存。
+- **原生极速，冷启动首帧不到一秒**：纯 C++20 领域层 + Qt 6 Quick（QML），零 Electron / WebView 负担。内置 SQLite 3 WAL + FTS5 曲库引擎，原生支持中文拼音全拼/首字母与日语假名罗马音秒搜、**多曲库配置文件切换**、**结构化智能查询语法**（`bpm:170-210`、`rating:>=4`、`tag:chill` / `#chill`、`mapper:`、`source:`、`ext:flac`、`has:video/sb`、`is:dup`）、纯 C++ 解封装 128-bit **`audioHash` 内容指纹**、增量极速重扫（30×+ 提速）、实时目录监听与视口优先异步缩略图缓存。
 - **不打折扣的 64 位 Hi-Fi 音频与 DSP 管线**：
   - WASAPI 共享/独占模式、无锁 Seqlock **`PlaybackClock` 与 QPC 亚毫秒级高精度时钟外推**、运行时音频设备枚举与热插拔自动重连（`IMMNotificationClient`）、4 档缓冲延迟（20–160 ms）、**跨采样率无缝切歌**，以及 **Smart 智能节拍对齐交叉淡入淡出**（自动识别 1×/2×/0.5× 兼容 BPM 匹配 8 拍 / 4 拍过渡，同专辑连播保持 0 s 位完美无缝）。
   - **免费实时 64 位 5 阶 PCM → DSD64 / DSD128 DoP 调制器**（`soxr VHQ` + 3 级半带 FIR + 双陷波 Σ-Δ 调制，WASAPI 独占位精确输出）、**DSD（`.dsf` / `.dff`）识别与 64 位浮点 DXD PCM 解码**（`DSD64`–`DSD512`）、**20-bit HDCD 自动检测与实时扩展解码**（非 HDCD CD 保持逐位无损），以及无损整轨 **CUE 分轨**（外置 `.cue`、内嵌 `CUESHEET` 与 FLAC/MKA/M4B 章节）。
@@ -40,7 +40,7 @@
 
 ## 多语言
 
-内置 100% 完整的 **English**、**简体中文** 与 **日本語** 界面翻译（1,280+ 条目，0 未完成，位于 [`i18n/`](i18n/)），默认跟随系统语言。
+内置 100% 完整的 **English**、**简体中文** 与 **日本語** 界面翻译（1,630+ 条目，0 未完成，位于 [`i18n/`](i18n/)），默认跟随系统语言。
 
 ## 工程文档
 

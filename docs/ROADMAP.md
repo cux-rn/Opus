@@ -41,7 +41,7 @@
 - [x] 音频引擎：播放队列、无缝播放、微淡入淡出、WASAPI 共享 / 独占、变速（两种模式）、无锁 Seqlock `PlaybackClock` + QPC 亚毫秒外推
 - [x] 曲库：`library.db`（WAL + FTS5 + `audio_hash_cache`）/ `user.db`（schema v13：评分/标签/书签/自定义 PEQ 预设/网络来源/播客/电台/听歌日志）、普通文件夹来源、FFmpeg 标签与只读文件名推断、显式备份无损写回（`TagWriter`）、增量扫描、128-bit 解封装 `audioHash`、只读重复曲目音质对比器
 - [x] 播放模式：顺序、随机、单曲循环、列表循环；Auto-Mix 谐波 BPM 智能 DJ 串烧；冷门/未听曲目探索随机串烧（`Discovery Shuffle`）；A-B 渐进提速练习模式；播放队列页（"接下来播放"面板，支持剩余总时长统计、点击跳转、悬停移除、插入下一首/追加队尾、上下调序、一键打乱待播/按 BPM 重排/去重、一键保存队列为歌单）
-- [x] 来源：osu! stable、Malody、StepMania / Etterna / ITGmania、Quaver、太鼓（`.tja`）、Geometry Dash（osu! lazer 待后续 Realm 方案）
+- [x] 来源：osu! stable、Malody、StepMania / Etterna / ITGmania、Quaver、太鼓（`.tja`）、Geometry Dash、osu! lazer（只读 `client.realm`，`OsuLazerScanner`）
 - [x] 分组：阶段 0–2（谱面集内的倍速包折叠、谱包识别、剪辑版区分；Malody 混装目录与键数/段位前缀精准保护）
 - [x] 搜索：SQLite FTS5 + 4,020 字中文拼音 + 日语假名罗马音 + 结构化 `SmartQuery` DSL（含 `no:`/`missing:`、`plays:`、`is:unheard`、`has:art` 等）
 - [x] 喜欢、单曲评分、专辑/艺人喜欢、歌单（`.m3u8` 导入导出、一键无损优先去重、按 BPM 永久排序）、智能视图、收听历史 RFC 4180 CSV 档案导出、osu! 收藏夹只读镜像与一键复制（持久化在 `user.db`）
