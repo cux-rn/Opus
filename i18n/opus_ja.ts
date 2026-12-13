@@ -2086,6 +2086,42 @@
         <translation>×2 倍速</translation>
     </message>
     <message>
+        <source>+ Kiai</source>
+        <translation>+ Kiai</translation>
+    </message>
+    <message>
+        <source>End Kiai %1</source>
+        <translation>Kiai 終了 %1</translation>
+    </message>
+    <message>
+        <source>Kiai Sections</source>
+        <translation>Kiai セクション</translation>
+    </message>
+    <message>
+        <source>Beatmap</source>
+        <translation>譜面</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <translation>なし</translation>
+    </message>
+    <message>
+        <source>Mark Kiai Start</source>
+        <translation>Kiai 開始をマーク</translation>
+    </message>
+    <message>
+        <source>Mark End (%1)</source>
+        <translation>終了位置 (%1)</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>From A-B</source>
+        <translation>A-B から</translation>
+    </message>
+    <message>
         <source>Spectrum Bars</source>
         <translation>スペクトラム本数</translation>
     </message>

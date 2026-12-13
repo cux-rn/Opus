@@ -3121,6 +3121,7 @@ void PluginManager::playOnlineTrackInternal(const QVariantMap& track, PlaybackCo
                 (void)m_userLibrary->recordOnlinePlay(m_activeOnlineTrack);
             }
             pb->setOnlineQueueActive(!m_onlineQueue.isEmpty());
+            pb->setCanonicalOnlineTrackKey(UserLibrary::makeOnlineTrackKey(m_activeOnlineTrack));
             const QString platformLabel =
                 isTrial
                     ? (sourcePlatform.isEmpty() ? tr("Preview")

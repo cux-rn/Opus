@@ -165,11 +165,15 @@ class PlaybackController : public QObject {
     Q_PROPERTY(double meterCrestDb READ meterCrestDb NOTIFY meterChanged)
     /// OKLab vivid accent color extracted asynchronously from the current track's cover art.
     Q_PROPERTY(QColor coverAccent READ coverAccent NOTIFY coverAccentChanged)
-    /// True while playing inside an osu! [TimingPoints] Kiai Time chorus section.
+    /// True while playing inside an active Kiai Time climax section (custom, beatmap, or auto-detected).
     Q_PROPERTY(bool kiaiActive READ kiaiActive NOTIFY kiaiChanged)
     Q_PROPERTY(bool hasKiai READ hasKiai NOTIFY kiaiChanged)
-    /// Merged osu! Kiai Time intervals as maps `{ start, end }` in seconds (empty for non-osu tracks).
+    /// Merged active Kiai Time intervals as maps `{ start, end }` in seconds.
     Q_PROPERTY(QVariantList kiaiIntervals READ kiaiIntervals NOTIFY kiaiChanged)
+    /// Origin of active Kiai intervals: "custom", "beatmap", "auto", or "" when none.
+    Q_PROPERTY(QString kiaiSource READ kiaiSource NOTIFY kiaiChanged)
+    /// Start timestamp (seconds) while user is actively marking a custom Kiai section, or -1 when idle.
+    Q_PROPERTY(double kiaiMarkStart READ kiaiMarkStart NOTIFY kiaiChanged)
     /// Beat timing control points as maps `{ timeMs, beatLengthMs, meter }` (exact osu! [TimingPoints]
     /// for chart tracks, or auto-estimated beat grid for local audio files).
     Q_PROPERTY(QVariantList beatTimingPoints READ beatTimingPoints NOTIFY beatTimingPointsChanged)
@@ -455,6 +459,11 @@ public:
     [[nodiscard]] bool kiaiActive() const { return m_kiaiActive; }
     [[nodiscard]] bool hasKiai() const { return !m_kiaiIntervals.empty(); }
     [[nodiscard]] QVariantList kiaiIntervals() const;
+    [[nodiscard]] QString kiaiSource() const { return m_kiaiSource; }
+    [[nodiscard]] double kiaiMarkStart() const { return m_kiaiMarkStart; }
+    /// Associates a stable `online://<pluginId>/<trackId>` key with the active online stream so
+    /// per-track custom Kiai intervals persist reliably across sessions.
+    void setCanonicalOnlineTrackKey(const QString& key);
     /// Attaches the LibraryModel singleton for read-only cross-source rhythm-game companion enrichment.
     void setCompanionLibrary(LibraryModel* library);
     [[nodiscard]] QVariantList beatTimingPoints() const { return m_beatTimingPoints; }
@@ -667,11 +676,26 @@ public:
     Q_INVOKABLE void clearLoop();
     /// Jumps straight to the next osu! Kiai climax or loudest chorus drop (40% fallback). Returns target sec.
     Q_INVOKABLE double jumpToChorusPreview();
+    /// Live 2-tap Kiai marking: first call pins start at current position, second commits [start, end].
+    Q_INVOKABLE void toggleMarkKiai();
+    /// Cancels an in-progress Kiai start pin without modifying saved sections.
+    Q_INVOKABLE void cancelMarkKiai();
+    /// Adds a custom Kiai interval `[startSec, endSec]` for the active track and persists it.
+    Q_INVOKABLE void addCustomKiaiInterval(double startSec, double endSec);
+    /// Removes the custom Kiai interval starting near `startSec` for the active track.
+    Q_INVOKABLE void removeCustomKiaiInterval(double startSec);
+    /// Clears all custom Kiai intervals for the active track, falling back to beatmap / auto Kiai.
+    Q_INVOKABLE void clearCustomKiaiIntervals();
+    /// Promotes the active A-B loop range `[loopA, loopB]` to a saved custom Kiai section.
+    Q_INVOKABLE void addLoopAsKiai();
     /// Pure deterministic helper for chorus/Kiai drop selection (unit-tested).
     [[nodiscard]] static double
     pickChorusPreviewSeconds(double duration, double currentPos,
                              const std::vector<std::pair<double, double>>& kiaiIntervals,
                              const std::vector<double>& waveform);
+    /// Pure deterministic auto-Kiai climax detector for normal local/online tracks from 96-bar waveform.
+    [[nodiscard]] static std::vector<std::pair<double, double>>
+    detectAutoKiaiIntervals(double duration, const std::vector<double>& waveform);
     Q_INVOKABLE void setEqBandGain(int index, double gainDb);
     Q_INVOKABLE void setEqBandParams(int index, const QString& type, double frequencyHz, double q,
                                      double gainDb);
@@ -744,6 +768,8 @@ private:
     void restoreAbxAudioState();
     void updateCoverAccentAsync();
     void updateKiaiIntervalsAsync(bool emitCompanionTrackChanged = true);
+    void rebuildEffectiveKiaiIntervals();
+    [[nodiscard]] QString kiaiStorageKey() const;
     void updateTrackWaveformAsync();
     std::shared_ptr<std::atomic_bool> resetStreamOpenCancel();
     [[nodiscard]] const Track* current() const;
@@ -822,6 +848,10 @@ private:
     QPointer<QNetworkReply> m_accentReply;
     QHash<QString, QColor> m_remoteAccentCache;
     std::vector<std::pair<double, double>> m_kiaiIntervals;
+    std::vector<std::pair<double, double>> m_chartKiaiIntervals;
+    QString m_kiaiSource;
+    double m_kiaiMarkStart = -1.0;
+    QString m_canonicalOnlineTrackKey;
     bool m_kiaiActive = false;
     std::uint64_t m_kiaiGeneration = 0;
     QVariantList m_beatTimingPoints;

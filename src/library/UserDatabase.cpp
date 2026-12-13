@@ -234,6 +234,13 @@ CREATE TABLE IF NOT EXISTS track_bookmarks (
     PRIMARY KEY (track_key, position_sec)
 );
 
+CREATE TABLE IF NOT EXISTS track_kiai (
+    track_key TEXT NOT NULL,
+    start_sec REAL NOT NULL,
+    end_sec REAL NOT NULL,
+    PRIMARY KEY (track_key, start_sec)
+);
+
 CREATE TABLE IF NOT EXISTS eq_presets (
     name TEXT PRIMARY KEY,
     apo_text TEXT NOT NULL,
@@ -307,6 +314,7 @@ SELECT (SELECT COUNT(*) FROM loved)
      + (SELECT COUNT(*) FROM network_sources)
      + (SELECT COUNT(*) FROM track_tags)
      + (SELECT COUNT(*) FROM track_bookmarks)
+     + (SELECT COUNT(*) FROM track_kiai)
      + (SELECT COUNT(*) FROM eq_presets)
      + (SELECT COUNT(*) FROM track_custom_artwork)
      + (SELECT COUNT(*) FROM artist_info_cache)
@@ -609,6 +617,24 @@ Result<UserSnapshot> UserDatabase::load() const {
     }
 
     {
+        Stmt kiaiStmt;
+        if (sqlite3_prepare_v2(
+                m_db,
+                "SELECT track_key, start_sec, end_sec FROM track_kiai ORDER BY track_key ASC, start_sec ASC;",
+                -1, &kiaiStmt.ptr, nullptr) != SQLITE_OK) {
+            return tl::unexpected(sqliteError(m_db, "prepare load track_kiai"));
+        }
+        while (sqlite3_step(kiaiStmt.ptr) == SQLITE_ROW) {
+            const std::string key = colText(kiaiStmt.ptr, 0);
+            const double startSec = sqlite3_column_double(kiaiStmt.ptr, 1);
+            const double endSec = sqlite3_column_double(kiaiStmt.ptr, 2);
+            if (!key.empty() && startSec >= 0.0 && endSec > startSec) {
+                out.trackKiai[key].push_back({startSec, endSec});
+            }
+        }
+    }
+
+    {
         Stmt eqStmt;
         if (sqlite3_prepare_v2(m_db, "SELECT name, apo_text FROM eq_presets ORDER BY position ASC, name ASC;",
                                -1, &eqStmt.ptr, nullptr) != SQLITE_OK) {
@@ -710,7 +736,7 @@ Result<void> UserDatabase::save(const UserSnapshot& s) {
                                "DELETE FROM track_meta_overrides; DELETE FROM play_events; "
                                "DELETE FROM radio_stations; DELETE FROM podcast_feeds; "
                                "DELETE FROM network_sources; DELETE FROM track_tags; "
-                               "DELETE FROM track_bookmarks; DELETE FROM eq_presets; "
+                               "DELETE FROM track_bookmarks; DELETE FROM track_kiai; DELETE FROM eq_presets; "
                                "DELETE FROM track_custom_artwork; DELETE FROM artist_info_cache; "
                                "DELETE FROM online_tracks;");
         !r) {
@@ -1174,6 +1200,37 @@ Result<void> UserDatabase::save(const UserSnapshot& s) {
                 bindText(bmStmt.ptr, 3, bm.label);
                 if (sqlite3_step(bmStmt.ptr) != SQLITE_DONE) {
                     const auto err = sqliteError(m_db, "insert track_bookmarks");
+                    rollback();
+                    return tl::unexpected(err);
+                }
+            }
+        }
+    }
+
+    {
+        Stmt kiaiStmt;
+        if (sqlite3_prepare_v2(
+                m_db, "INSERT OR REPLACE INTO track_kiai(track_key, start_sec, end_sec) VALUES(?1, ?2, ?3);",
+                -1, &kiaiStmt.ptr, nullptr) != SQLITE_OK) {
+            const auto err = sqliteError(m_db, "prepare insert track_kiai");
+            rollback();
+            return tl::unexpected(err);
+        }
+        for (const auto& [key, ivs] : s.trackKiai) {
+            if (key.empty()) {
+                continue;
+            }
+            for (const auto& iv : ivs) {
+                if (iv.startSec < 0.0 || iv.endSec <= iv.startSec) {
+                    continue;
+                }
+                sqlite3_reset(kiaiStmt.ptr);
+                sqlite3_clear_bindings(kiaiStmt.ptr);
+                bindText(kiaiStmt.ptr, 1, key);
+                sqlite3_bind_double(kiaiStmt.ptr, 2, iv.startSec);
+                sqlite3_bind_double(kiaiStmt.ptr, 3, iv.endSec);
+                if (sqlite3_step(kiaiStmt.ptr) != SQLITE_DONE) {
+                    const auto err = sqliteError(m_db, "insert track_kiai");
                     rollback();
                     return tl::unexpected(err);
                 }

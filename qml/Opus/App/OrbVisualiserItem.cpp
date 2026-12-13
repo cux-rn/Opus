@@ -641,10 +641,10 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     const float burst = std::clamp(m_beatBurst, 0.0f, 1.25f);
     const float kiaiMix = m_kiaiMix;
     const float kiaiIgn = m_kiaiIgnition;
-    // Warm Kiai champagne-gold tint blended gently into aura/arcs/echo ring during Kiai Time
-    const float kiaiGoldR = 1.0f * 0.72f + tipR * 0.28f;
-    const float kiaiGoldG = 0.88f * 0.72f + tipG * 0.28f;
-    const float kiaiGoldB = 0.60f * 0.72f + tipB * 0.28f;
+    // Cover-faithful harmonic highlight for Kiai aura & echo shockwave (zero foreign yellow tint)
+    const float kiaiHaloR = prismR * 0.45f + tipR * 0.55f;
+    const float kiaiHaloG = prismG * 0.45f + tipG * 0.55f;
+    const float kiaiHaloB = prismB * 0.45f + tipB * 0.55f;
     int vIdx = 0;
 
     // -------------------------------------------------------------------------
@@ -652,13 +652,13 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     // -------------------------------------------------------------------------
     {
         const float auraPeak = (m_stageMode ? 0.34f : 0.27f) *
-                               (0.42f + burst * 0.72f + glow * 0.45f + rms * 0.25f + kiaiMix * 0.44f +
-                                kiaiIgn * 0.55f);
+                               (0.42f + burst * 0.72f + glow * 0.45f + rms * 0.25f + kiaiMix * 0.36f +
+                                kiaiIgn * 0.42f);
         const float auraSpread =
-            innerR * (m_stageMode ? 0.65f : 0.44f) * (1.0f + burst * 0.18f + kiaiMix * 0.18f + kiaiIgn * 0.22f);
-        const float auraR = primaryR * (1.0f - kiaiMix * 0.22f) + kiaiGoldR * (kiaiMix * 0.22f);
-        const float auraG = primaryG * (1.0f - kiaiMix * 0.22f) + kiaiGoldG * (kiaiMix * 0.22f);
-        const float auraB = primaryB * (1.0f - kiaiMix * 0.22f) + kiaiGoldB * (kiaiMix * 0.22f);
+            innerR * (m_stageMode ? 0.65f : 0.44f) * (1.0f + burst * 0.18f + kiaiMix * 0.15f + kiaiIgn * 0.18f);
+        const float auraR = primaryR * (1.0f - kiaiMix * 0.24f) + kiaiHaloR * (kiaiMix * 0.24f);
+        const float auraG = primaryG * (1.0f - kiaiMix * 0.24f) + kiaiHaloG * (kiaiMix * 0.24f);
+        const float auraB = primaryB * (1.0f - kiaiMix * 0.24f) + kiaiHaloB * (kiaiMix * 0.24f);
         const float rStart = innerR * 0.96f;
 
         std::array<float, kAuraRings + 1> ringR{};
@@ -875,7 +875,7 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
             setAdditive(verts[vIdx++], cx + c0 * rOut, cy + s0 * rOut, tipR, tipG, tipB, 0.0f);
         }
 
-        // Twin golden-white Kiai harmonic echo ring trailing crisply behind the main shockwave
+        // Twin cover-harmonic Kiai echo ring trailing crisply behind the main shockwave
         if (drawKiaiEchoRipple) {
             const float u2 = std::clamp((u - 0.08f) / 0.92f, 0.0f, 1.0f);
             const float eq2 = 1.0f - std::pow(1.0f - u2, 3.2f);
@@ -885,7 +885,7 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
             const float rOut2 = rCrest2 + bandHW2 * 0.85f;
             const float kiaiGate = std::min(1.0f, kiaiMix + kiaiIgn * 0.85f);
             const float crestI2 =
-                (u > 0.08f) ? (static_cast<float>(m_rippleIntensity) * std::pow(1.0f - eq2, 1.30f) * 0.48f * kiaiGate)
+                (u > 0.08f) ? (static_cast<float>(m_rippleIntensity) * std::pow(1.0f - eq2, 1.30f) * 0.42f * kiaiGate)
                             : 0.0f;
             for (int s = 0; s < kRippleSegments; ++s) {
                 const float a0 = static_cast<float>(s) * rStep;
@@ -895,27 +895,27 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
                 const float c1 = std::cos(a1);
                 const float s1 = std::sin(a1);
 
-                setAdditive(verts[vIdx++], cx + c0 * rIn2, cy + s0 * rIn2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
-                setAdditive(verts[vIdx++], cx + c1 * rIn2, cy + s1 * rIn2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
-                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                setAdditive(verts[vIdx++], cx + c0 * rIn2, cy + s0 * rIn2, kiaiHaloR, kiaiHaloG, kiaiHaloB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c1 * rIn2, cy + s1 * rIn2, kiaiHaloR, kiaiHaloG, kiaiHaloB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiHaloR, kiaiHaloG, kiaiHaloB,
                             crestI2);
 
-                setAdditive(verts[vIdx++], cx + c1 * rIn2, cy + s1 * rIn2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
-                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                setAdditive(verts[vIdx++], cx + c1 * rIn2, cy + s1 * rIn2, kiaiHaloR, kiaiHaloG, kiaiHaloB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiHaloR, kiaiHaloG, kiaiHaloB,
                             crestI2);
-                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiHaloR, kiaiHaloG, kiaiHaloB,
                             crestI2);
 
-                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiHaloR, kiaiHaloG, kiaiHaloB,
                             crestI2);
-                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiHaloR, kiaiHaloG, kiaiHaloB,
                             crestI2);
-                setAdditive(verts[vIdx++], cx + c0 * rOut2, cy + s0 * rOut2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c0 * rOut2, cy + s0 * rOut2, kiaiHaloR, kiaiHaloG, kiaiHaloB, 0.0f);
 
-                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiHaloR, kiaiHaloG, kiaiHaloB,
                             crestI2);
-                setAdditive(verts[vIdx++], cx + c1 * rOut2, cy + s1 * rOut2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
-                setAdditive(verts[vIdx++], cx + c0 * rOut2, cy + s0 * rOut2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c1 * rOut2, cy + s1 * rOut2, kiaiHaloR, kiaiHaloG, kiaiHaloB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c0 * rOut2, cy + s0 * rOut2, kiaiHaloR, kiaiHaloG, kiaiHaloB, 0.0f);
             }
         }
     }

@@ -545,18 +545,18 @@ Item {
                 visible: opacity > 0.004
             }
 
-            // Crisp osu!-signature luminous outer rim ring (warms to champagne-white glow in Kiai)
+            // Crisp osu!-signature luminous white outer rim ring
             Rectangle {
                 anchors.fill: parent
                 radius: width / 2
                 antialiasing: true
                 color: "transparent"
-                border.width: (orb.stageMode ? 3.0 : 2.5) + (orb.kiaiBoost ? 0.8 : 0.0)
+                border.width: (orb.stageMode ? 3.0 : 2.5) + (orb.kiaiBoost ? 0.5 : 0.0)
                 border.color: Qt.rgba(
                     1.0,
-                    orb.kiaiBoost ? 0.96 : 1.0,
-                    orb.kiaiBoost ? 0.86 : 1.0,
-                    Math.min(0.96, (orb.stageMode ? 0.68 : 0.56) + orb.flashAlpha * 0.85 + orb.beatGlow * 0.24 + (orb.kiaiBoost ? 0.18 : 0.0)))
+                    1.0,
+                    1.0,
+                    Math.min(0.95, (orb.stageMode ? 0.68 : 0.56) + orb.flashAlpha * 0.85 + orb.beatGlow * 0.22 + (orb.kiaiBoost ? 0.16 : 0.0)))
             }
 
             // Click impact ring (OsuLogo.Impact())

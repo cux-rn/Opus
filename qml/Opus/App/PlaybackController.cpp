@@ -4059,6 +4059,7 @@ void PlaybackController::playOnlineTrack(const QString& url, const QString& titl
     m_onlineMvTrackPath.clear();
     m_onlineMvPath.clear();
     if (!isPluginManaged) {
+        m_canonicalOnlineTrackKey.clear();
         emit externalPlaybackStarted(false);
     }
     const QString displayTitle = title.trimmed().isEmpty() ? cleanedUrl : title.trimmed();
@@ -5309,6 +5310,284 @@ QVariantList PlaybackController::kiaiIntervals() const {
     return out;
 }
 
+void PlaybackController::setCanonicalOnlineTrackKey(const QString& key) {
+    m_canonicalOnlineTrackKey = key.trimmed();
+}
+
+QString PlaybackController::kiaiStorageKey() const {
+    const Track* cur = current();
+    const QString path = cur != nullptr ? cur->path : currentPath();
+    if (!m_canonicalOnlineTrackKey.isEmpty() &&
+        (audio::Decoder::isStreamUrl(path.toStdString()) || m_isOnlineStreamCached ||
+         path.startsWith(QLatin1String("online://"), Qt::CaseInsensitive))) {
+        return m_canonicalOnlineTrackKey;
+    }
+    return path;
+}
+
+std::vector<std::pair<double, double>>
+PlaybackController::detectAutoKiaiIntervals(double duration, const std::vector<double>& waveform) {
+    std::vector<std::pair<double, double>> out;
+    if (!(duration >= 35.0) || waveform.size() < 24) {
+        return out;
+    }
+    const std::size_t n = waveform.size();
+    const double secPerBar = duration / static_cast<double>(n);
+
+    // 1. 5-tap smooth Gaussian filter to suppress single-bar transients & isolate sustained sections.
+    std::vector<double> smooth(n, 0.0);
+    constexpr double kW[5] = {0.10, 0.20, 0.40, 0.20, 0.10};
+    for (std::size_t i = 0; i < n; ++i) {
+        double acc = 0.0;
+        double wSum = 0.0;
+        for (int k = -2; k <= 2; ++k) {
+            const int idx = static_cast<int>(i) + k;
+            if (idx >= 0 && idx < static_cast<int>(n)) {
+                const double v = std::clamp(waveform[static_cast<std::size_t>(idx)], 0.0, 1.0);
+                acc += v * kW[k + 2];
+                wSum += kW[k + 2];
+            }
+        }
+        smooth[i] = wSum > 0.0 ? (acc / wSum) : 0.0;
+    }
+
+    // 2. Collect audible bars to measure true dynamic contrast (reject flat ambient / silent tracks).
+    std::vector<double> audible;
+    audible.reserve(n);
+    for (double v : smooth) {
+        if (v >= 0.05) {
+            audible.push_back(v);
+        }
+    }
+    if (audible.size() < n / 3) {
+        return out;
+    }
+    std::sort(audible.begin(), audible.end());
+    auto pct = [&audible](double p) -> double {
+        const std::size_t idx =
+            std::min(audible.size() - 1, static_cast<std::size_t>(std::floor(p * static_cast<double>(audible.size() - 1))));
+        return audible[idx];
+    };
+    const double p25 = pct(0.25);
+    const double p50 = pct(0.50);
+    const double p95 = pct(0.95);
+    const double contrast = p95 - p25;
+    if (p95 < 0.45 || contrast < 0.07) {
+        return out;
+    }
+
+    // 3. Extract sustained climax intervals using hysteresis, skipping intro (<10%) and outro (>95%).
+    const std::size_t scanStart = std::max<std::size_t>(1, n / 10);
+    const std::size_t scanEnd = std::min<std::size_t>(n, (n * 95) / 100);
+    auto extractAt = [&](double enterThresh) {
+        const double exitThresh = std::max(0.25, enterThresh - std::max(0.04, contrast * 0.24));
+        std::vector<std::pair<double, double>> segs;
+        bool inside = false;
+        std::size_t segStart = 0;
+        for (std::size_t i = scanStart; i < scanEnd; ++i) {
+            if (!inside && smooth[i] >= enterThresh) {
+                inside = true;
+                segStart = i;
+            } else if (inside && smooth[i] < exitThresh) {
+                segs.emplace_back(static_cast<double>(segStart) * secPerBar, static_cast<double>(i) * secPerBar);
+                inside = false;
+            }
+        }
+        if (inside) {
+            segs.emplace_back(static_cast<double>(segStart) * secPerBar, static_cast<double>(scanEnd) * secPerBar);
+        }
+        // Bridge brief dips (< 4.0 s) inside the same chorus
+        std::vector<std::pair<double, double>> merged;
+        for (const auto& iv : segs) {
+            if (!merged.empty() && iv.first - merged.back().second < 4.0) {
+                merged.back().second = iv.second;
+            } else {
+                merged.push_back(iv);
+            }
+        }
+        // Keep genuine chorus-length climaxes (>= 7.0 s)
+        std::erase_if(merged, [](const auto& iv) { return (iv.second - iv.first) < 7.0; });
+        return merged;
+    };
+
+    double enterThresh = std::clamp(p50 + 0.42 * (p95 - p50), 0.54, 0.90);
+    auto candidates = extractAt(enterThresh);
+    // If heavily brickwalled pop causes >44% of the song to light up, tighten threshold until true drops emerge
+    for (int iter = 0; iter < 5 && !candidates.empty(); ++iter) {
+        double totalDur = 0.0;
+        for (const auto& iv : candidates) {
+            totalDur += (iv.second - iv.first);
+        }
+        if (totalDur <= duration * 0.44) {
+            break;
+        }
+        enterThresh = std::min(0.95, enterThresh + 0.045);
+        auto tighter = extractAt(enterThresh);
+        if (tighter.empty()) {
+            break;
+        }
+        candidates = std::move(tighter);
+    }
+
+    // Score and cap to the top 3 highest-energy choruses (in chronological order)
+    if (candidates.size() > 3) {
+        struct Scored {
+            std::pair<double, double> iv;
+            double score = 0.0;
+        };
+        std::vector<Scored> scored;
+        scored.reserve(candidates.size());
+        for (const auto& iv : candidates) {
+            const std::size_t b0 = std::min(n - 1, static_cast<std::size_t>(iv.first / secPerBar));
+            const std::size_t b1 = std::min(n, std::max(b0 + 1, static_cast<std::size_t>(iv.second / secPerBar)));
+            double sum = 0.0;
+            for (std::size_t i = b0; i < b1; ++i) {
+                sum += smooth[i];
+            }
+            const double avg = sum / static_cast<double>(b1 - b0);
+            scored.push_back({iv, avg * std::sqrt(iv.second - iv.first)});
+        }
+        std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score > b.score; });
+        scored.resize(3);
+        candidates.clear();
+        for (const auto& s : scored) {
+            candidates.push_back(s.iv);
+        }
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+
+    // Round cleanly to 0.1 s for crisp UI display
+    for (auto& iv : candidates) {
+        iv.first = std::round(std::clamp(iv.first, 0.0, duration) * 10.0) / 10.0;
+        iv.second = std::round(std::clamp(iv.second, iv.first, duration) * 10.0) / 10.0;
+        if (iv.second - iv.first >= 5.0) {
+            out.push_back(iv);
+        }
+    }
+    return out;
+}
+
+void PlaybackController::rebuildEffectiveKiaiIntervals() {
+    std::vector<std::pair<double, double>> nextIntervals;
+    QString nextSource;
+
+    const QString storageKey = kiaiStorageKey();
+    if (!storageKey.isEmpty()) {
+        auto custom = UserLibrary::trackKiaiIntervals(storageKey);
+        if (!custom.empty()) {
+            nextIntervals = std::move(custom);
+            nextSource = QStringLiteral("custom");
+        }
+    }
+    if (nextIntervals.empty() && !m_chartKiaiIntervals.empty()) {
+        nextIntervals = m_chartKiaiIntervals;
+        nextSource = QStringLiteral("beatmap");
+    }
+    if (nextIntervals.empty() && !m_trackWaveform.isEmpty() && duration() >= 35.0) {
+        std::vector<double> wf;
+        wf.reserve(static_cast<std::size_t>(m_trackWaveform.size()));
+        for (const QVariant& v : m_trackWaveform) {
+            wf.push_back(v.toDouble());
+        }
+        auto autoIvs = detectAutoKiaiIntervals(duration(), wf);
+        if (!autoIvs.empty()) {
+            nextIntervals = std::move(autoIvs);
+            nextSource = QStringLiteral("auto");
+        }
+    }
+
+    const double pos = position();
+    bool nextActive = false;
+    if (m_state.playing && !nextIntervals.empty()) {
+        auto it = std::upper_bound(nextIntervals.begin(), nextIntervals.end(), pos,
+                                   [](double p, const std::pair<double, double>& iv) { return p < iv.first; });
+        if (it != nextIntervals.begin()) {
+            --it;
+            nextActive = (pos >= it->first && pos < it->second);
+        }
+    }
+
+    const bool changed = (nextIntervals != m_kiaiIntervals) || (nextSource != m_kiaiSource) ||
+                         (nextActive != m_kiaiActive);
+    m_kiaiIntervals = std::move(nextIntervals);
+    m_kiaiSource = std::move(nextSource);
+    m_kiaiActive = nextActive;
+    if (changed) {
+        emit kiaiChanged();
+    }
+}
+
+void PlaybackController::toggleMarkKiai() {
+    if (!hasTrack() || !(duration() > 0.0)) {
+        return;
+    }
+    const double pos = std::round(std::clamp(extrapolatedPosition(), 0.0, duration()) * 10.0) / 10.0;
+    if (m_kiaiMarkStart < 0.0) {
+        m_kiaiMarkStart = pos;
+        emit kiaiChanged();
+        return;
+    }
+    const double startSec = std::min(m_kiaiMarkStart, pos);
+    const double endSec = std::max(m_kiaiMarkStart, pos);
+    m_kiaiMarkStart = -1.0;
+    if (endSec - startSec >= 1.5) {
+        const QString key = kiaiStorageKey();
+        if (!key.isEmpty()) {
+            UserLibrary::addTrackKiaiInterval(key, startSec, endSec);
+        }
+        rebuildEffectiveKiaiIntervals();
+    }
+    emit kiaiChanged();
+}
+
+void PlaybackController::cancelMarkKiai() {
+    if (m_kiaiMarkStart < 0.0) {
+        return;
+    }
+    m_kiaiMarkStart = -1.0;
+    emit kiaiChanged();
+}
+
+void PlaybackController::addCustomKiaiInterval(double startSec, double endSec) {
+    if (!hasTrack()) {
+        return;
+    }
+    const QString key = kiaiStorageKey();
+    if (key.isEmpty()) {
+        return;
+    }
+    UserLibrary::addTrackKiaiInterval(key, startSec, endSec);
+    m_kiaiMarkStart = -1.0;
+    rebuildEffectiveKiaiIntervals();
+}
+
+void PlaybackController::removeCustomKiaiInterval(double startSec) {
+    const QString key = kiaiStorageKey();
+    if (key.isEmpty()) {
+        return;
+    }
+    UserLibrary::removeTrackKiaiInterval(key, startSec);
+    rebuildEffectiveKiaiIntervals();
+}
+
+void PlaybackController::clearCustomKiaiIntervals() {
+    const QString key = kiaiStorageKey();
+    if (key.isEmpty()) {
+        return;
+    }
+    UserLibrary::clearTrackKiaiIntervals(key);
+    m_kiaiMarkStart = -1.0;
+    rebuildEffectiveKiaiIntervals();
+}
+
+void PlaybackController::addLoopAsKiai() {
+    if (!hasTrack() || m_loopA < 0.0 || m_loopB <= m_loopA + 1.0) {
+        return;
+    }
+    addCustomKiaiInterval(m_loopA, m_loopB);
+}
+
 double
 PlaybackController::pickChorusPreviewSeconds(double duration, double currentPos,
                                              const std::vector<std::pair<double, double>>& kiaiIntervals,
@@ -5684,10 +5963,16 @@ void PlaybackController::updateKiaiIntervalsAsync(bool emitCompanionTrackChanged
     if (m_beatTimingCancel) {
         m_beatTimingCancel->store(true, std::memory_order_relaxed);
     }
-    const bool hadKiai = !m_kiaiIntervals.empty() || m_kiaiActive;
+    const bool hadKiai = !m_kiaiIntervals.empty() || m_kiaiActive || !m_kiaiSource.isEmpty() ||
+                         m_kiaiMarkStart >= 0.0;
+    m_chartKiaiIntervals.clear();
     m_kiaiIntervals.clear();
+    m_kiaiSource.clear();
+    m_kiaiMarkStart = -1.0;
     m_kiaiActive = false;
-    if (hadKiai) {
+    // Immediately apply any user-marked custom Kiai intervals for the new track before async work finishes
+    rebuildEffectiveKiaiIntervals();
+    if (hadKiai && m_kiaiIntervals.empty()) {
         emit kiaiChanged();
     }
     if (m_hasHitsounds || m_hasBeatmapHitsoundSamples) {
@@ -6099,20 +6384,8 @@ void PlaybackController::updateKiaiIntervalsAsync(bool emitCompanionTrackChanged
                 if (analyzedPrimaryBpm >= 40.0 && analyzedPrimaryBpm <= 300.0 && self->m_companionLibrary) {
                     self->m_companionLibrary->updateTrackBpm(path, cueStart, analyzedPrimaryBpm);
                 }
-                self->m_kiaiIntervals = std::move(intervals);
-                const double pos = self->position();
-                bool active = false;
-                if (self->m_state.playing && !self->m_kiaiIntervals.empty()) {
-                    auto it = std::upper_bound(
-                        self->m_kiaiIntervals.begin(), self->m_kiaiIntervals.end(), pos,
-                        [](double p, const std::pair<double, double>& iv) { return p < iv.first; });
-                    if (it != self->m_kiaiIntervals.begin()) {
-                        --it;
-                        active = (pos >= it->first && pos < it->second);
-                    }
-                }
-                self->m_kiaiActive = active;
-                emit self->kiaiChanged();
+                self->m_chartKiaiIntervals = std::move(intervals);
+                self->rebuildEffectiveKiaiIntervals();
 
                 const bool hasHits = !hitEvents.empty();
                 self->m_hasHitsounds = hasHits;
@@ -6151,6 +6424,7 @@ void PlaybackController::updateTrackWaveformAsync() {
     if (const auto cached = m_waveformCache.constFind(cacheKey); cached != m_waveformCache.constEnd()) {
         m_trackWaveform = cached.value();
         emit trackWaveformChanged();
+        rebuildEffectiveKiaiIntervals();
         return;
     }
 
@@ -6194,6 +6468,7 @@ void PlaybackController::updateTrackWaveformAsync() {
                 self->m_waveformCache.insert(cacheKey, list);
                 self->m_trackWaveform = std::move(list);
                 emit self->trackWaveformChanged();
+                self->rebuildEffectiveKiaiIntervals();
             },
             Qt::QueuedConnection);
     });
@@ -6237,6 +6512,7 @@ void PlaybackController::loadWaveformFromLocalFile(const QString& localPath) {
                 self->m_waveformCache.insert(cacheKey, list);
                 self->m_trackWaveform = std::move(list);
                 emit self->trackWaveformChanged();
+                self->rebuildEffectiveKiaiIntervals();
             },
             Qt::QueuedConnection);
     });
@@ -6336,6 +6612,9 @@ void PlaybackController::apply(const State& state) {
         if (target > 0.5) {
             seek(target);
         }
+    }
+    if (m_kiaiSource.isEmpty() && !m_trackWaveform.isEmpty() && state.duration >= 35.0) {
+        rebuildEffectiveKiaiIntervals();
     }
     if ((moved || newState) && !m_kiaiIntervals.empty()) {
         bool nextKiai = false;

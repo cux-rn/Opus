@@ -119,6 +119,11 @@ struct UserState {
         QString label;
     };
     QHash<QString, std::vector<BookmarkRecord>> trackBookmarks;
+    struct KiaiRecord {
+        double startSec = 0.0;
+        double endSec = 0.0;
+    };
+    QHash<QString, std::vector<KiaiRecord>> trackKiai;
     struct CustomEqPresetRecord {
         QString name;
         QString apoText;
@@ -276,6 +281,7 @@ void clearStateCollections(UserState& s) {
     s.trackMetaOverrides.clear();
     s.trackTags.clear();
     s.trackBookmarks.clear();
+    s.trackKiai.clear();
     s.eqPresets.clear();
     s.customArtwork.clear();
     s.artistInfo.clear();
@@ -397,6 +403,20 @@ void applySnapshot(const library::UserSnapshot& snap, UserState& s) {
             std::sort(vec.begin(), vec.end(),
                       [](const auto& a, const auto& b) { return a.positionSec < b.positionSec; });
             s.trackBookmarks.insert(fromUtf8(k), std::move(vec));
+        }
+    }
+    for (const auto& [k, ivs] : snap.trackKiai) {
+        std::vector<UserState::KiaiRecord> vec;
+        vec.reserve(ivs.size());
+        for (const auto& iv : ivs) {
+            if (iv.startSec >= 0.0 && iv.endSec > iv.startSec) {
+                vec.push_back({iv.startSec, iv.endSec});
+            }
+        }
+        if (!vec.empty()) {
+            std::sort(vec.begin(), vec.end(),
+                      [](const auto& a, const auto& b) { return a.startSec < b.startSec; });
+            s.trackKiai.insert(fromUtf8(k), std::move(vec));
         }
     }
     s.eqPresets.reserve(snap.eqPresets.size());
@@ -612,6 +632,21 @@ library::UserSnapshot buildSnapshot(const UserState& s) {
         }
         if (!vec.empty()) {
             snap.trackBookmarks.emplace(toUtf8(it.key()), std::move(vec));
+        }
+    }
+    for (auto it = s.trackKiai.begin(); it != s.trackKiai.end(); ++it) {
+        if (it.value().empty()) {
+            continue;
+        }
+        std::vector<library::UserSnapshot::TrackKiaiInterval> vec;
+        vec.reserve(it.value().size());
+        for (const auto& iv : it.value()) {
+            if (iv.startSec >= 0.0 && iv.endSec > iv.startSec) {
+                vec.push_back({iv.startSec, iv.endSec});
+            }
+        }
+        if (!vec.empty()) {
+            snap.trackKiai.emplace(toUtf8(it.key()), std::move(vec));
         }
     }
     snap.eqPresets.reserve(s.eqPresets.size());
@@ -898,6 +933,9 @@ int relinkMovedTracksInState(UserState& s, const QStringList& livePaths) {
     for (auto it = s.trackBookmarks.constBegin(); it != s.trackBookmarks.constEnd(); ++it) {
         collectKey(it.key());
     }
+    for (auto it = s.trackKiai.constBegin(); it != s.trackKiai.constEnd(); ++it) {
+        collectKey(it.key());
+    }
     for (auto it = s.customArtwork.constBegin(); it != s.customArtwork.constEnd(); ++it) {
         collectKey(it.key());
     }
@@ -1014,6 +1052,14 @@ int relinkMovedTracksInState(UserState& s, const QStringList& livePaths) {
         dst.insert(dst.end(), it.value().begin(), it.value().end());
     }
     s.trackBookmarks = std::move(nextBm);
+
+    QHash<QString, std::vector<UserState::KiaiRecord>> nextKiai;
+    for (auto it = s.trackKiai.constBegin(); it != s.trackKiai.constEnd(); ++it) {
+        const QString nk = resolve(it.key());
+        auto& dst = nextKiai[nk];
+        dst.insert(dst.end(), it.value().begin(), it.value().end());
+    }
+    s.trackKiai = std::move(nextKiai);
 
     saveState();
     return static_cast<int>(remap.size());
@@ -2752,6 +2798,120 @@ void UserLibrary::removeTrackBookmark(const QString& path, double positionSec) {
     emit lovedChanged();
 }
 
+namespace {
+
+void normalizeKiaiRecords(std::vector<UserState::KiaiRecord>& list) {
+    std::erase_if(list, [](const UserState::KiaiRecord& r) {
+        return !std::isfinite(r.startSec) || !std::isfinite(r.endSec) || r.startSec < 0.0 ||
+               r.endSec <= r.startSec + 0.5;
+    });
+    if (list.empty()) {
+        return;
+    }
+    std::sort(list.begin(), list.end(),
+              [](const auto& a, const auto& b) { return a.startSec < b.startSec; });
+    std::vector<UserState::KiaiRecord> merged;
+    merged.reserve(list.size());
+    for (const auto& r : list) {
+        if (!merged.empty() && r.startSec <= merged.back().endSec + 0.25) {
+            merged.back().endSec = std::max(merged.back().endSec, r.endSec);
+        } else {
+            merged.push_back(r);
+        }
+    }
+    list = std::move(merged);
+}
+
+} // namespace
+
+std::vector<std::pair<double, double>> UserLibrary::trackKiaiIntervals(const QString& path) {
+    ensureLoaded();
+    std::vector<std::pair<double, double>> out;
+    const auto it = state().trackKiai.constFind(normalizeKey(path));
+    if (it == state().trackKiai.cend()) {
+        return out;
+    }
+    out.reserve(it.value().size());
+    for (const auto& iv : it.value()) {
+        if (iv.startSec >= 0.0 && iv.endSec > iv.startSec) {
+            out.emplace_back(iv.startSec, iv.endSec);
+        }
+    }
+    return out;
+}
+
+void UserLibrary::addTrackKiaiInterval(const QString& path, double startSec, double endSec) {
+    ensureLoaded();
+    const QString key = normalizeKey(path);
+    if (key.isEmpty() || !std::isfinite(startSec) || !std::isfinite(endSec)) {
+        return;
+    }
+    const double s = std::round(std::max(0.0, std::min(startSec, endSec)) * 10.0) / 10.0;
+    const double e = std::round(std::max(startSec, endSec) * 10.0) / 10.0;
+    if (e - s < 1.0) {
+        return;
+    }
+    auto& list = state().trackKiai[key];
+    list.push_back({s, e});
+    normalizeKiaiRecords(list);
+    saveState();
+}
+
+void UserLibrary::removeTrackKiaiInterval(const QString& path, double startSec) {
+    ensureLoaded();
+    const QString key = normalizeKey(path);
+    auto it = state().trackKiai.find(key);
+    if (it == state().trackKiai.end()) {
+        return;
+    }
+    auto& list = it.value();
+    const auto oldSize = list.size();
+    std::erase_if(list, [startSec](const auto& iv) { return std::abs(iv.startSec - startSec) < 0.25; });
+    if (list.size() == oldSize) {
+        return;
+    }
+    if (list.empty()) {
+        state().trackKiai.erase(it);
+    }
+    saveState();
+}
+
+void UserLibrary::clearTrackKiaiIntervals(const QString& path) {
+    ensureLoaded();
+    const QString key = normalizeKey(path);
+    if (state().trackKiai.remove(key)) {
+        saveState();
+    }
+}
+
+QVariantList UserLibrary::trackKiai(const QString& path) const {
+    const auto ivs = trackKiaiIntervals(path);
+    QVariantList out;
+    out.reserve(static_cast<qsizetype>(ivs.size()));
+    for (const auto& iv : ivs) {
+        out.append(QVariantMap{{QStringLiteral("start"), iv.first}, {QStringLiteral("end"), iv.second}});
+    }
+    return out;
+}
+
+void UserLibrary::addTrackKiai(const QString& path, double startSec, double endSec) {
+    addTrackKiaiInterval(path, startSec, endSec);
+    ++m_revision;
+    emit lovedChanged();
+}
+
+void UserLibrary::removeTrackKiai(const QString& path, double startSec) {
+    removeTrackKiaiInterval(path, startSec);
+    ++m_revision;
+    emit lovedChanged();
+}
+
+void UserLibrary::clearTrackKiai(const QString& path) {
+    clearTrackKiaiIntervals(path);
+    ++m_revision;
+    emit lovedChanged();
+}
+
 QVariantList UserLibrary::eqPresets() const {
     ensureLoaded();
     QVariantList out;
@@ -3053,6 +3213,20 @@ bool UserLibrary::exportBackupJson(const QUrl& fileUrl) const {
     }
     root.insert(QStringLiteral("trackBookmarks"), bmObj);
 
+    QJsonObject kiaiObj;
+    for (auto it = s.trackKiai.begin(); it != s.trackKiai.end(); ++it) {
+        if (it.value().empty()) {
+            continue;
+        }
+        QJsonArray arr;
+        for (const auto& iv : it.value()) {
+            arr.append(QJsonObject{{QStringLiteral("start"), iv.startSec},
+                                   {QStringLiteral("end"), iv.endSec}});
+        }
+        kiaiObj.insert(it.key(), arr);
+    }
+    root.insert(QStringLiteral("trackKiai"), kiaiObj);
+
     QJsonArray eqArr;
     for (const auto& preset : s.eqPresets) {
         if (!preset.name.isEmpty() && !preset.apoText.isEmpty()) {
@@ -3276,6 +3450,26 @@ bool UserLibrary::importBackupJson(const QUrl& fileUrl) {
                   [](const auto& a, const auto& b) { return a.positionSec < b.positionSec; });
         if (dst.empty()) {
             s.trackBookmarks.remove(key);
+        }
+    }
+    const QJsonObject kiaiObj = root.value(QStringLiteral("trackKiai")).toObject();
+    for (auto it = kiaiObj.begin(); it != kiaiObj.end(); ++it) {
+        const QString key = normalizeKey(it.key());
+        if (key.isEmpty()) {
+            continue;
+        }
+        auto& dst = s.trackKiai[key];
+        for (const QJsonValue& kv : it.value().toArray()) {
+            const QJsonObject ko = kv.toObject();
+            const double st = std::round(ko.value(QStringLiteral("start")).toDouble(-1.0) * 10.0) / 10.0;
+            const double en = std::round(ko.value(QStringLiteral("end")).toDouble(-1.0) * 10.0) / 10.0;
+            if (st >= 0.0 && en > st + 0.5) {
+                dst.push_back({st, en});
+            }
+        }
+        normalizeKiaiRecords(dst);
+        if (dst.empty()) {
+            s.trackKiai.remove(key);
         }
     }
     for (const QJsonValue& ev : root.value(QStringLiteral("eqPresets")).toArray()) {
@@ -3742,6 +3936,9 @@ QVariantMap UserLibrary::relinkMissingTracks(const QStringList& libraryPaths) {
     for (auto it = s.trackBookmarks.cbegin(); it != s.trackBookmarks.cend(); ++it) {
         trackedKeys.insert(it.key());
     }
+    for (auto it = s.trackKiai.cbegin(); it != s.trackKiai.cend(); ++it) {
+        trackedKeys.insert(it.key());
+    }
 
     QHash<QString, QString> remap;
     int missingCount = 0;
@@ -3844,6 +4041,15 @@ QVariantMap UserLibrary::relinkMissingTracks(const QStringList& libraryPaths) {
             }
             std::sort(dst.begin(), dst.end(),
                       [](const auto& a, const auto& b) { return a.positionSec < b.positionSec; });
+        }
+        if (const auto kiIt = s.trackKiai.find(oldKey); kiIt != s.trackKiai.end()) {
+            const auto ivs = kiIt.value();
+            s.trackKiai.erase(kiIt);
+            auto& dst = s.trackKiai[newKey];
+            for (const auto& iv : ivs) {
+                dst.push_back(iv);
+            }
+            normalizeKiaiRecords(dst);
         }
     }
 

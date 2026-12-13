@@ -979,5 +979,56 @@ TEST_F(UserLibraryFixture, RelinksMovedTracksAcrossDrivesAndReportsAccurateVisib
     EXPECT_EQ(UserLibrary::playlistTracks(plId).size(), 2);
 }
 
+TEST(AutoKiai, DetectsChorusClimaxesAndRejectsFlatAmbient) {
+    // 200-second song with two clear high-energy choruses (~50..76s and ~125..156s)
+    std::vector<double> wf(96, 0.34);
+    for (std::size_t i = 24; i <= 36; ++i) {
+        wf[i] = 0.90;
+    }
+    for (std::size_t i = 60; i <= 75; ++i) {
+        wf[i] = 0.94;
+    }
+    const auto ivs = PlaybackController::detectAutoKiaiIntervals(200.0, wf);
+    ASSERT_EQ(ivs.size(), 2u);
+    EXPECT_NEAR(ivs[0].first, 50.0, 5.0);
+    EXPECT_NEAR(ivs[0].second, 77.0, 5.0);
+    EXPECT_NEAR(ivs[1].first, 125.0, 5.0);
+    EXPECT_NEAR(ivs[1].second, 158.0, 5.0);
+
+    // Flat quiet ambient track has no contrast -> must produce zero auto-Kiai intervals
+    std::vector<double> flat(96, 0.25);
+    EXPECT_TRUE(PlaybackController::detectAutoKiaiIntervals(200.0, flat).empty());
+
+    // Short jingle (< 35s) -> zero auto-Kiai intervals
+    EXPECT_TRUE(PlaybackController::detectAutoKiaiIntervals(20.0, wf).empty());
+}
+
+TEST_F(UserLibraryFixture, CustomKiaiIntervalsMergePersistAndRemove) {
+    UserLibrary lib;
+    const QString key = QStringLiteral("online://netease-music/5201314");
+
+    lib.addTrackKiai(key, 48.2, 74.6);
+    lib.addTrackKiai(key, 74.5, 86.0); // overlaps slightly -> merges into [48.2, 86.0]
+    lib.addTrackKiai(key, 120.0, 152.3);
+    lib.addTrackKiai(key, 10.0, 10.4); // < 1.0 s -> ignored
+
+    auto ivs = UserLibrary::trackKiaiIntervals(key);
+    ASSERT_EQ(ivs.size(), 2u);
+    EXPECT_NEAR(ivs[0].first, 48.2, 0.05);
+    EXPECT_NEAR(ivs[0].second, 86.0, 0.05);
+    EXPECT_NEAR(ivs[1].first, 120.0, 0.05);
+    EXPECT_NEAR(ivs[1].second, 152.3, 0.05);
+
+    // Survives full SQLite reload
+    UserLibrary::setFilePathForTests(m_path);
+    UserLibrary reloaded;
+    EXPECT_EQ(reloaded.trackKiai(key).size(), 2);
+
+    reloaded.removeTrackKiai(key, 48.2);
+    EXPECT_EQ(reloaded.trackKiai(key).size(), 1);
+    reloaded.clearTrackKiai(key);
+    EXPECT_TRUE(reloaded.trackKiai(key).isEmpty());
+}
+
 } // namespace
 } // namespace opus::ui

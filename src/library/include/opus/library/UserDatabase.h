@@ -123,6 +123,12 @@ struct UserSnapshot {
     };
     std::unordered_map<std::string, std::vector<TrackBookmark>>
         trackBookmarks; ///< Timestamped practice / reference bookmarks per track key.
+    struct TrackKiaiInterval {
+        double startSec = 0.0;
+        double endSec = 0.0;
+    };
+    std::unordered_map<std::string, std::vector<TrackKiaiInterval>>
+        trackKiai; ///< User-marked custom Kiai climax intervals [startSec, endSec) per track key.
     struct CustomEqPreset {
         std::string name;
         std::string apoText;
@@ -141,7 +147,7 @@ struct UserSnapshot {
 /// Pure C++, no Qt (domain layer). Kept separate from the rebuildable `library.db` cache.
 class UserDatabase {
 public:
-    static constexpr int kSchemaVersion = 15;
+    static constexpr int kSchemaVersion = 16;
 
     ~UserDatabase();
     UserDatabase(UserDatabase&& other) noexcept;

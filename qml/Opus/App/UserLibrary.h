@@ -69,6 +69,11 @@ public:
     [[nodiscard]] static QString trackCustomVideoPath(const QString& path);
     [[nodiscard]] static int trackCustomVideoOffsetMs(const QString& path);
     static void setTrackCustomVideo(const QString& path, const QString& videoPath, int offsetMs = 0);
+    /// Per-track user-marked Kiai climax intervals `[startSec, endSec)` sorted & merged ascending.
+    [[nodiscard]] static std::vector<std::pair<double, double>> trackKiaiIntervals(const QString& path);
+    static void addTrackKiaiInterval(const QString& path, double startSec, double endSec);
+    static void removeTrackKiaiInterval(const QString& path, double startSec);
+    static void clearTrackKiaiIntervals(const QString& path);
     /// Per-track 1..5 star rating (0 = unrated; static helper for LibraryModel smart filters).
     [[nodiscard]] static int trackRatingValue(const QString& path);
     [[nodiscard]] static int trackPlayCountValue(const QString& path);
@@ -221,6 +226,11 @@ public:
     Q_INVOKABLE [[nodiscard]] QVariantList trackBookmarks(const QString& path) const;
     Q_INVOKABLE void addTrackBookmark(const QString& path, double positionSec, const QString& label = {});
     Q_INVOKABLE void removeTrackBookmark(const QString& path, double positionSec);
+    /// User-marked custom Kiai climax intervals for `path`: [{ start, end }] sorted ascending.
+    Q_INVOKABLE [[nodiscard]] QVariantList trackKiai(const QString& path) const;
+    Q_INVOKABLE void addTrackKiai(const QString& path, double startSec, double endSec);
+    Q_INVOKABLE void removeTrackKiai(const QString& path, double startSec);
+    Q_INVOKABLE void clearTrackKiai(const QString& path);
     /// User-saved custom PEQ presets stored in Equalizer APO text format: [{ name, apoText }].
     Q_INVOKABLE [[nodiscard]] QVariantList eqPresets() const;
     Q_INVOKABLE bool saveEqPreset(const QString& name, const QString& apoText);

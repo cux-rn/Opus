@@ -12,16 +12,15 @@
 
 namespace opus::ui {
 
-/// Single-draw-call GPU additive stage lighting for osu! Kiai Time climax sections:
-/// 1. Rhythmic left/right screen-edge Kiai glow curtains + subtle stage footlight wash that snap
-///    bright on every beat with alternating concert-stage depth and zero center-lyric washout.
-/// 2. Soft volumetric diagonal spotlight beams sweeping smoothly from the lower stage corners.
-/// 3. Corner horizon starburst flares that ignite on Kiai entry and every downbeat.
-/// 4. Iconic osu!-inspired Kiai Starlight & Diamond Spark Fountains erupting in parabolic arcs
-///    from both lower corners with twinkle, spin, and velocity-stretched tails.
+/// Single-draw-call GPU additive Kiai Time stage lighting tailored to Opus's optical aesthetic
+/// and inspired by osu!lazer's alternating left/right Kiai flashes:
+/// 1. Alternating Left <-> Right curved elliptical Gaussian side-blooms that swell cleanly on
+///    odd/even beats and melt away smoothly with zero hard edges, zero cones, and zero lyric washout.
+/// 2. Whisper-thin optical rim light filaments hugging the left and right viewport edges.
+/// 3. Delicate floating micro-motes drifting softly inward from whichever flank just pulsed.
 ///
-/// Emits zero vertices and sets `animating = false` when outside Kiai Time (after exit tails fade),
-/// costing 0.00 ms when idle. Respects reduce-motion via `active`.
+/// Harmonizes strictly with the track's OKLab cover accent (never forces clashing colors) and
+/// costs 0.00 ms when idle outside Kiai Time. Respects reduce-motion via `active`.
 /// [thread: ui / render]
 class KiaiLightsItem : public QQuickItem {
     Q_OBJECT
@@ -41,7 +40,7 @@ class KiaiLightsItem : public QQuickItem {
     Q_PROPERTY(bool animating READ animating NOTIFY animatingChanged)
 
 public:
-    static constexpr int kMaxSparks = 160;
+    static constexpr int kMaxMotes = 64;
 
     explicit KiaiLightsItem(QQuickItem* parent = nullptr);
 
@@ -80,10 +79,10 @@ public:
 
     [[nodiscard]] bool animating() const { return m_animating; }
 
-    /// Advances Kiai envelope, beat pulses, sweeping beams, and corner starlight fountains.
+    /// Advances smooth Kiai envelope, alternating left/right beat flashes, and floating micro-motes.
     Q_INVOKABLE void step(double dtMs);
 
-    /// Immediately clears all active particles and glow (e.g. on track change or reduce-motion).
+    /// Immediately clears all active glow and motes (e.g. on track change or reduce-motion).
     Q_INVOKABLE void reset();
 
 signals:
@@ -105,27 +104,22 @@ private:
         int meter = 4;
     };
 
-    struct Spark {
+    struct Mote {
         bool alive = false;
-        bool isStar = true; ///< true = 4-point osu! starlight, false = kinetic diamond streak
-        float x = 0.0f;     ///< normalized [0..1] viewport X
-        float y = 0.0f;     ///< normalized [0..1] viewport Y
-        float vx = 0.0f;    ///< normalized units / sec
-        float vy = 0.0f;    ///< normalized units / sec
+        bool fromRight = false;
+        float x = 0.0f;    ///< normalized [0..1] viewport X
+        float y = 0.0f;    ///< normalized [0..1] viewport Y
+        float vx = 0.0f;   ///< gentle horizontal drift / sec
+        float vy = 0.0f;   ///< gentle upward float / sec
         float age = 0.0f;
-        float life = 1.0f;
-        float size = 8.0f; ///< pixels at 1080p reference scale
-        float angle = 0.0f;
-        float spin = 0.0f;
-        float twinkleFreq = 8.0f;
-        float twinklePhase = 0.0f;
-        float tintMix = 0.0f; ///< 0 = primary accent, 0.5 = warm champagne gold, 1 = prism harmonic
-        float alpha = 0.85f;
+        float life = 1.6f;
+        float radius = 3.0f;
+        float alpha = 0.45f;
+        float shimmerPhase = 0.0f;
     };
 
     float nextRand();
-    void spawnFountainBurst(int countPerSide, float power, bool includeAmbientSide);
-    void spawnOneSpark(bool fromRight, float power, bool ambientSide);
+    void spawnSideMotes(bool fromRight, int count, float power);
     void syncAnimating();
 
     bool m_active = false;
@@ -142,25 +136,23 @@ private:
     double m_energy = 0.0;
     bool m_animating = false;
 
-    // Beat tracker (synchronized to osu! [TimingPoints] or estimated grid)
+    // Beat tracker synchronized to osu! [TimingPoints] or estimated beat grid
     int m_lastBeatIndex = -999999;
     double m_lastTpTimeMs = -1e12;
-    bool m_beatParity = false;
+    bool m_nextIsRight = false;
 
-    // Smooth Kiai lighting envelopes
-    float m_timeSec = 0.0f;
+    // Smooth alternating left/right flash envelopes
     float m_kiaiMix = 0.0f;
-    float m_ignitionFlash = 0.0f;
-    float m_beatPulse = 0.0f;
-    float m_downbeatPulse = 0.0f;
+    float m_leftFlash = 0.0f;
+    float m_rightFlash = 0.0f;
+    float m_entryBreath = 0.0f;
     float m_smoothEnergy = 0.0f;
-    float m_ambientSpawnAcc = 0.0f;
 
-    // Deterministic fast PRNG & fixed-capacity spark pool (zero heap alloc during playback)
+    // Deterministic fast PRNG & fixed-capacity delicate mote pool
     std::uint32_t m_rngState = 0x5A17C931u;
-    std::array<Spark, kMaxSparks> m_sparks{};
-    int m_nextSparkCursor = 0;
-    int m_activeSparkCount = 0;
+    std::array<Mote, kMaxMotes> m_motes{};
+    int m_nextMoteCursor = 0;
+    int m_activeMoteCount = 0;
 };
 
 } // namespace opus::ui

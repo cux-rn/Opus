@@ -2470,7 +2470,7 @@ Item {
                                 onCommitted: v => PlaybackController.seek(v * PlaybackController.duration)
                             }
 
-                            // Subtle golden osu! Kiai Time chorus highlights overlaid on the waveform timeline
+                            // Sleek cover-harmonized Kiai Time climax highlights overlaid on the waveform timeline
                             Repeater {
                                 model: PlaybackController.duration > 0 ? PlaybackController.kiaiIntervals : []
 
@@ -2484,9 +2484,25 @@ Item {
                                     radius: 1.5
                                     x: sFrac * seekContainer.width
                                     width: Math.max(3, (eFrac - sFrac) * seekContainer.width)
-                                    color: Theme.darkPalette.warning
-                                    opacity: 0.72
+                                    color: overlay.stageAccent
+                                    opacity: PlaybackController.kiaiSource === "custom" ? 0.92 : 0.72
                                 }
+                            }
+
+                            // Live in-progress custom Kiai range preview while marking start -> end
+                            Rectangle {
+                                visible: PlaybackController.duration > 0 && PlaybackController.kiaiMarkStart >= 0
+                                readonly property real sSec: Math.min(PlaybackController.kiaiMarkStart, PlaybackController.position)
+                                readonly property real eSec: Math.max(PlaybackController.kiaiMarkStart, PlaybackController.position)
+                                readonly property real sFrac: Math.max(0, Math.min(1, sSec / Math.max(0.01, PlaybackController.duration)))
+                                readonly property real eFrac: Math.max(sFrac, Math.min(1, eSec / Math.max(0.01, PlaybackController.duration)))
+                                anchors.bottom: parent.bottom
+                                height: 4
+                                radius: 2
+                                x: sFrac * seekContainer.width
+                                width: Math.max(4, (eFrac - sFrac) * seekContainer.width)
+                                color: "#FFFFFF"
+                                opacity: 0.88
                             }
 
                             // A-B loop range indicator overlaid gently on the seek bar
@@ -2603,6 +2619,60 @@ Item {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: PlaybackController.jumpToChorusPreview()
+                                }
+                            }
+
+                            Rectangle {
+                                id: markKiaiPill
+                                readonly property bool marking: PlaybackController.kiaiMarkStart >= 0
+                                width: markKiaiRow.implicitWidth + Theme.spacing.s12
+                                height: 22
+                                radius: height / 2
+                                color: marking
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.34)
+                                    : (markKiaiArea.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.10))
+                                border.width: marking ? 1 : 0
+                                border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.72)
+
+                                Row {
+                                    id: markKiaiRow
+                                    anchors.centerIn: parent
+                                    spacing: Theme.spacing.s4
+
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: markKiaiPill.marking
+                                            ? qsTr("End Kiai %1").arg(overlay.formatTime(PlaybackController.kiaiMarkStart))
+                                            : qsTr("+ Kiai")
+                                        textStyle: Theme.typography.micro
+                                        tabularNumbers: true
+                                        color: markKiaiPill.marking ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
+                                    }
+
+                                    Label {
+                                        visible: markKiaiPill.marking
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "×"
+                                        textStyle: Theme.typography.micro
+                                        color: Theme.darkPalette.labelSecondary
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            anchors.margins: -Theme.spacing.s4
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: mouse => {
+                                                mouse.accepted = true;
+                                                PlaybackController.cancelMarkKiai();
+                                            }
+                                        }
+                                    }
+                                }
+                                MouseArea {
+                                    id: markKiaiArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: PlaybackController.toggleMarkKiai()
                                 }
                             }
 
@@ -4820,6 +4890,181 @@ Item {
                                         overlay.tapDetectedBpm = 0;
                                         overlay.tapCount = 0;
                                         PlaybackController.applyManualBeatGrid(parent.targetBpm, overlay.liveBeatAnchorMs);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // User-customizable & auto-detected Kiai climax sections
+                    Column {
+                        width: parent.width
+                        spacing: Theme.spacing.s4
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s4
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Kiai Sections")
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            Label {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: {
+                                    const src = PlaybackController.kiaiSource;
+                                    if (src === "custom")
+                                        return qsTr("Custom");
+                                    if (src === "beatmap")
+                                        return qsTr("Beatmap");
+                                    if (src === "auto")
+                                        return qsTr("Auto");
+                                    return qsTr("None");
+                                }
+                                textStyle: Theme.typography.caption
+                                color: PlaybackController.hasKiai ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                        }
+
+                        Row {
+                            id: kiaiActionRow
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            readonly property bool marking: PlaybackController.kiaiMarkStart >= 0
+                            readonly property bool hasCustom: PlaybackController.kiaiSource === "custom"
+                            readonly property bool hasLoop: PlaybackController.loopA >= 0 && PlaybackController.loopB > PlaybackController.loopA + 1.0
+                            readonly property bool showSecondary: marking || hasCustom || hasLoop
+
+                            Rectangle {
+                                width: kiaiActionRow.showSecondary
+                                    ? Math.floor((visualMenuCol.width - Theme.spacing.s4) * 0.62)
+                                    : visualMenuCol.width
+                                height: 26
+                                radius: Theme.radius.r8
+                                opacity: PlaybackController.hasTrack && PlaybackController.duration > 0 ? 1.0 : 0.45
+                                color: kiaiActionRow.marking
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.34)
+                                    : (kiaiMarkBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+                                border.width: kiaiActionRow.marking ? 1 : 0
+                                border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.68)
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: kiaiActionRow.marking
+                                        ? qsTr("Mark End (%1)").arg(overlay.formatTime(PlaybackController.kiaiMarkStart))
+                                        : qsTr("Mark Kiai Start")
+                                    textStyle: Theme.typography.captionStrong
+                                    tabularNumbers: true
+                                    color: kiaiActionRow.marking ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                                }
+                                MouseArea {
+                                    id: kiaiMarkBtnArea
+                                    anchors.fill: parent
+                                    enabled: PlaybackController.hasTrack && PlaybackController.duration > 0
+                                    hoverEnabled: true
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: PlaybackController.toggleMarkKiai()
+                                }
+                            }
+
+                            Rectangle {
+                                visible: kiaiActionRow.showSecondary
+                                width: Math.floor((visualMenuCol.width - Theme.spacing.s4) * 0.38)
+                                height: 26
+                                radius: Theme.radius.r8
+                                color: kiaiAuxBtnArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: kiaiActionRow.marking
+                                        ? qsTr("Cancel")
+                                        : (kiaiActionRow.hasCustom ? qsTr("Reset") : qsTr("From A-B"))
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                MouseArea {
+                                    id: kiaiAuxBtnArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (kiaiActionRow.marking) {
+                                            PlaybackController.cancelMarkKiai();
+                                        } else if (kiaiActionRow.hasCustom) {
+                                            PlaybackController.clearCustomKiaiIntervals();
+                                        } else {
+                                            PlaybackController.addLoopAsKiai();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Flow {
+                            visible: PlaybackController.kiaiIntervals.length > 0
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Repeater {
+                                model: PlaybackController.kiaiIntervals
+
+                                delegate: Rectangle {
+                                    id: kiaiChip
+                                    required property var modelData
+                                    readonly property bool isCustom: PlaybackController.kiaiSource === "custom"
+                                    width: kiaiChipRow.implicitWidth + Theme.spacing.s12
+                                    height: 22
+                                    radius: height / 2
+                                    color: kiaiChipJumpArea.containsMouse
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                                        : Qt.rgba(1, 1, 1, 0.10)
+                                    border.width: isCustom ? 1 : 0
+                                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.45)
+
+                                    MouseArea {
+                                        id: kiaiChipJumpArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: PlaybackController.seek(Number(kiaiChip.modelData.start))
+                                    }
+
+                                    Row {
+                                        id: kiaiChipRow
+                                        anchors.centerIn: parent
+                                        spacing: Theme.spacing.s4
+
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: overlay.formatTime(Number(kiaiChip.modelData.start)) + "–" + overlay.formatTime(Number(kiaiChip.modelData.end))
+                                            textStyle: Theme.typography.micro
+                                            tabularNumbers: true
+                                            color: Theme.darkPalette.labelPrimary
+                                        }
+
+                                        Label {
+                                            visible: kiaiChip.isCustom
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "×"
+                                            textStyle: Theme.typography.micro
+                                            color: Theme.darkPalette.labelSecondary
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                anchors.margins: -Theme.spacing.s4
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: mouse => {
+                                                    mouse.accepted = true;
+                                                    PlaybackController.removeCustomKiaiInterval(Number(kiaiChip.modelData.start));
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -7117,6 +7362,41 @@ Item {
                             radius: parent.radius
                             color: overlay.stageAccent
                         }
+                    }
+
+                    // Subtle Kiai climax bands along the bottom edge of the micro-waveform scrubber
+                    Repeater {
+                        model: PlaybackController.duration > 0 ? PlaybackController.kiaiIntervals : []
+
+                        delegate: Rectangle {
+                            id: orbKiaiBand
+                            required property var modelData
+                            readonly property real sFrac: Math.max(0, Math.min(1, Number(modelData.start) / Math.max(0.01, PlaybackController.duration)))
+                            readonly property real eFrac: Math.max(sFrac, Math.min(1, Number(modelData.end) / Math.max(0.01, PlaybackController.duration)))
+                            anchors.bottom: parent.bottom
+                            height: 2
+                            radius: 1
+                            x: sFrac * orbWaveScrub.width
+                            width: Math.max(3, (eFrac - sFrac) * orbWaveScrub.width)
+                            color: overlay.stageAccent
+                            opacity: PlaybackController.kiaiSource === "custom" ? 0.90 : 0.68
+                        }
+                    }
+
+                    // Live in-progress custom Kiai range preview on the micro-waveform
+                    Rectangle {
+                        visible: PlaybackController.duration > 0 && PlaybackController.kiaiMarkStart >= 0
+                        readonly property real sSec: Math.min(PlaybackController.kiaiMarkStart, stage.smoothPosition)
+                        readonly property real eSec: Math.max(PlaybackController.kiaiMarkStart, stage.smoothPosition)
+                        readonly property real sFrac: Math.max(0, Math.min(1, sSec / Math.max(0.01, PlaybackController.duration)))
+                        readonly property real eFrac: Math.max(sFrac, Math.min(1, eSec / Math.max(0.01, PlaybackController.duration)))
+                        anchors.bottom: parent.bottom
+                        height: 3
+                        radius: 1.5
+                        x: sFrac * orbWaveScrub.width
+                        width: Math.max(4, (eFrac - sFrac) * orbWaveScrub.width)
+                        color: "#FFFFFF"
+                        opacity: 0.90
                     }
 
                     // Glowing playhead cursor needle

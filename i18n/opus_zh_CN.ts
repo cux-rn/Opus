@@ -2014,6 +2014,42 @@
         <translation>×2 翻倍</translation>
     </message>
     <message>
+        <source>+ Kiai</source>
+        <translation>+ Kiai</translation>
+    </message>
+    <message>
+        <source>End Kiai %1</source>
+        <translation>结束 Kiai %1</translation>
+    </message>
+    <message>
+        <source>Kiai Sections</source>
+        <translation>Kiai 高潮段落</translation>
+    </message>
+    <message>
+        <source>Beatmap</source>
+        <translation>谱面自带</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <translation>无</translation>
+    </message>
+    <message>
+        <source>Mark Kiai Start</source>
+        <translation>标记 Kiai 起点</translation>
+    </message>
+    <message>
+        <source>Mark End (%1)</source>
+        <translation>设为终点 (%1)</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>From A-B</source>
+        <translation>采用 A-B</translation>
+    </message>
+    <message>
         <source>Spectrum Bars</source>
         <translation>频谱柱数</translation>
     </message>
