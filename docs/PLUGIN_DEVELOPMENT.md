@@ -219,3 +219,41 @@ cl /O2 /LD /std:c++20 /EHsc /MT /utf-8 /W4 my_plugin.cpp /I path\to\Opus\src\aud
 ```
 
 Place the compiled `.dll` next to `manifest.json` inside `%APPDATA%/Opus/plugins/<id>/`, click **Reload** in **Settings → Plugins**, and enable the toggle.
+
+---
+
+## 4. Publishing Plugins: Plugin Sources
+
+Users install JavaScript plugins from **plugin sources** in **Settings → Plugins → Get Plugins** (ADR-0005). A source is an `index.json` served over https:
+
+```json
+{
+  "name": "My plugins",
+  "plugins": [
+    {
+      "id": "my-plugin",
+      "name": "My Plugin",
+      "version": "1.2.0",
+      "description": "What it does, in one or two sentences.",
+      "author": "Your Name",
+      "homepage": "https://github.com/you/my-plugin",
+      "permissions": ["network"],
+      "files": [
+        { "path": "manifest.json", "url": "https://example.org/my-plugin/1.2.0/manifest.json", "sha256": "<64 hex digits>" },
+        { "path": "main.js",       "url": "https://example.org/my-plugin/1.2.0/main.js",       "sha256": "<64 hex digits>" }
+      ]
+    }
+  ]
+}
+```
+
+Opus checks, and refuses a plugin that breaks any rule:
+
+- `id`: lower-case letters, digits and `-`, up to 64 characters; `version`: numeric (`1.2.0`).
+- `files`: relative paths inside the plugin folder (no `..`, no absolute paths, no `\`), only `.json .js .mjs .md .txt .png .svg .jpg .webp`, https URLs, and the lower-case hex SHA-256 of each file. `manifest.json` is required; `storage.json` is never shipped (it holds the user's settings for the plugin and survives updates).
+- The downloaded `manifest.json` must have the same `id`, `version` and `permissions` as the index, and its `entry` file must be in `files`.
+- Native container plugins (`audio.container`, DLLs) are never installed from a source; users copy them by hand.
+
+New plugins start disabled. An update that asks for permissions the installed copy did not have is disabled again until the user enables it.
+
+**The official source** (`https://github.com/cux-rn/opus-plugins`, built into Opus) accepts plugins that use open or official services only, identify themselves with an honest User-Agent, and contain no keys or personal data. Plugins that use unofficial service APIs belong in your own source; Opus does not list third-party sources. Plugins that decrypt platform-encrypted formats (NCM, QMC, KGM, …) are not accepted anywhere in the project.

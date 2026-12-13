@@ -37,6 +37,12 @@ feature list.
 - Japanese translation complete again (217 strings were missing); English no longer shows Chinese
   units in play counts.
 - Packages ship every bundled component's license text (`licenses/`, `THIRD_PARTY_NOTICES.txt`).
+- Settings → Plugins → Get Plugins: install and update plugins from plugin sources. The official
+  source ([opus-plugins](https://github.com/cux-rn/opus-plugins): LRCLIB, Audius, Deezer / Spotify)
+  is built in; other sources can be added. Files are checked against their SHA-256, native plugins
+  never install from a source, and a plugin's own settings survive updates.
+- A daily update check (Settings → About) points to new releases.
+- The Design Gallery left the sidebar (developer tool; Ctrl+Shift+G still opens it).
 
 ### Known limitations
 
