@@ -1,0 +1,52 @@
+name: Bug report / 问题反馈
+description: Something does not work as it should. / 功能不正常或程序出错。
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. / 感谢反馈。
+        Please search the existing issues first. / 提交前请先搜索是否已有相同的问题。
+  - type: input
+    id: version
+    attributes:
+      label: Opus version / 版本
+      description: Settings → About. / 设置 → 关于。
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / Windows 版本
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? / 发生了什么，你期望的是什么？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      placeholder: |
+        1.
+        2.
+        3.
+  - type: textarea
+    id: log
+    attributes:
+      label: opus.log
+      description: |
+        Settings → About → Open Logs Folder, then attach `opus.log` (and the newest `.dmp` file if Opus crashed).
+        设置 → 关于 → 打开日志文件夹，附上 `opus.log`（如果 Opus 崩溃了，再附上最新的 `.dmp` 文件）。
+        The log lists file paths from your library; remove any you do not want to share. / 日志里可能有你曲库的文件路径，不想公开的可以删掉。
+  - type: input
+    id: audio
+    attributes:
+      label: Audio device and output mode / 音频设备与输出模式
+      description: For playback problems. / 播放相关的问题请填写。
+      placeholder: "Realtek headphones, WASAPI exclusive"

@@ -32,7 +32,7 @@ English · [简体中文](README.zh-CN.md)
   - **Auto-Mix Harmonic BPM DJ Set Planner** (`Steady Groove`, `Energy Ramp-Up`, `Night Cool-Down` with 1×/2×/0.5× harmonic BPM chaining, artist cooldown, and one-click **Save Queue as Playlist** in Up Next).
   - Synchronized, bilingual, and word-by-word karaoke lyrics (**LRC**, **Enhanced LRC**, **Apple Music `.ttml`**, **NetEase `.yrc`**) across **3 styles** (Immersive / Centered / Compact), plus the built-in **Interactive Tap-to-Sync Lyrics Studio** (press `Space` while listening to stamp `0.01 s` LRC timestamps, nudge `±0.1 s`, edit raw LRC, save to cache read-only) and plugin online lyrics picker.
   - **Two-Tier Permission-Gated Plugin Host** (`QJSEngine` JS sandbox with 6 capabilities + `searchLyrics` / `searchMetadata` / `importPlaylist` hooks, plus **Pure-C ABI v1 Native Audio Container Plugins** via `ContainerPluginApi.h` / ADR-0004 for strictly read-only streaming format extensions; all plugins disabled by default).
-  - Opt-in networking (100% offline unless enabled, honoring HTTP/SOCKS5 proxy): **Subsonic / Navidrome**, **Jellyfin / Emby**, **WebDAV / AList** remote libraries, **UPnP / DLNA MediaRenderer** casting, **ListenBrainz / Maloja scrobbler**, **HTTP(S) Internet Radio** (ICY titles), **RSS 2.0 / iTunes Podcasts**, on-demand **MusicBrainz WS/2**, **OBS Studio Browser Source live overlay**, and **PIN-protected LAN Mobile Web Remote**.
+  - Opt-in networking (offline unless enabled, apart from a once-a-day update check you can turn off in *Settings → About*; honoring HTTP/SOCKS5 proxy): **Subsonic / Navidrome**, **Jellyfin / Emby**, **WebDAV / AList** remote libraries, **UPnP / DLNA MediaRenderer** casting, **ListenBrainz / Maloja scrobbler**, **HTTP(S) Internet Radio** (ICY titles), **RSS 2.0 / iTunes Podcasts**, on-demand **MusicBrainz WS/2**, **OBS Studio Browser Source live overlay**, and **PIN-protected LAN Mobile Web Remote**.
 - **6-Game Rhythm Libraries & Strictly Read-Only Defaults.**
   - Read-only scanning of **osu!** (`Songs/`, `collection.db` mirror + explicit backup-verified `collection.db` export + **procedural zero-copyright osu! Hitsound Preview Synthesizer**), **Malody**, **StepMania / Etterna / ITGmania**, **Quaver**, **Taiko** (`.tja`), and **Geometry Dash**; beatmap pack & speed-up rate pack grouping; synchronized **background video** & custom MV binding; **osu! Storyboard** GPU rendering (all 35 easings, RGB tint, additive blending); and **Kiai Time** visual pulse.
   - Read-only in-app metadata override editor + explicit lossless FFmpeg stream-copy **Tag Writer** (mandatory byte-verified `.opus.bak.<timestamp>` backup before replace), personal `#tags` with one-click filter chips, 1–5 star ratings, Weekly / Monthly / All-Time Listening Recap, third-party migration importer (foobar2000 / MusicBee / iTunes / `.xspf` / `.pls` / `.m3u8`), moved-file re-linker, and full user-data JSON backup & restore.
@@ -53,6 +53,14 @@ Opus ships with 100% complete **English**, **简体中文**, and **日本語** t
 - [Coding standards](docs/CODING_STANDARDS.md)
 - [Roadmap](docs/ROADMAP.md)
 
+## Download
+
+Get the installer or the portable zip from [Releases](https://github.com/cux-rn/Opus/releases). Windows 10/11, x64.
+
+- Builds are not code-signed yet, so Windows SmartScreen may warn on first launch: choose *More info → Run anyway*. Each release lists the SHA-256 of its files.
+- Opus checks once a day whether a newer release is out and shows it in the sidebar; it never downloads or installs anything by itself. Turn the check off in *Settings → About*.
+- Found a bug? [Open an issue](https://github.com/cux-rn/Opus/issues/new/choose) and attach `opus.log` (*Settings → About → Open Logs Folder*). What changed in each version: [CHANGELOG](CHANGELOG.md).
+
 ## Building & Portable Packaging
 
 Opus builds on Windows 10/11 with MSVC 2022, CMake 4+, Ninja, vcpkg, and Qt 6.11. Step-by-step instructions are in [docs/BUILDING.md](docs/BUILDING.md).
@@ -65,6 +73,6 @@ pwsh tools/package.ps1                             # self-contained portable Win
 
 ## License
 
-Opus is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE).
+Opus is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). The libraries and fonts it bundles keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Opus is an independent project. It is not affiliated with or endorsed by ppy Pty Ltd (osu!) or the developers of Malody. Opus does not include any osu! or Malody assets.

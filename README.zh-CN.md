@@ -32,7 +32,7 @@
   - **Auto-Mix 谐波 BPM 智能 DJ 串烧**（匀速律动 / 渐强燃脂 / 深夜放松三条能量曲线，原生支持 1×/2×/0.5× 倍速谐波衔接与艺人冷却，并可在「接下来播放」面板一键保存当前队列为永久歌单）。
   - 完整支持 **LRC / 增强 LRC / Apple Music `.ttml` / 网易云 `.yrc`** 逐字双语歌词（3 套样式），内置 **Opus 专属敲键歌词打轴工作室（LyricsStudioPanel）**（边听边按 `Space` 打 `0.01 s` 时间轴、±0.1 s 微调、原始 LRC 编辑、只读缓存保存）以及插件在线歌词候选面板。
   - **双层权限门控插件系统**：沙盒 JavaScript 插件宿主（`QJSEngine`，细粒度权限、默认禁用、`searchLyrics` / `searchMetadata` / `importPlaylist` 与生命周期钩子）+ **纯 C ABI v1 原生只读音频容器插件**（`ContainerPluginApi.h` / ADR-0004，支持外部扩展自定义音频格式而保持主仓零 DRM 洁净）。
-  - 全部联网能力默认关闭、按需触发且支持代理：**Subsonic / Navidrome**、**Jellyfin / Emby**、**WebDAV / AList** 远程曲库直连、**UPnP / DLNA 投屏**、**ListenBrainz / Maloja**、**HTTP(S) 网络电台**、**RSS 2.0 / iTunes 播客**、**MusicBrainz WS/2**、**OBS 直播浮层**与 **PIN 保护局域网手机遥控器**。
+  - 除每天一次的更新检查（可在「设置 → 关于」关闭）外，全部联网能力默认关闭、按需触发且支持代理：**Subsonic / Navidrome**、**Jellyfin / Emby**、**WebDAV / AList** 远程曲库直连、**UPnP / DLNA 投屏**、**ListenBrainz / Maloja**、**HTTP(S) 网络电台**、**RSS 2.0 / iTunes 播客**、**MusicBrainz WS/2**、**OBS 直播浮层**与 **PIN 保护局域网手机遥控器**。
 - **六大音游曲库一等公民与只读安全原则**：
   - 只读扫描 **osu!**（`Songs/`、`collection.db` 镜像 + 安全备份导出 + **零版权程序化 osu! 打击音实时合成预览**）、**Malody**、**StepMania / Etterna / ITGmania**、**Quaver**、**太鼓（`.tja`）**与 **Geometry Dash**；倍速包折叠与谱包识别；同步 **谱面背景视频** 与本地 MV 绑定；**osu! 故事版** GPU 渲染；**Kiai Time** 高潮律动。
   - 应用内只读标签覆盖编辑 + 显式触发的 FFmpeg 无损 stream-copy **标签写回器**（写前强制生成逐字节校验 `.opus.bak.<时间戳>` 备份，默认绝不改动音乐目录）、个人 `#tag` 标签与歌曲页一键筛选胶囊、1–5 星评分、7 天周报 / 30 天月报 / 全部听歌回顾、第三方播放器数据迁移导入（foobar2000 / MusicBee / iTunes / `.xspf` / `.pls` / `.m3u8`）、移动文件重新关联与 JSON 全量备份恢复。
@@ -53,6 +53,14 @@
 - [编码规范](docs/CODING_STANDARDS.md)
 - [路线图](docs/ROADMAP.md)
 
+## 下载
+
+从 [Releases](https://github.com/cux-rn/Opus/releases) 下载安装包或便携版 zip。支持 Windows 10/11 x64。
+
+- 目前安装包没有代码签名，第一次运行时 Windows SmartScreen 可能会拦一下：点「更多信息 → 仍要运行」。每个版本都会列出文件的 SHA-256。
+- Opus 每天检查一次有没有新版本，有的话显示在侧边栏；它不会自己下载或安装任何东西。可以在「设置 → 关于」关掉。
+- 遇到 bug 请[提交 Issue](https://github.com/cux-rn/Opus/issues/new/choose)，并附上 `opus.log`（「设置 → 关于 → 打开日志文件夹」）。各版本的变化见 [CHANGELOG](CHANGELOG.md)。
+
 ## 构建与便携版打包
 
 支持在 Windows 10/11 上使用 MSVC 2022、CMake 4+、Ninja、vcpkg 与 Qt 6.11 构建，详细步骤见 [docs/BUILDING.md](docs/BUILDING.md)。
@@ -65,6 +73,6 @@ pwsh tools/package.ps1                             # 生成自包含 Windows x64
 
 ## 许可证
 
-Opus 是自由软件，以 [GNU 通用公共许可证 v3.0 或更新版本](LICENSE)发布。
+Opus 是自由软件，以 [GNU 通用公共许可证 v3.0 或更新版本](LICENSE)发布。它附带的库和字体沿用各自的许可证，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 Opus 是独立项目，与 ppy Pty Ltd（osu!）及 Malody 的开发者没有任何关联，也没有得到他们的认可。Opus 不包含任何 osu! 或 Malody 的素材。

@@ -1,0 +1,19 @@
+name: Feature request / 功能建议
+description: An idea for Opus. / 给 Opus 的建议。
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do that Opus does not let you do? / 你想做到什么，现在做不到？
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work? / 你设想的做法
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: Seen it elsewhere? / 别的播放器里见过吗？
+      description: Links or screenshots help. / 链接或截图都有帮助。
