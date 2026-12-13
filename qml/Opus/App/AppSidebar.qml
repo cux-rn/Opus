@@ -421,14 +421,7 @@ Rectangle {
             selected: sidebar.fullScreen
             onClicked: sidebar.fullScreenToggled()
         }
-        SidebarItem {
-            width: parent.width
-            compact: sidebar.compact
-            iconName: "smart"
-            title: qsTr("Design Gallery")
-            selected: sidebar.galleryOpen
-            onClicked: sidebar.galleryToggled()
-        }
+        // The Design Gallery is a developer tool: no sidebar entry. Ctrl+Shift+G or --gallery opens it.
         SidebarItem {
             width: parent.width
             compact: sidebar.compact
