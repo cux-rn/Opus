@@ -2058,24 +2058,24 @@
         <translation>星光喷泉</translation>
     </message>
     <message>
-        <source>Aurora Silk</source>
-        <translation>极光星穹</translation>
+        <source>Stage Spotlight</source>
+        <translation>舞台追光</translation>
     </message>
     <message>
-        <source>Prism Flare</source>
-        <translation>光学棱镜</translation>
+        <source>Quad Chase</source>
+        <translation>四角律动</translation>
     </message>
     <message>
         <source>Entry Burst</source>
         <translation>入段爆发特效</translation>
     </message>
     <message>
-        <source>Nova Rings</source>
-        <translation>星环冲击</translation>
+        <source>Star Arcs</source>
+        <translation>礼花弧线</translation>
     </message>
     <message>
-        <source>Fireflies</source>
-        <translation>极光浮尘</translation>
+        <source>Quad Fountain</source>
+        <translation>四柱星瀑</translation>
     </message>
     <message>
         <source>Side Glow</source>

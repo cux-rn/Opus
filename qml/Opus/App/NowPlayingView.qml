@@ -5135,7 +5135,7 @@ Item {
                             }
                         }
 
-                        // Kiai Lighting Style switcher (3x2 grid: Side Glow / Aurora Silk / Prism Flare / Soft Beams / Both / Off)
+                        // Kiai Lighting Style switcher (3x2 grid: Both (default) / Side Glow / Soft Beams / Stage Spotlight / Quad Chase / Off)
                         Label {
                             leftPadding: Theme.spacing.s4
                             text: qsTr("Kiai Lighting")
@@ -5151,11 +5151,11 @@ Item {
 
                             Repeater {
                                 model: [
-                                    { id: "side", label: qsTr("Side Glow") },
-                                    { id: "aurora", label: qsTr("Aurora Silk") },
-                                    { id: "prism", label: qsTr("Prism Flare") },
-                                    { id: "beams", label: qsTr("Soft Beams") },
                                     { id: "both", label: qsTr("Both") },
+                                    { id: "side", label: qsTr("Side Glow") },
+                                    { id: "beams", label: qsTr("Soft Beams") },
+                                    { id: "halo", label: qsTr("Stage Spotlight") },
+                                    { id: "quad", label: qsTr("Quad Chase") },
                                     { id: "off", label: qsTr("Off") }
                                 ]
 
@@ -5192,7 +5192,7 @@ Item {
                             }
                         }
 
-                        // Independent Kiai Entry Burst switcher (Star Fountain / Nova Rings / Fireflies / Off)
+                        // Independent Kiai Entry Burst switcher (Star Fountain / Star Arcs / Quad Fountain / Off)
                         Label {
                             leftPadding: Theme.spacing.s4
                             text: qsTr("Entry Burst")
@@ -5207,8 +5207,8 @@ Item {
                             Repeater {
                                 model: [
                                     { id: "stars", label: qsTr("Star Fountain") },
-                                    { id: "nova", label: qsTr("Nova Rings") },
-                                    { id: "motes", label: qsTr("Fireflies") },
+                                    { id: "arc", label: qsTr("Star Arcs") },
+                                    { id: "quadstars", label: qsTr("Quad Fountain") },
                                     { id: "off", label: qsTr("Off") }
                                 ]
 

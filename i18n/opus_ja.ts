@@ -2130,24 +2130,24 @@
         <translation>スター噴水</translation>
     </message>
     <message>
-        <source>Aurora Silk</source>
-        <translation>オーロラ</translation>
+        <source>Stage Spotlight</source>
+        <translation>ステージ追光</translation>
     </message>
     <message>
-        <source>Prism Flare</source>
-        <translation>プリズム光</translation>
+        <source>Quad Chase</source>
+        <translation>四隅チェイス</translation>
     </message>
     <message>
         <source>Entry Burst</source>
         <translation>突入エフェクト</translation>
     </message>
     <message>
-        <source>Nova Rings</source>
-        <translation>ノヴァリング</translation>
+        <source>Star Arcs</source>
+        <translation>スターアーチ</translation>
     </message>
     <message>
-        <source>Fireflies</source>
-        <translation>光塵ホタル</translation>
+        <source>Quad Fountain</source>
+        <translation>4柱スター噴水</translation>
     </message>
     <message>
         <source>Side Glow</source>

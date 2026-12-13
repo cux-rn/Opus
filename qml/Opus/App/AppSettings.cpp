@@ -135,7 +135,7 @@ struct SettingsState {
     double orbLyricsBackOpacity = 0.34;
     double orbLyricsGlow = 1.0;
     bool orbLyricsShowRails = true;
-    QString kiaiLightStyle = QStringLiteral("side");
+    QString kiaiLightStyle = QStringLiteral("both");
     double kiaiLightIntensity = 1.0;
     QString kiaiBurstStyle = QStringLiteral("stars");
     bool kiaiBubblesEnabled = true;
@@ -611,15 +611,15 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
         std::clamp(settings.value(QStringLiteral("visuals/orbLyricsGlow"), 1.0).toDouble(), 0.0, 2.00);
     s.orbLyricsShowRails = settings.value(QStringLiteral("visuals/orbLyricsShowRails"), true).toBool();
     {
-        const QString ks = settings.value(QStringLiteral("visuals/kiaiLightStyle"), QStringLiteral("side"))
+        const QString ks = settings.value(QStringLiteral("visuals/kiaiLightStyle"), QStringLiteral("both"))
                                .toString()
                                .trimmed()
                                .toLower();
-        s.kiaiLightStyle = (ks == QLatin1String("side") || ks == QLatin1String("aurora") ||
-                            ks == QLatin1String("prism") || ks == QLatin1String("beams") ||
-                            ks == QLatin1String("both") || ks == QLatin1String("off"))
+        s.kiaiLightStyle = (ks == QLatin1String("both") || ks == QLatin1String("side") ||
+                            ks == QLatin1String("beams") || ks == QLatin1String("halo") ||
+                            ks == QLatin1String("quad") || ks == QLatin1String("off"))
                                ? ks
-                               : QStringLiteral("side");
+                               : QStringLiteral("both");
     }
     s.kiaiLightIntensity =
         std::clamp(settings.value(QStringLiteral("visuals/kiaiLightIntensity"), 1.0).toDouble(), 0.30, 1.60);
@@ -630,8 +630,8 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
                                .toString()
                                .trimmed()
                                .toLower();
-        s.kiaiBurstStyle = (kb == QLatin1String("stars") || kb == QLatin1String("nova") ||
-                            kb == QLatin1String("motes") || kb == QLatin1String("off"))
+        s.kiaiBurstStyle = (kb == QLatin1String("stars") || kb == QLatin1String("arc") ||
+                            kb == QLatin1String("quadstars") || kb == QLatin1String("off"))
                                ? kb
                                : defBurst;
         s.kiaiBubblesEnabled = (s.kiaiBurstStyle != QLatin1String("off"));
@@ -746,7 +746,7 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.orbLyricsBackOpacity = 0.34;
     s.orbLyricsGlow = 1.0;
     s.orbLyricsShowRails = true;
-    s.kiaiLightStyle = QStringLiteral("side");
+    s.kiaiLightStyle = QStringLiteral("both");
     s.kiaiLightIntensity = 1.0;
     s.kiaiBurstStyle = QStringLiteral("stars");
     s.kiaiBubblesEnabled = true;
@@ -2708,11 +2708,11 @@ QString AppSettings::kiaiLightStyle() const {
 
 void AppSettings::setKiaiLightStyle(const QString& style) {
     const QString norm = style.trimmed().toLower();
-    const QString valid = (norm == QLatin1String("side") || norm == QLatin1String("aurora") ||
-                           norm == QLatin1String("prism") || norm == QLatin1String("beams") ||
-                           norm == QLatin1String("both") || norm == QLatin1String("off"))
+    const QString valid = (norm == QLatin1String("both") || norm == QLatin1String("side") ||
+                           norm == QLatin1String("beams") || norm == QLatin1String("halo") ||
+                           norm == QLatin1String("quad") || norm == QLatin1String("off"))
                               ? norm
-                              : QStringLiteral("side");
+                              : QStringLiteral("both");
     if (valid == state().kiaiLightStyle) {
         return;
     }
@@ -2745,8 +2745,8 @@ QString AppSettings::kiaiBurstStyle() const {
 
 void AppSettings::setKiaiBurstStyle(const QString& style) {
     const QString norm = style.trimmed().toLower();
-    const QString valid = (norm == QLatin1String("stars") || norm == QLatin1String("nova") ||
-                           norm == QLatin1String("motes") || norm == QLatin1String("off"))
+    const QString valid = (norm == QLatin1String("stars") || norm == QLatin1String("arc") ||
+                           norm == QLatin1String("quadstars") || norm == QLatin1String("off"))
                               ? norm
                               : QStringLiteral("stars");
     if (valid == state().kiaiBurstStyle) {
@@ -2821,7 +2821,7 @@ void AppSettings::resetVisualEffects() {
     s.orbLyricsBackOpacity = 0.34;
     s.orbLyricsGlow = 1.0;
     s.orbLyricsShowRails = true;
-    s.kiaiLightStyle = QStringLiteral("side");
+    s.kiaiLightStyle = QStringLiteral("both");
     s.kiaiLightIntensity = 1.0;
     s.kiaiBurstStyle = QStringLiteral("stars");
     s.kiaiBubblesEnabled = true;
@@ -2861,7 +2861,7 @@ void AppSettings::resetVisualEffects() {
     settings.setValue(QStringLiteral("visuals/orbLyricsBackOpacity"), 0.34);
     settings.setValue(QStringLiteral("visuals/orbLyricsGlow"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbLyricsShowRails"), true);
-    settings.setValue(QStringLiteral("visuals/kiaiLightStyle"), QStringLiteral("side"));
+    settings.setValue(QStringLiteral("visuals/kiaiLightStyle"), QStringLiteral("both"));
     settings.setValue(QStringLiteral("visuals/kiaiLightIntensity"), 1.0);
     settings.setValue(QStringLiteral("visuals/kiaiBurstStyle"), QStringLiteral("stars"));
     settings.setValue(QStringLiteral("visuals/kiaiBubblesEnabled"), true);

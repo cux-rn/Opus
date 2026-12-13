@@ -202,13 +202,12 @@ class AppSettings : public QObject {
     /// 3D Orbital Lyrics luminous orbital rail hairlines toggle (default true).
     Q_PROPERTY(bool orbLyricsShowRails READ orbLyricsShowRails WRITE setOrbLyricsShowRails NOTIFY
                    visualEffectsChanged)
-    /// Kiai stage lighting style: "side", "aurora", "prism", "beams", "both", or "off" (default "side").
+    /// Kiai stage lighting style: "both" (default), "side", "beams", "halo", "quad", or "off".
     Q_PROPERTY(QString kiaiLightStyle READ kiaiLightStyle WRITE setKiaiLightStyle NOTIFY visualEffectsChanged)
     /// Kiai stage lighting brightness multiplier in [0.30, 1.60] (default 1.00).
     Q_PROPERTY(double kiaiLightIntensity READ kiaiLightIntensity WRITE setKiaiLightIntensity NOTIFY
                    visualEffectsChanged)
-    /// One-shot Kiai entry burst style: "stars" (osu! StarFountain), "nova" (triple optical rings),
-    /// "motes" (horizon aurora fireflies), or "off" (default "stars").
+    /// One-shot Kiai entry burst style: "stars" (default), "arc", "quadstars", or "off".
     Q_PROPERTY(QString kiaiBurstStyle READ kiaiBurstStyle WRITE setKiaiBurstStyle NOTIFY visualEffectsChanged)
     /// Legacy boolean mirror of `kiaiBurstStyle != "off"` (preserved for compatibility).
     Q_PROPERTY(bool kiaiBubblesEnabled READ kiaiBubblesEnabled WRITE setKiaiBubblesEnabled NOTIFY
