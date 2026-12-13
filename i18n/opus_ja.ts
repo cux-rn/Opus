@@ -2127,7 +2127,27 @@
     </message>
     <message>
         <source>Star Fountain</source>
-        <translation>突入スター噴水</translation>
+        <translation>スター噴水</translation>
+    </message>
+    <message>
+        <source>Aurora Silk</source>
+        <translation>オーロラ</translation>
+    </message>
+    <message>
+        <source>Prism Flare</source>
+        <translation>プリズム光</translation>
+    </message>
+    <message>
+        <source>Entry Burst</source>
+        <translation>突入エフェクト</translation>
+    </message>
+    <message>
+        <source>Nova Rings</source>
+        <translation>ノヴァリング</translation>
+    </message>
+    <message>
+        <source>Fireflies</source>
+        <translation>光塵ホタル</translation>
     </message>
     <message>
         <source>Side Glow</source>

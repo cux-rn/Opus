@@ -2055,7 +2055,27 @@
     </message>
     <message>
         <source>Star Fountain</source>
-        <translation>入段星泉</translation>
+        <translation>星光喷泉</translation>
+    </message>
+    <message>
+        <source>Aurora Silk</source>
+        <translation>极光星穹</translation>
+    </message>
+    <message>
+        <source>Prism Flare</source>
+        <translation>光学棱镜</translation>
+    </message>
+    <message>
+        <source>Entry Burst</source>
+        <translation>入段爆发特效</translation>
+    </message>
+    <message>
+        <source>Nova Rings</source>
+        <translation>星环冲击</translation>
+    </message>
+    <message>
+        <source>Fireflies</source>
+        <translation>极光浮尘</translation>
     </message>
     <message>
         <source>Side Glow</source>

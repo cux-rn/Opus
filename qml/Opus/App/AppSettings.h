@@ -202,13 +202,15 @@ class AppSettings : public QObject {
     /// 3D Orbital Lyrics luminous orbital rail hairlines toggle (default true).
     Q_PROPERTY(bool orbLyricsShowRails READ orbLyricsShowRails WRITE setOrbLyricsShowRails NOTIFY
                    visualEffectsChanged)
-    /// Kiai stage lighting style: "side" (alternating Gaussian side glow), "beams" (soft volumetric
-    /// sweeping beams), "both" (balanced side glow + beams), or "off" (default "side").
+    /// Kiai stage lighting style: "side", "aurora", "prism", "beams", "both", or "off" (default "side").
     Q_PROPERTY(QString kiaiLightStyle READ kiaiLightStyle WRITE setKiaiLightStyle NOTIFY visualEffectsChanged)
     /// Kiai stage lighting brightness multiplier in [0.30, 1.60] (default 1.00).
     Q_PROPERTY(double kiaiLightIntensity READ kiaiLightIntensity WRITE setKiaiLightIntensity NOTIFY
                    visualEffectsChanged)
-    /// One-shot rising translucent glass-bubble fountain at Kiai entry (default true).
+    /// One-shot Kiai entry burst style: "stars" (osu! StarFountain), "nova" (triple optical rings),
+    /// "motes" (horizon aurora fireflies), or "off" (default "stars").
+    Q_PROPERTY(QString kiaiBurstStyle READ kiaiBurstStyle WRITE setKiaiBurstStyle NOTIFY visualEffectsChanged)
+    /// Legacy boolean mirror of `kiaiBurstStyle != "off"` (preserved for compatibility).
     Q_PROPERTY(bool kiaiBubblesEnabled READ kiaiBubblesEnabled WRITE setKiaiBubblesEnabled NOTIFY
                    visualEffectsChanged)
     /// When enabled, playing a local lossless/music file automatically borrows exact timing points,
@@ -442,6 +444,8 @@ public:
     void setKiaiLightStyle(const QString& style);
     [[nodiscard]] double kiaiLightIntensity() const;
     void setKiaiLightIntensity(double intensity);
+    [[nodiscard]] QString kiaiBurstStyle() const;
+    void setKiaiBurstStyle(const QString& style);
     [[nodiscard]] bool kiaiBubblesEnabled() const;
     void setKiaiBubblesEnabled(bool enabled);
     [[nodiscard]] bool crossSourceCompanion() const;

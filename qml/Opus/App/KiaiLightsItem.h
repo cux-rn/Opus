@@ -12,12 +12,19 @@
 
 namespace opus::ui {
 
-/// Single-draw-call GPU additive Kiai Time stage lighting:
-/// 1. Calibrated alternating Left <-> Right curved elliptical Gaussian side-blooms + edge rims.
-/// 2. Optional redesigned cinematic soft-Gaussian sweeping concert beams ("side" / "beams" / "both" / "off").
-/// 3. Authentic osu!-style twin vertical `StarFountain` geysers flanking the Beat Orb: a continuous
-///    ~0.62 s upward stream of soft-bloomed 5-pointed stars erupting ONCE right at Kiai entry,
-///    building a luminous pillar at the base and fanning gracefully under gravity at the crest.
+/// Single-draw-call GPU additive Kiai Time stage lighting with selectable optical presets:
+/// - "side":   Calibrated osu!lazer alternating Left <-> Right Gaussian side-blooms + edge rims.
+/// - "aurora": Flowing 3-layer iridescent silk-aurora curtains with beat-driven lateral wave ripples.
+/// - "prism":  Cinema anamorphic horizontal lens flare + expanding chromatic acoustic resonance rings.
+/// - "beams":  Soft 6-slice Gaussian-cross-section sweeping concert beams.
+/// - "both":   Balanced alternating side-blooms + soft volumetric beams.
+/// - "off":    Stage lighting off.
+///
+/// Paired independently with selectable one-shot Kiai entry bursts (`burstStyle`):
+/// - "stars":  Authentic osu! twin vertical soft-bloomed 5-pointed StarFountain geyser.
+/// - "nova":   Triple staggered chromatic optical shock-rings + delicate radial light sparks.
+/// - "motes":  Weightless twinkling horizon fireflies rising smoothly across the stage.
+/// - "off":    Entry burst off.
 ///
 /// Costs 0.00 ms when idle outside Kiai Time. Respects reduce-motion via `active`.
 /// [thread: ui / render]
@@ -29,12 +36,12 @@ class KiaiLightsItem : public QQuickItem {
     Q_PROPERTY(bool kiai READ kiai WRITE setKiai NOTIFY kiaiChanged)
     Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
     Q_PROPERTY(bool stageMode READ stageMode WRITE setStageMode NOTIFY visualChanged)
-    /// Lighting style: "side" | "beams" | "both" | "off"
+    /// Lighting style: "side" | "aurora" | "prism" | "beams" | "both" | "off"
     Q_PROPERTY(QString lightStyle READ lightStyle WRITE setLightStyle NOTIFY visualChanged)
     /// Brightness multiplier in [0.30, 1.60] (calibrated so 1.0 never clips/overexposes).
     Q_PROPERTY(double lightIntensity READ lightIntensity WRITE setLightIntensity NOTIFY visualChanged)
-    /// Enables the one-shot twin vertical osu! StarFountain geyser at Kiai entry.
-    Q_PROPERTY(bool bubblesEnabled READ bubblesEnabled WRITE setBubblesEnabled NOTIFY visualChanged)
+    /// One-shot Kiai entry burst style: "stars" | "nova" | "motes" | "off"
+    Q_PROPERTY(QString burstStyle READ burstStyle WRITE setBurstStyle NOTIFY visualChanged)
     Q_PROPERTY(QColor accentColor READ accentColor WRITE setAccentColor NOTIFY visualChanged)
     Q_PROPERTY(double trackPositionMs READ trackPositionMs WRITE setTrackPositionMs NOTIFY timingChanged)
     Q_PROPERTY(QVariantList timingPoints READ timingPoints WRITE setTimingPoints NOTIFY timingChanged)
@@ -46,6 +53,7 @@ class KiaiLightsItem : public QQuickItem {
 
 public:
     static constexpr int kMaxStars = 128;
+    static constexpr int kMaxRings = 8;
 
     explicit KiaiLightsItem(QQuickItem* parent = nullptr);
 
@@ -67,8 +75,8 @@ public:
     [[nodiscard]] double lightIntensity() const { return m_lightIntensity; }
     void setLightIntensity(double intensity);
 
-    [[nodiscard]] bool bubblesEnabled() const { return m_bubblesEnabled; }
-    void setBubblesEnabled(bool enabled);
+    [[nodiscard]] QString burstStyle() const { return m_burstStyle; }
+    void setBurstStyle(const QString& style);
 
     [[nodiscard]] QColor accentColor() const { return m_accentColor; }
     void setAccentColor(const QColor& color);
@@ -93,10 +101,10 @@ public:
 
     [[nodiscard]] bool animating() const { return m_animating; }
 
-    /// Advances smooth Kiai envelope, alternating left/right beat flashes, and StarFountain geyser.
+    /// Advances smooth Kiai envelope, beat pulses, aurora waves, rings, and entry bursts.
     Q_INVOKABLE void step(double dtMs);
 
-    /// Immediately clears all active glow and stars (e.g. on track change or reduce-motion).
+    /// Immediately clears all active glow, rings, and particles.
     Q_INVOKABLE void reset();
 
 signals:
@@ -112,6 +120,12 @@ protected:
     QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
 
 private:
+    enum class ParticleVisual : std::uint8_t {
+        Star = 0,  ///< Soft-bloomed 5-pointed osu! StarFountain star
+        Orb = 1,   ///< Twinkling soft aurora firefly bokeh orb
+        Spark = 2, ///< Crisp radial optical micro-spark for Nova entry
+    };
+
     struct TimingSegment {
         double timeMs = 0.0;
         double beatLengthMs = 500.0;
@@ -121,22 +135,41 @@ private:
     struct Star {
         bool alive = false;
         bool fromRight = false;
-        float x = 0.0f;  ///< normalized [0..1] viewport X
-        float y = 0.0f;  ///< normalized [0..1] viewport Y
-        float vx = 0.0f; ///< normalized units / sec
-        float vy = 0.0f; ///< normalized units / sec
+        ParticleVisual visual = ParticleVisual::Star;
+        float x = 0.0f;
+        float y = 0.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
         float gravity = 1.15f;
         float drag = 0.45f;
+        float wobbleAmp = 0.0f;
+        float wobbleFreq = 2.0f;
+        float wobblePhase = 0.0f;
         float age = 0.0f;
         float life = 1.6f;
-        float radius = 24.0f; ///< pixels at reference scale
+        float radius = 24.0f;
         float angle = 0.0f;
         float spin = 0.0f;
         float alpha = 0.85f;
     };
 
+    struct OpticalRing {
+        bool alive = false;
+        float delay = 0.0f; ///< Stagger delay in seconds before ring launches
+        float age = 0.0f;
+        float life = 1.15f;
+        float startRadiusFrac = 0.10f; ///< Relative to min(w, h)
+        float endRadiusFrac = 0.95f;   ///< Relative to hypot(w, h) * 0.55
+        float thickness = 28.0f;
+        float intensity = 0.32f;
+        float hueShift = 0.0f; ///< Subtle chromatic dispersion offset
+    };
+
     float nextRand();
     void spawnFountainStar(bool fromRight);
+    void spawnNovaBurst();
+    void spawnAuroraFireflies(int count);
+    void spawnResonanceRing(float delaySec, float lifeSec, float thickness, float intensity, float hueShift);
     void syncAnimating();
 
     bool m_active = false;
@@ -145,7 +178,7 @@ private:
     bool m_stageMode = false;
     QString m_lightStyle = QStringLiteral("side");
     double m_lightIntensity = 1.0;
-    bool m_bubblesEnabled = true;
+    QString m_burstStyle = QStringLiteral("stars");
     QColor m_accentColor = QColor(255, 102, 171);
     double m_trackPositionMs = 0.0;
     QVariantList m_timingPoints;
@@ -161,7 +194,7 @@ private:
     double m_lastTpTimeMs = -1e12;
     bool m_nextIsRight = false;
 
-    // Vivid alternating left/right flash, corner bloom, beat breath & entry ignition envelopes
+    // Smooth envelopes & aurora wave propagation clock
     float m_timeSec = 0.0f;
     float m_kiaiMix = 0.0f;
     float m_leftFlash = 0.0f;
@@ -169,16 +202,21 @@ private:
     float m_beatBreath = 0.0f;
     float m_entryBreath = 0.0f;
     float m_smoothEnergy = 0.0f;
+    float m_auroraWaveAge = 10.0f;
 
-    // One-shot Kiai-entry continuous StarFountain geyser timer (emits ~0.62 s column, then stops)
+    // One-shot Kiai-entry continuous StarFountain geyser timer
     float m_fountainTimeLeft = 0.0f;
     float m_fountainSpawnAcc = 0.0f;
 
-    // Deterministic fast PRNG & fixed-capacity soft-bloomed 5-pointed star pool
+    // Deterministic fast PRNG & fixed-capacity pools
     std::uint32_t m_rngState = 0x5A17C931u;
     std::array<Star, kMaxStars> m_stars{};
     int m_nextStarCursor = 0;
     int m_activeStarCount = 0;
+
+    std::array<OpticalRing, kMaxRings> m_rings{};
+    int m_nextRingCursor = 0;
+    int m_activeRingCount = 0;
 };
 
 } // namespace opus::ui

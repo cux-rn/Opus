@@ -814,13 +814,13 @@ Item {
             id: kiaiLights
             anchors.fill: parent
             active: overlay.visible && !overlay.cinemaMode && !Motion.reduceMotion
-                && (AppSettings.kiaiLightStyle !== "off" || AppSettings.kiaiBubblesEnabled)
+                && (AppSettings.kiaiLightStyle !== "off" || AppSettings.kiaiBurstStyle !== "off")
             kiai: PlaybackController.kiaiActive
             playing: PlaybackController.playing
             stageMode: overlay.orbStageMode
             lightStyle: AppSettings.kiaiLightStyle
             lightIntensity: AppSettings.kiaiLightIntensity
-            bubblesEnabled: AppSettings.kiaiBubblesEnabled
+            burstStyle: AppSettings.kiaiBurstStyle
             accentColor: overlay.stageAccent
             trackPositionMs: stage.smoothPosition * 1000.0
             timingPoints: PlaybackController.beatTimingPoints
@@ -5135,55 +5135,25 @@ Item {
                             }
                         }
 
-                        // Kiai Lighting Style switcher (Side Glow / Soft Beams / Both / Off) for live A/B comparison
-                        Item {
-                            width: parent.width
-                            height: 18
-
-                            Label {
-                                anchors.left: parent.left
-                                anchors.leftMargin: Theme.spacing.s4
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("Kiai Lighting")
-                                textStyle: Theme.typography.caption
-                                color: Theme.darkPalette.labelPrimary
-                            }
-                            Rectangle {
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: kiaiBubbleToggleLbl.implicitWidth + Theme.spacing.s12
-                                height: 18
-                                radius: height / 2
-                                color: AppSettings.kiaiBubblesEnabled
-                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
-                                    : (kiaiBubbleToggleArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
-                                border.width: AppSettings.kiaiBubblesEnabled ? 1 : 0
-                                border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.55)
-
-                                Label {
-                                    id: kiaiBubbleToggleLbl
-                                    anchors.centerIn: parent
-                                    text: qsTr("Star Fountain")
-                                    textStyle: Theme.typography.micro
-                                    color: AppSettings.kiaiBubblesEnabled ? overlay.stageAccent : Theme.darkPalette.labelSecondary
-                                }
-                                MouseArea {
-                                    id: kiaiBubbleToggleArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: AppSettings.kiaiBubblesEnabled = !AppSettings.kiaiBubblesEnabled
-                                }
-                            }
+                        // Kiai Lighting Style switcher (3x2 grid: Side Glow / Aurora Silk / Prism Flare / Soft Beams / Both / Off)
+                        Label {
+                            leftPadding: Theme.spacing.s4
+                            text: qsTr("Kiai Lighting")
+                            textStyle: Theme.typography.caption
+                            color: Theme.darkPalette.labelPrimary
                         }
 
-                        Row {
+                        Grid {
                             width: parent.width
-                            spacing: Theme.spacing.s4
+                            columns: 3
+                            rowSpacing: Theme.spacing.s4
+                            columnSpacing: Theme.spacing.s4
 
                             Repeater {
                                 model: [
                                     { id: "side", label: qsTr("Side Glow") },
+                                    { id: "aurora", label: qsTr("Aurora Silk") },
+                                    { id: "prism", label: qsTr("Prism Flare") },
                                     { id: "beams", label: qsTr("Soft Beams") },
                                     { id: "both", label: qsTr("Both") },
                                     { id: "off", label: qsTr("Off") }
@@ -5193,7 +5163,7 @@ Item {
                                     id: kiaiStyleChip
                                     required property var modelData
                                     readonly property bool selected: AppSettings.kiaiLightStyle === String(kiaiStyleChip.modelData.id)
-                                    width: Math.floor((visualMenuCol.width - 3 * Theme.spacing.s4) / 4)
+                                    width: Math.floor((visualMenuCol.width - 2 * Theme.spacing.s4) / 3)
                                     height: 24
                                     radius: Theme.radius.r8
                                     color: selected
@@ -5222,9 +5192,62 @@ Item {
                             }
                         }
 
+                        // Independent Kiai Entry Burst switcher (Star Fountain / Nova Rings / Fireflies / Off)
+                        Label {
+                            leftPadding: Theme.spacing.s4
+                            text: qsTr("Entry Burst")
+                            textStyle: Theme.typography.caption
+                            color: Theme.darkPalette.labelPrimary
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Repeater {
+                                model: [
+                                    { id: "stars", label: qsTr("Star Fountain") },
+                                    { id: "nova", label: qsTr("Nova Rings") },
+                                    { id: "motes", label: qsTr("Fireflies") },
+                                    { id: "off", label: qsTr("Off") }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: kiaiBurstChip
+                                    required property var modelData
+                                    readonly property bool selected: AppSettings.kiaiBurstStyle === String(kiaiBurstChip.modelData.id)
+                                    width: Math.floor((visualMenuCol.width - 3 * Theme.spacing.s4) / 4)
+                                    height: 24
+                                    radius: Theme.radius.r8
+                                    color: selected
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                                        : (kiaiBurstArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+                                    border.width: selected ? 1 : 0
+                                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.62)
+
+                                    Label {
+                                        anchors.centerIn: parent
+                                        width: parent.width - 4
+                                        horizontalAlignment: Text.AlignHCenter
+                                        elide: Text.ElideRight
+                                        text: String(kiaiBurstChip.modelData.label)
+                                        textStyle: Theme.typography.micro
+                                        color: kiaiBurstChip.selected ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                                    }
+                                    MouseArea {
+                                        id: kiaiBurstArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: AppSettings.kiaiBurstStyle = String(kiaiBurstChip.modelData.id)
+                                    }
+                                }
+                            }
+                        }
+
                         // Kiai Lighting Brightness slider (30% .. 160%)
                         Column {
-                            visible: AppSettings.kiaiLightStyle !== "off"
+                            visible: AppSettings.kiaiLightStyle !== "off" || AppSettings.kiaiBurstStyle !== "off"
                             width: parent.width
                             spacing: 2
 
