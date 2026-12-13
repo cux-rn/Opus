@@ -202,6 +202,15 @@ class AppSettings : public QObject {
     /// 3D Orbital Lyrics luminous orbital rail hairlines toggle (default true).
     Q_PROPERTY(bool orbLyricsShowRails READ orbLyricsShowRails WRITE setOrbLyricsShowRails NOTIFY
                    visualEffectsChanged)
+    /// Kiai stage lighting style: "side" (alternating Gaussian side glow), "beams" (soft volumetric
+    /// sweeping beams), "both" (balanced side glow + beams), or "off" (default "side").
+    Q_PROPERTY(QString kiaiLightStyle READ kiaiLightStyle WRITE setKiaiLightStyle NOTIFY visualEffectsChanged)
+    /// Kiai stage lighting brightness multiplier in [0.30, 1.60] (default 1.00).
+    Q_PROPERTY(double kiaiLightIntensity READ kiaiLightIntensity WRITE setKiaiLightIntensity NOTIFY
+                   visualEffectsChanged)
+    /// One-shot rising translucent glass-bubble fountain at Kiai entry (default true).
+    Q_PROPERTY(bool kiaiBubblesEnabled READ kiaiBubblesEnabled WRITE setKiaiBubblesEnabled NOTIFY
+                   visualEffectsChanged)
     /// When enabled, playing a local lossless/music file automatically borrows exact timing points,
     /// Kiai glow, background video, storyboard, and hitsounds from a matching indexed osu!/Malody chart.
     Q_PROPERTY(bool crossSourceCompanion READ crossSourceCompanion WRITE setCrossSourceCompanion NOTIFY
@@ -429,6 +438,12 @@ public:
     void setOrbLyricsGlow(double glow);
     [[nodiscard]] bool orbLyricsShowRails() const;
     void setOrbLyricsShowRails(bool show);
+    [[nodiscard]] QString kiaiLightStyle() const;
+    void setKiaiLightStyle(const QString& style);
+    [[nodiscard]] double kiaiLightIntensity() const;
+    void setKiaiLightIntensity(double intensity);
+    [[nodiscard]] bool kiaiBubblesEnabled() const;
+    void setKiaiBubblesEnabled(bool enabled);
     [[nodiscard]] bool crossSourceCompanion() const;
     void setCrossSourceCompanion(bool enabled);
     Q_INVOKABLE void resetVisualEffects();

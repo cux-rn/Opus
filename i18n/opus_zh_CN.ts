@@ -2050,6 +2050,30 @@
         <translation>采用 A-B</translation>
     </message>
     <message>
+        <source>Kiai Lighting</source>
+        <translation>Kiai 舞台光效</translation>
+    </message>
+    <message>
+        <source>Entry Bubbles</source>
+        <translation>入段气泡</translation>
+    </message>
+    <message>
+        <source>Side Glow</source>
+        <translation>左右柔光</translation>
+    </message>
+    <message>
+        <source>Soft Beams</source>
+        <translation>柔光光束</translation>
+    </message>
+    <message>
+        <source>Both</source>
+        <translation>柔光+光束</translation>
+    </message>
+    <message>
+        <source>Kiai Brightness</source>
+        <translation>Kiai 光效亮度</translation>
+    </message>
+    <message>
         <source>Spectrum Bars</source>
         <translation>频谱柱数</translation>
     </message>

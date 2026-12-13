@@ -2122,6 +2122,30 @@
         <translation>A-B から</translation>
     </message>
     <message>
+        <source>Kiai Lighting</source>
+        <translation>Kiai ライティング</translation>
+    </message>
+    <message>
+        <source>Entry Bubbles</source>
+        <translation>突入バブル</translation>
+    </message>
+    <message>
+        <source>Side Glow</source>
+        <translation>サイド光</translation>
+    </message>
+    <message>
+        <source>Soft Beams</source>
+        <translation>ソフトビーム</translation>
+    </message>
+    <message>
+        <source>Both</source>
+        <translation>両方</translation>
+    </message>
+    <message>
+        <source>Kiai Brightness</source>
+        <translation>Kiai 明るさ</translation>
+    </message>
+    <message>
         <source>Spectrum Bars</source>
         <translation>スペクトラム本数</translation>
     </message>

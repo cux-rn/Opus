@@ -135,6 +135,9 @@ struct SettingsState {
     double orbLyricsBackOpacity = 0.34;
     double orbLyricsGlow = 1.0;
     bool orbLyricsShowRails = true;
+    QString kiaiLightStyle = QStringLiteral("side");
+    double kiaiLightIntensity = 1.0;
+    bool kiaiBubblesEnabled = true;
     bool crossSourceCompanion = true;
     bool desktopLyricsOpen = false;
     bool desktopLyricsLocked = false;
@@ -606,6 +609,19 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
     s.orbLyricsGlow =
         std::clamp(settings.value(QStringLiteral("visuals/orbLyricsGlow"), 1.0).toDouble(), 0.0, 2.00);
     s.orbLyricsShowRails = settings.value(QStringLiteral("visuals/orbLyricsShowRails"), true).toBool();
+    {
+        const QString ks = settings.value(QStringLiteral("visuals/kiaiLightStyle"), QStringLiteral("side"))
+                               .toString()
+                               .trimmed()
+                               .toLower();
+        s.kiaiLightStyle = (ks == QLatin1String("side") || ks == QLatin1String("beams") ||
+                            ks == QLatin1String("both") || ks == QLatin1String("off"))
+                               ? ks
+                               : QStringLiteral("side");
+    }
+    s.kiaiLightIntensity =
+        std::clamp(settings.value(QStringLiteral("visuals/kiaiLightIntensity"), 1.0).toDouble(), 0.30, 1.60);
+    s.kiaiBubblesEnabled = settings.value(QStringLiteral("visuals/kiaiBubblesEnabled"), true).toBool();
     s.crossSourceCompanion = settings.value(QStringLiteral("library/crossSourceCompanion"), true).toBool();
     s.desktopLyricsFontSize =
         std::clamp(settings.value(QStringLiteral("desktopLyrics/fontSize"), 28).toInt(), 18, 48);
@@ -716,6 +732,9 @@ void AppSettings::setFilePathForTests(const QString& path) {
     s.orbLyricsBackOpacity = 0.34;
     s.orbLyricsGlow = 1.0;
     s.orbLyricsShowRails = true;
+    s.kiaiLightStyle = QStringLiteral("side");
+    s.kiaiLightIntensity = 1.0;
+    s.kiaiBubblesEnabled = true;
     s.crossSourceCompanion = true;
     s.desktopLyricsOpen = false;
     s.desktopLyricsLocked = false;
@@ -2668,6 +2687,57 @@ void AppSettings::setOrbLyricsShowRails(bool show) {
     emit visualEffectsChanged();
 }
 
+QString AppSettings::kiaiLightStyle() const {
+    return state().kiaiLightStyle;
+}
+
+void AppSettings::setKiaiLightStyle(const QString& style) {
+    const QString norm = style.trimmed().toLower();
+    const QString valid = (norm == QLatin1String("side") || norm == QLatin1String("beams") ||
+                           norm == QLatin1String("both") || norm == QLatin1String("off"))
+                              ? norm
+                              : QStringLiteral("side");
+    if (valid == state().kiaiLightStyle) {
+        return;
+    }
+    state().kiaiLightStyle = valid;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("visuals/kiaiLightStyle"), valid);
+    settings.sync();
+    emit visualEffectsChanged();
+}
+
+double AppSettings::kiaiLightIntensity() const {
+    return state().kiaiLightIntensity;
+}
+
+void AppSettings::setKiaiLightIntensity(double intensity) {
+    const double clamped = std::clamp(std::isfinite(intensity) ? intensity : 1.0, 0.30, 1.60);
+    if (std::abs(clamped - state().kiaiLightIntensity) < 0.005) {
+        return;
+    }
+    state().kiaiLightIntensity = clamped;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("visuals/kiaiLightIntensity"), clamped);
+    settings.sync();
+    emit visualEffectsChanged();
+}
+
+bool AppSettings::kiaiBubblesEnabled() const {
+    return state().kiaiBubblesEnabled;
+}
+
+void AppSettings::setKiaiBubblesEnabled(bool enabled) {
+    if (enabled == state().kiaiBubblesEnabled) {
+        return;
+    }
+    state().kiaiBubblesEnabled = enabled;
+    QSettings settings(settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("visuals/kiaiBubblesEnabled"), enabled);
+    settings.sync();
+    emit visualEffectsChanged();
+}
+
 bool AppSettings::crossSourceCompanion() const {
     return state().crossSourceCompanion;
 }
@@ -2720,6 +2790,9 @@ void AppSettings::resetVisualEffects() {
     s.orbLyricsBackOpacity = 0.34;
     s.orbLyricsGlow = 1.0;
     s.orbLyricsShowRails = true;
+    s.kiaiLightStyle = QStringLiteral("side");
+    s.kiaiLightIntensity = 1.0;
+    s.kiaiBubblesEnabled = true;
     QSettings settings(settingsFile(), QSettings::IniFormat);
     settings.setValue(QStringLiteral("visuals/orbStageScale"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbSpectrumScale"), 1.0);
@@ -2756,6 +2829,9 @@ void AppSettings::resetVisualEffects() {
     settings.setValue(QStringLiteral("visuals/orbLyricsBackOpacity"), 0.34);
     settings.setValue(QStringLiteral("visuals/orbLyricsGlow"), 1.0);
     settings.setValue(QStringLiteral("visuals/orbLyricsShowRails"), true);
+    settings.setValue(QStringLiteral("visuals/kiaiLightStyle"), QStringLiteral("side"));
+    settings.setValue(QStringLiteral("visuals/kiaiLightIntensity"), 1.0);
+    settings.setValue(QStringLiteral("visuals/kiaiBubblesEnabled"), true);
     settings.sync();
     emit visualEffectsChanged();
 }

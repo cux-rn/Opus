@@ -814,9 +814,13 @@ Item {
             id: kiaiLights
             anchors.fill: parent
             active: overlay.visible && !overlay.cinemaMode && !Motion.reduceMotion
+                && (AppSettings.kiaiLightStyle !== "off" || AppSettings.kiaiBubblesEnabled)
             kiai: PlaybackController.kiaiActive
             playing: PlaybackController.playing
             stageMode: overlay.orbStageMode
+            lightStyle: AppSettings.kiaiLightStyle
+            lightIntensity: AppSettings.kiaiLightIntensity
+            bubblesEnabled: AppSettings.kiaiBubblesEnabled
             accentColor: overlay.stageAccent
             trackPositionMs: stage.smoothPosition * 1000.0
             timingPoints: PlaybackController.beatTimingPoints
@@ -5128,6 +5132,134 @@ Item {
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // Kiai Lighting Style switcher (Side Glow / Soft Beams / Both / Off) for live A/B comparison
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacing.s4
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Kiai Lighting")
+                                textStyle: Theme.typography.caption
+                                color: Theme.darkPalette.labelPrimary
+                            }
+                            Rectangle {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: kiaiBubbleToggleLbl.implicitWidth + Theme.spacing.s12
+                                height: 18
+                                radius: height / 2
+                                color: AppSettings.kiaiBubblesEnabled
+                                    ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
+                                    : (kiaiBubbleToggleArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+                                border.width: AppSettings.kiaiBubblesEnabled ? 1 : 0
+                                border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.55)
+
+                                Label {
+                                    id: kiaiBubbleToggleLbl
+                                    anchors.centerIn: parent
+                                    text: qsTr("Entry Bubbles")
+                                    textStyle: Theme.typography.micro
+                                    color: AppSettings.kiaiBubblesEnabled ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                                MouseArea {
+                                    id: kiaiBubbleToggleArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: AppSettings.kiaiBubblesEnabled = !AppSettings.kiaiBubblesEnabled
+                                }
+                            }
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s4
+
+                            Repeater {
+                                model: [
+                                    { id: "side", label: qsTr("Side Glow") },
+                                    { id: "beams", label: qsTr("Soft Beams") },
+                                    { id: "both", label: qsTr("Both") },
+                                    { id: "off", label: qsTr("Off") }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: kiaiStyleChip
+                                    required property var modelData
+                                    readonly property bool selected: AppSettings.kiaiLightStyle === String(kiaiStyleChip.modelData.id)
+                                    width: Math.floor((visualMenuCol.width - 3 * Theme.spacing.s4) / 4)
+                                    height: 24
+                                    radius: Theme.radius.r8
+                                    color: selected
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.28)
+                                        : (kiaiStyleArea.containsMouse ? Theme.darkPalette.fillHover : Theme.darkPalette.surfaceSunken)
+                                    border.width: selected ? 1 : 0
+                                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.62)
+
+                                    Label {
+                                        anchors.centerIn: parent
+                                        width: parent.width - 4
+                                        horizontalAlignment: Text.AlignHCenter
+                                        elide: Text.ElideRight
+                                        text: String(kiaiStyleChip.modelData.label)
+                                        textStyle: Theme.typography.micro
+                                        color: kiaiStyleChip.selected ? overlay.stageAccent : Theme.darkPalette.labelPrimary
+                                    }
+                                    MouseArea {
+                                        id: kiaiStyleArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: AppSettings.kiaiLightStyle = String(kiaiStyleChip.modelData.id)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Kiai Lighting Brightness slider (30% .. 160%)
+                        Column {
+                            visible: AppSettings.kiaiLightStyle !== "off"
+                            width: parent.width
+                            spacing: 2
+
+                            Item {
+                                width: parent.width
+                                height: 18
+
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Theme.spacing.s4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Kiai Brightness")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.darkPalette.labelPrimary
+                                }
+                                Label {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Math.round(AppSettings.kiaiLightIntensity * 100) + "%"
+                                    textStyle: Theme.typography.caption
+                                    tabularNumbers: true
+                                    color: Math.abs(AppSettings.kiaiLightIntensity - 1.0) > 0.02
+                                        ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                                }
+                            }
+
+                            Slider {
+                                width: parent.width
+                                value: (AppSettings.kiaiLightIntensity - 0.30) / 1.30
+                                stepSize: 0.05
+                                trackColor: Theme.darkPalette.fillTrack
+                                fillColor: overlay.stageAccent
+                                knobColor: Theme.darkPalette.labelPrimary
+                                accessibleName: qsTr("Kiai Brightness")
+                                onMoved: v => AppSettings.kiaiLightIntensity = 0.30 + v * 1.30
                             }
                         }
                     }
