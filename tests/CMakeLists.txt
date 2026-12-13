@@ -107,6 +107,7 @@ add_executable(opus_ui_tests
     unit/app/PluginManagerTest.cpp
     unit/app/PodcastClientTest.cpp
     unit/app/RadioStreamTest.cpp
+    unit/app/UpdateCheckerTest.cpp
     unit/app/UserLibraryTest.cpp)
 target_link_libraries(opus_ui_tests PRIVATE opus_ui opus::audio opus::lyrics GTest::gtest_main opus_warnings)
 gtest_discover_tests(opus_ui_tests DISCOVERY_MODE PRE_TEST

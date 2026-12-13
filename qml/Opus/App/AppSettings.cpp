@@ -626,6 +626,10 @@ void AppSettings::saveLanguage(const QString& code) {
     settings.sync();
 }
 
+QString AppSettings::filePath() {
+    return settingsFile();
+}
+
 void AppSettings::setFilePathForTests(const QString& path) {
     SettingsState& s = state();
     s.testFilePath = path;

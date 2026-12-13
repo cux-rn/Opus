@@ -282,6 +282,10 @@
         <translation>osu! コレクション</translation>
     </message>
     <message>
+        <source>Update to %1</source>
+        <translation>%1 にアップデート</translation>
+    </message>
+    <message>
         <source>Exit Full Screen</source>
         <translation>全画面を終了</translation>
     </message>
@@ -4724,6 +4728,50 @@ Title - Artist
     <message>
         <source>Copyright © 2026 the Opus contributors. Opus is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY.</source>
         <translation>Copyright © 2026 Opus の貢献者。Opus はフリーソフトウェアです。GNU 一般公衆利用許諾書のバージョン 3、または（任意で）それ以降のバージョンの条件のもとで再頒布・改変できます。本ソフトウェアは無保証です。</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>アップデートを確認しています…</translation>
+    </message>
+    <message>
+        <source>Opus is up to date.</source>
+        <translation>Opus は最新です。</translation>
+    </message>
+    <message>
+        <source>Opus %1 is available.</source>
+        <translation>Opus %1 が公開されています。</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t check for updates: %1</source>
+        <translation>アップデートを確認できませんでした：%1</translation>
+    </message>
+    <message>
+        <source>Opus checks for updates once a day.</source>
+        <translation>Opus は 1 日に 1 回アップデートを確認します。</translation>
+    </message>
+    <message>
+        <source>Automatic update checks are off.</source>
+        <translation>アップデートの自動確認はオフです。</translation>
+    </message>
+    <message>
+        <source>The check asks github.com for the latest release. Nothing about you or your library is sent, and nothing is downloaded until you choose to.</source>
+        <translation>確認では github.com に最新リリースを問い合わせるだけです。あなたやライブラリの情報は送信されず、選択するまで何もダウンロードしません。</translation>
+    </message>
+    <message>
+        <source>Check for Updates</source>
+        <translation>アップデートを確認</translation>
+    </message>
+    <message>
+        <source>Check for updates automatically</source>
+        <translation>アップデートを自動で確認</translation>
+    </message>
+    <message>
+        <source>Download Opus %1</source>
+        <translation>Opus %1 をダウンロード</translation>
+    </message>
+    <message>
+        <source>Skip This Version</source>
+        <translation>このバージョンをスキップ</translation>
     </message>
     <message>
         <source>Source Code</source>

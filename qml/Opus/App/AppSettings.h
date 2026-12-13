@@ -230,6 +230,8 @@ public:
 
     /// Redirects settings I/O to `path` and resets in-memory state (for unit tests).
     static void setFilePathForTests(const QString& path);
+    /// The settings file (settings.ini, or the test file), for other parts that keep a few keys there.
+    [[nodiscard]] static QString filePath();
     /// Redirects visual theme extension discovery to `dirPath` (for unit tests).
     static void setThemesDirForTests(const QString& dirPath);
 

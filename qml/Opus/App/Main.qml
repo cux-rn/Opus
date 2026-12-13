@@ -1627,6 +1627,13 @@ Window {
         }
     }
 
+    // The daily update check (UpdateChecker; off in Settings → About), well after startup.
+    Timer {
+        interval: 8000
+        running: true
+        onTriggered: UpdateChecker.checkIfDue()
+    }
+
     // Floating playback error pill (only shown when a chosen track genuinely cannot be opened).
     Timer {
         id: errorToastTimer

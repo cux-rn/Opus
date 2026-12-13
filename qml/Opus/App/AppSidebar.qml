@@ -403,6 +403,16 @@ Rectangle {
         anchors.margins: Theme.spacing.s12
         spacing: Theme.spacing.s2
 
+        // A newer Opus is out (UpdateChecker): opens its release page; Settings → About can skip it.
+        SidebarItem {
+            width: parent.width
+            visible: UpdateChecker.showNotice
+            compact: sidebar.compact
+            iconName: "download"
+            title: qsTr("Update to %1").arg(UpdateChecker.latestVersion)
+            selected: true
+            onClicked: Qt.openUrlExternally(UpdateChecker.releaseUrl)
+        }
         SidebarItem {
             width: parent.width
             compact: sidebar.compact

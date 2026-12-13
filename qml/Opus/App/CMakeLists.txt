@@ -49,6 +49,8 @@ qt_add_qml_module(opus_ui
     SOURCES
         AppSettings.h
         AppSettings.cpp
+        UpdateChecker.h
+        UpdateChecker.cpp
         DlnaCastController.h
         DlnaCastController.cpp
         GamepadController.h

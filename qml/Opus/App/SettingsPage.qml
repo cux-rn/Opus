@@ -6294,6 +6294,90 @@ Item {
                             textStyle: Theme.typography.callout
                             color: Theme.color.labelSecondary
                         }
+
+                        // Updates (UpdateChecker): status, the automatic check, and the newer release.
+                        Item {
+                            width: parent.width
+                            height: Math.max(updateText.implicitHeight, updateControls.implicitHeight)
+
+                            Column {
+                                id: updateText
+                                anchors.left: parent.left
+                                anchors.right: updateControls.left
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: {
+                                        switch (UpdateChecker.state) {
+                                        case "checking":
+                                            return qsTr("Checking for updates…");
+                                        case "upToDate":
+                                            return qsTr("Opus is up to date.");
+                                        case "available":
+                                            return qsTr("Opus %1 is available.").arg(UpdateChecker.latestVersion);
+                                        case "error":
+                                            return qsTr("Couldn't check for updates: %1").arg(UpdateChecker.errorText);
+                                        default:
+                                            return UpdateChecker.autoCheck ? qsTr("Opus checks for updates once a day.")
+                                                                           : qsTr("Automatic update checks are off.");
+                                        }
+                                    }
+                                    textStyle: Theme.typography.body
+                                    color: UpdateChecker.state === "available" ? Theme.color.accent : Theme.color.labelPrimary
+                                }
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: qsTr("The check asks github.com for the latest release. Nothing about you or your library is sent, and nothing is downloaded until you choose to.")
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelTertiary
+                                }
+                            }
+
+                            Row {
+                                id: updateControls
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s12
+
+                                Button {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    variant: "secondary"
+                                    enabled: UpdateChecker.state !== "checking"
+                                    text: qsTr("Check for Updates")
+                                    onClicked: UpdateChecker.checkNow()
+                                }
+                                Toggle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    checked: UpdateChecker.autoCheck
+                                    accessibleName: qsTr("Check for updates automatically")
+                                    onToggled: checked => UpdateChecker.autoCheck = checked
+                                }
+                            }
+                        }
+                        Flow {
+                            width: parent.width
+                            visible: UpdateChecker.state === "available"
+                            spacing: Theme.spacing.s8
+
+                            Button {
+                                variant: "primary"
+                                text: qsTr("Download Opus %1").arg(UpdateChecker.latestVersion)
+                                onClicked: Qt.openUrlExternally(UpdateChecker.releaseUrl)
+                            }
+                            Button {
+                                variant: "secondary"
+                                visible: UpdateChecker.showNotice
+                                text: qsTr("Skip This Version")
+                                onClicked: UpdateChecker.skipLatest()
+                            }
+                        }
                         Flow {
                             width: parent.width
                             spacing: Theme.spacing.s8

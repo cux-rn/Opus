@@ -282,6 +282,10 @@
         <translation>osu! 收藏夹</translation>
     </message>
     <message>
+        <source>Update to %1</source>
+        <translation>更新到 %1</translation>
+    </message>
+    <message>
         <source>Exit Full Screen</source>
         <translation>退出全屏</translation>
     </message>
@@ -4692,6 +4696,50 @@ Title - Artist
     <message>
         <source>Copyright © 2026 the Opus contributors. Opus is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY.</source>
         <translation>Copyright © 2026 Opus 贡献者。Opus 是自由软件：你可以依据 GNU 通用公共许可证第 3 版或（由你选择）任何更新的版本重新发布和修改它。本程序不提供任何担保。</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>正在检查更新…</translation>
+    </message>
+    <message>
+        <source>Opus is up to date.</source>
+        <translation>Opus 已是最新版本。</translation>
+    </message>
+    <message>
+        <source>Opus %1 is available.</source>
+        <translation>Opus %1 已发布。</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t check for updates: %1</source>
+        <translation>无法检查更新：%1</translation>
+    </message>
+    <message>
+        <source>Opus checks for updates once a day.</source>
+        <translation>Opus 每天检查一次更新。</translation>
+    </message>
+    <message>
+        <source>Automatic update checks are off.</source>
+        <translation>已关闭自动检查更新。</translation>
+    </message>
+    <message>
+        <source>The check asks github.com for the latest release. Nothing about you or your library is sent, and nothing is downloaded until you choose to.</source>
+        <translation>检查更新只会向 github.com 查询最新版本，不会发送任何关于你或你曲库的信息；在你选择之前也不会下载任何东西。</translation>
+    </message>
+    <message>
+        <source>Check for Updates</source>
+        <translation>检查更新</translation>
+    </message>
+    <message>
+        <source>Check for updates automatically</source>
+        <translation>自动检查更新</translation>
+    </message>
+    <message>
+        <source>Download Opus %1</source>
+        <translation>下载 Opus %1</translation>
+    </message>
+    <message>
+        <source>Skip This Version</source>
+        <translation>跳过这个版本</translation>
     </message>
     <message>
         <source>Source Code</source>
