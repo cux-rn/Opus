@@ -5365,7 +5365,8 @@ PlaybackController::detectAutoKiaiIntervals(double duration, const std::vector<d
     std::sort(audible.begin(), audible.end());
     auto pct = [&audible](double p) -> double {
         const std::size_t idx =
-            std::min(audible.size() - 1, static_cast<std::size_t>(std::floor(p * static_cast<double>(audible.size() - 1))));
+            std::min(audible.size() - 1,
+                     static_cast<std::size_t>(std::floor(p * static_cast<double>(audible.size() - 1))));
         return audible[idx];
     };
     const double p25 = pct(0.25);
@@ -5389,12 +5390,14 @@ PlaybackController::detectAutoKiaiIntervals(double duration, const std::vector<d
                 inside = true;
                 segStart = i;
             } else if (inside && smooth[i] < exitThresh) {
-                segs.emplace_back(static_cast<double>(segStart) * secPerBar, static_cast<double>(i) * secPerBar);
+                segs.emplace_back(static_cast<double>(segStart) * secPerBar,
+                                  static_cast<double>(i) * secPerBar);
                 inside = false;
             }
         }
         if (inside) {
-            segs.emplace_back(static_cast<double>(segStart) * secPerBar, static_cast<double>(scanEnd) * secPerBar);
+            segs.emplace_back(static_cast<double>(segStart) * secPerBar,
+                              static_cast<double>(scanEnd) * secPerBar);
         }
         // Bridge brief dips (< 4.0 s) inside the same chorus
         std::vector<std::pair<double, double>> merged;
@@ -5412,7 +5415,8 @@ PlaybackController::detectAutoKiaiIntervals(double duration, const std::vector<d
 
     double enterThresh = std::clamp(p50 + 0.42 * (p95 - p50), 0.54, 0.90);
     auto candidates = extractAt(enterThresh);
-    // If heavily brickwalled pop causes >44% of the song to light up, tighten threshold until true drops emerge
+    // If heavily brickwalled pop causes >44% of the song to light up, tighten threshold until true drops
+    // emerge
     for (int iter = 0; iter < 5 && !candidates.empty(); ++iter) {
         double totalDur = 0.0;
         for (const auto& iv : candidates) {
@@ -5439,7 +5443,8 @@ PlaybackController::detectAutoKiaiIntervals(double duration, const std::vector<d
         scored.reserve(candidates.size());
         for (const auto& iv : candidates) {
             const std::size_t b0 = std::min(n - 1, static_cast<std::size_t>(iv.first / secPerBar));
-            const std::size_t b1 = std::min(n, std::max(b0 + 1, static_cast<std::size_t>(iv.second / secPerBar)));
+            const std::size_t b1 =
+                std::min(n, std::max(b0 + 1, static_cast<std::size_t>(iv.second / secPerBar)));
             double sum = 0.0;
             for (std::size_t i = b0; i < b1; ++i) {
                 sum += smooth[i];
@@ -5447,7 +5452,8 @@ PlaybackController::detectAutoKiaiIntervals(double duration, const std::vector<d
             const double avg = sum / static_cast<double>(b1 - b0);
             scored.push_back({iv, avg * std::sqrt(iv.second - iv.first)});
         }
-        std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score > b.score; });
+        std::sort(scored.begin(), scored.end(),
+                  [](const Scored& a, const Scored& b) { return a.score > b.score; });
         scored.resize(3);
         candidates.clear();
         for (const auto& s : scored) {
@@ -5500,16 +5506,17 @@ void PlaybackController::rebuildEffectiveKiaiIntervals() {
     const double pos = position();
     bool nextActive = false;
     if (m_state.playing && !nextIntervals.empty()) {
-        auto it = std::upper_bound(nextIntervals.begin(), nextIntervals.end(), pos,
-                                   [](double p, const std::pair<double, double>& iv) { return p < iv.first; });
+        auto it =
+            std::upper_bound(nextIntervals.begin(), nextIntervals.end(), pos,
+                             [](double p, const std::pair<double, double>& iv) { return p < iv.first; });
         if (it != nextIntervals.begin()) {
             --it;
             nextActive = (pos >= it->first && pos < it->second);
         }
     }
 
-    const bool changed = (nextIntervals != m_kiaiIntervals) || (nextSource != m_kiaiSource) ||
-                         (nextActive != m_kiaiActive);
+    const bool changed =
+        (nextIntervals != m_kiaiIntervals) || (nextSource != m_kiaiSource) || (nextActive != m_kiaiActive);
     m_kiaiIntervals = std::move(nextIntervals);
     m_kiaiSource = std::move(nextSource);
     m_kiaiActive = nextActive;
@@ -5963,8 +5970,8 @@ void PlaybackController::updateKiaiIntervalsAsync(bool emitCompanionTrackChanged
     if (m_beatTimingCancel) {
         m_beatTimingCancel->store(true, std::memory_order_relaxed);
     }
-    const bool hadKiai = !m_kiaiIntervals.empty() || m_kiaiActive || !m_kiaiSource.isEmpty() ||
-                         m_kiaiMarkStart >= 0.0;
+    const bool hadKiai =
+        !m_kiaiIntervals.empty() || m_kiaiActive || !m_kiaiSource.isEmpty() || m_kiaiMarkStart >= 0.0;
     m_chartKiaiIntervals.clear();
     m_kiaiIntervals.clear();
     m_kiaiSource.clear();

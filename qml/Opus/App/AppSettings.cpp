@@ -615,21 +615,19 @@ QString AppSettings::initStartup(const QString& cliTheme, const QString& cliLang
                                .toString()
                                .trimmed()
                                .toLower();
-        s.kiaiLightStyle = (ks == QLatin1String("both") || ks == QLatin1String("side") ||
-                            ks == QLatin1String("beams") || ks == QLatin1String("halo") ||
-                            ks == QLatin1String("quad") || ks == QLatin1String("off"))
-                               ? ks
-                               : QStringLiteral("both");
+        s.kiaiLightStyle =
+            (ks == QLatin1String("both") || ks == QLatin1String("side") || ks == QLatin1String("beams") ||
+             ks == QLatin1String("halo") || ks == QLatin1String("quad") || ks == QLatin1String("off"))
+                ? ks
+                : QStringLiteral("both");
     }
     s.kiaiLightIntensity =
         std::clamp(settings.value(QStringLiteral("visuals/kiaiLightIntensity"), 1.0).toDouble(), 0.30, 1.60);
     s.kiaiBubblesEnabled = settings.value(QStringLiteral("visuals/kiaiBubblesEnabled"), true).toBool();
     {
         const QString defBurst = s.kiaiBubblesEnabled ? QStringLiteral("stars") : QStringLiteral("off");
-        const QString kb = settings.value(QStringLiteral("visuals/kiaiBurstStyle"), defBurst)
-                               .toString()
-                               .trimmed()
-                               .toLower();
+        const QString kb =
+            settings.value(QStringLiteral("visuals/kiaiBurstStyle"), defBurst).toString().trimmed().toLower();
         s.kiaiBurstStyle = (kb == QLatin1String("stars") || kb == QLatin1String("arc") ||
                             kb == QLatin1String("quadstars") || kb == QLatin1String("off"))
                                ? kb
@@ -2708,11 +2706,11 @@ QString AppSettings::kiaiLightStyle() const {
 
 void AppSettings::setKiaiLightStyle(const QString& style) {
     const QString norm = style.trimmed().toLower();
-    const QString valid = (norm == QLatin1String("both") || norm == QLatin1String("side") ||
-                           norm == QLatin1String("beams") || norm == QLatin1String("halo") ||
-                           norm == QLatin1String("quad") || norm == QLatin1String("off"))
-                              ? norm
-                              : QStringLiteral("both");
+    const QString valid =
+        (norm == QLatin1String("both") || norm == QLatin1String("side") || norm == QLatin1String("beams") ||
+         norm == QLatin1String("halo") || norm == QLatin1String("quad") || norm == QLatin1String("off"))
+            ? norm
+            : QStringLiteral("both");
     if (valid == state().kiaiLightStyle) {
         return;
     }

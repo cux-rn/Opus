@@ -1,4 +1,4 @@
-﻿# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 <#
 .SYNOPSIS
     Package a self-contained portable Windows x64 build of Opus using windeployqt.
@@ -75,7 +75,7 @@ Get-ChildItem -Path $buildDir -Filter '*.dll' -File |
 
 # 2. Licenses: Opus's own (GPL-3.0-or-later), the third-party notices, and every bundled
 #    component's license text (THIRD_PARTY_NOTICES.md lists them; keep both in sync).
-#    The license documents get a .txt name so a double-click opens them, and Settings → About
+#    The license documents get a .txt name so a double-click opens them, and Settings -> About
 #    opens them by these names (AppSettings::bundledDocumentUrl).
 $docs = [ordered]@{ 'LICENSE' = 'LICENSE.txt'; 'THIRD_PARTY_NOTICES.md' = 'THIRD_PARTY_NOTICES.txt';
                     'README.md' = 'README.md'; 'README.zh-CN.md' = 'README.zh-CN.md' }

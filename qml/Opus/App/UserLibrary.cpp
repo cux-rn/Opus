@@ -2808,8 +2808,7 @@ void normalizeKiaiRecords(std::vector<UserState::KiaiRecord>& list) {
     if (list.empty()) {
         return;
     }
-    std::sort(list.begin(), list.end(),
-              [](const auto& a, const auto& b) { return a.startSec < b.startSec; });
+    std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.startSec < b.startSec; });
     std::vector<UserState::KiaiRecord> merged;
     merged.reserve(list.size());
     for (const auto& r : list) {
@@ -3220,8 +3219,8 @@ bool UserLibrary::exportBackupJson(const QUrl& fileUrl) const {
         }
         QJsonArray arr;
         for (const auto& iv : it.value()) {
-            arr.append(QJsonObject{{QStringLiteral("start"), iv.startSec},
-                                   {QStringLiteral("end"), iv.endSec}});
+            arr.append(
+                QJsonObject{{QStringLiteral("start"), iv.startSec}, {QStringLiteral("end"), iv.endSec}});
         }
         kiaiObj.insert(it.key(), arr);
     }

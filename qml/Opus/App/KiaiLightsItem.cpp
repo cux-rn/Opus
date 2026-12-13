@@ -145,7 +145,8 @@ void emitCornerBloom(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, fl
         const float t = static_cast<float>(r) / static_cast<float>(kCornerRings);
         ringT[static_cast<std::size_t>(r)] = t;
         const float g = std::exp(-3.35f * t * t);
-        ringI[static_cast<std::size_t>(r)] = (r == kCornerRings) ? 0.0f : (peakIntensity * g * (1.0f - t * t));
+        ringI[static_cast<std::size_t>(r)] =
+            (r == kCornerRings) ? 0.0f : (peakIntensity * g * (1.0f - t * t));
     }
 
     for (int s = 0; s < kCornerAngles; ++s) {
@@ -286,8 +287,8 @@ void emitEdgeFilament(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float w, fl
 
 /// Emits one soft cinematic volumetric Gaussian light cone (6-slice lateral Gaussian cross-section).
 void emitVolumetricBeam(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float ox, float oy, float centerAngle,
-                        float halfSpreadRad, float length, float coreR, float coreG, float coreB,
-                        float edgeR, float edgeG, float edgeB, float peakIntensity) {
+                        float halfSpreadRad, float length, float coreR, float coreG, float coreB, float edgeR,
+                        float edgeG, float edgeB, float peakIntensity) {
     if (peakIntensity <= 0.001f || length <= 4.0f) {
         return;
     }
@@ -444,9 +445,8 @@ void KiaiLightsItem::syncAnimating() {
     const bool quadAlive = m_quadCornerFlashes[0] > 0.002f || m_quadCornerFlashes[1] > 0.002f ||
                            m_quadCornerFlashes[2] > 0.002f || m_quadCornerFlashes[3] > 0.002f;
     const bool want = m_active && (m_kiai || m_kiaiMix > 0.002f || m_leftFlash > 0.002f ||
-                                   m_rightFlash > 0.002f || m_beatBreath > 0.002f ||
-                                   m_entryBreath > 0.002f || quadAlive || m_fountainTimeLeft > 0.0f ||
-                                   m_activeStarCount > 0);
+                                   m_rightFlash > 0.002f || m_beatBreath > 0.002f || m_entryBreath > 0.002f ||
+                                   quadAlive || m_fountainTimeLeft > 0.0f || m_activeStarCount > 0);
     if (m_animating == want) {
         return;
     }
@@ -544,11 +544,11 @@ void KiaiLightsItem::setStageMode(bool stageMode) {
 
 void KiaiLightsItem::setLightStyle(const QString& style) {
     const QString norm = style.trimmed().toLower();
-    const QString valid = (norm == QLatin1String("both") || norm == QLatin1String("side") ||
-                           norm == QLatin1String("beams") || norm == QLatin1String("halo") ||
-                           norm == QLatin1String("quad") || norm == QLatin1String("off"))
-                              ? norm
-                              : QStringLiteral("both");
+    const QString valid =
+        (norm == QLatin1String("both") || norm == QLatin1String("side") || norm == QLatin1String("beams") ||
+         norm == QLatin1String("halo") || norm == QLatin1String("quad") || norm == QLatin1String("off"))
+            ? norm
+            : QStringLiteral("both");
     if (m_lightStyle == valid) {
         return;
     }
@@ -1026,16 +1026,14 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     const bool isQuad = (m_lightStyle == QLatin1String("quad"));
     const bool showBeams = (m_lightStyle == QLatin1String("beams") || m_lightStyle == QLatin1String("both"));
 
-    const float sideWeight =
-        (styleOff || isQuad)
-            ? 0.0f
-            : (m_lightStyle == QLatin1String("side")
-                   ? 1.0f
-                   : (m_lightStyle == QLatin1String("both")
-                          ? 0.68f
-                          : (m_lightStyle == QLatin1String("beams") ? 0.40f : 0.24f)));
-    const float beamWeight =
-        !showBeams ? 0.0f : (m_lightStyle == QLatin1String("both") ? 0.76f : 1.0f);
+    const float sideWeight = (styleOff || isQuad)
+                                 ? 0.0f
+                                 : (m_lightStyle == QLatin1String("side")
+                                        ? 1.0f
+                                        : (m_lightStyle == QLatin1String("both")
+                                               ? 0.68f
+                                               : (m_lightStyle == QLatin1String("beams") ? 0.40f : 0.24f)));
+    const float beamWeight = !showBeams ? 0.0f : (m_lightStyle == QLatin1String("both") ? 0.76f : 1.0f);
 
     constexpr float kHalfPi = static_cast<float>(0.5 * std::numbers::pi);
     constexpr float kPi = static_cast<float>(std::numbers::pi);
@@ -1065,8 +1063,7 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     if (sideWeight > 0.01f) {
         const float sideGain = modeGain * sideWeight;
         const float ambientBase = m_kiaiMix * 0.095f;
-        const float leftEnergy =
-            std::min(0.46f, ambientBase + m_leftFlash * (0.23f + 0.07f * m_entryBreath));
+        const float leftEnergy = std::min(0.46f, ambientBase + m_leftFlash * (0.23f + 0.07f * m_entryBreath));
         const float rightEnergy =
             std::min(0.46f, ambientBase + m_rightFlash * (0.23f + 0.07f * m_entryBreath));
 
@@ -1091,10 +1088,8 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
             const float rightCornerI =
                 (m_kiaiMix * 0.065f + m_rightFlash * 0.14f + m_entryBreath * 0.15f) * sideGain;
 
-            const float leftCornerRad =
-                baseCornerR * (0.88f + 0.22f * m_leftFlash + 0.16f * m_entryBreath);
-            const float rightCornerRad =
-                baseCornerR * (0.88f + 0.22f * m_rightFlash + 0.16f * m_entryBreath);
+            const float leftCornerRad = baseCornerR * (0.88f + 0.22f * m_leftFlash + 0.16f * m_entryBreath);
+            const float rightCornerRad = baseCornerR * (0.88f + 0.22f * m_rightFlash + 0.16f * m_entryBreath);
             emitCornerBloom(verts, vIdx, 0.0f, h, leftCornerRad, leftCornerRad, -kHalfPi, coreL_R, coreL_G,
                             coreL_B, leftR, leftG, leftB, leftCornerI);
             emitCornerBloom(verts, vIdx, w, h, rightCornerRad, rightCornerRad, kPi, coreR_R, coreR_G, coreR_B,
@@ -1133,8 +1128,7 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         const float keyAngle = kHalfPi + keySway;
         const float keySpread = (m_stageMode ? 30.0f : 26.0f) * kDegToRad;
         const float keyLen = h * (1.14f + 0.12f * m_beatBreath + 0.08f * m_entryBreath);
-        const float keyI =
-            (m_kiaiMix * 0.085f + m_beatBreath * 0.105f + m_entryBreath * 0.095f) * modeGain;
+        const float keyI = (m_kiaiMix * 0.085f + m_beatBreath * 0.105f + m_entryBreath * 0.095f) * modeGain;
         const float midR = 0.5f * (leftR + rightR);
         const float midG = 0.5f * (leftG + rightG);
         const float midB = 0.5f * (leftB + rightB);
@@ -1165,22 +1159,19 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
                 const float elevDeg =
                     upBaseDegs[ubi] + std::sin(m_timeSec * upSweepSpeeds[ubi] + phase) * upSweepAmps[ubi];
                 // Bottom-left points up-right (-elevDeg); bottom-right points up-left (-180 + elevDeg)
-                const float centerAngle =
-                    isRight ? (-kPi + elevDeg * kDegToRad) : (-elevDeg * kDegToRad);
+                const float centerAngle = isRight ? (-kPi + elevDeg * kDegToRad) : (-elevDeg * kDegToRad);
                 const float halfSpread = upSpreadDegs[ubi] * kDegToRad;
-                const float len = diag * (0.72f + 0.14f * sidePulse + 0.08f * m_entryBreath) *
-                                  (bi == 1 ? 1.06f : 0.90f);
-                const float peakI =
-                    (m_kiaiMix * 0.068f + sidePulse * 0.145f + m_entryBreath * 0.08f) * modeGain *
-                    (bi == 1 ? 1.08f : 0.88f);
+                const float len =
+                    diag * (0.72f + 0.14f * sidePulse + 0.08f * m_entryBreath) * (bi == 1 ? 1.06f : 0.90f);
+                const float peakI = (m_kiaiMix * 0.068f + sidePulse * 0.145f + m_entryBreath * 0.08f) *
+                                    modeGain * (bi == 1 ? 1.08f : 0.88f);
                 emitVolumetricBeam(verts, vIdx, ox, oy, centerAngle, halfSpread, len, bcr, bcg, bcb, br, bg,
                                    bb, peakI);
             }
         }
 
         // 3. Soft curved bottom stage floor mist grounding the uplights
-        const float mistI =
-            (m_kiaiMix * 0.075f + m_beatBreath * 0.085f + m_entryBreath * 0.12f) * modeGain;
+        const float mistI = (m_kiaiMix * 0.075f + m_beatBreath * 0.085f + m_entryBreath * 0.12f) * modeGain;
         const float horRx = w * 0.66f * (0.92f + 0.10f * m_beatBreath);
         const float horRy = h * 0.24f * (0.85f + 0.22f * m_beatBreath + 0.16f * m_entryBreath);
         emitBottomHorizonDome(verts, vIdx, w * 0.50f, h * 1.05f, horRx, horRy, keyCoreR, keyCoreG, keyCoreB,
@@ -1211,8 +1202,7 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
 
         for (std::size_t ci = 0; ci < 4; ++ci) {
             const float qf = m_quadCornerFlashes[ci];
-            const float peakI =
-                std::min(0.46f, ambient + qf * (0.27f + 0.06f * m_entryBreath)) * modeGain;
+            const float peakI = std::min(0.46f, ambient + qf * (0.27f + 0.06f * m_entryBreath)) * modeGain;
             if (peakI <= 0.002f) {
                 continue;
             }
@@ -1263,11 +1253,10 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
                     baseDegs[ubi] + std::sin(m_timeSec * sweepSpeeds[ubi] + phase) * sweepAmps[ubi];
                 const float centerAngle = isRight ? (kPi - sweepDeg * kDegToRad) : (sweepDeg * kDegToRad);
                 const float halfSpread = spreadDegs[ubi] * kDegToRad;
-                const float len = diag * (0.76f + 0.12f * sidePulse + 0.08f * m_entryBreath) *
-                                  (bi == 1 ? 1.08f : 0.90f);
-                const float peakI =
-                    (m_kiaiMix * 0.065f + sidePulse * 0.135f + m_entryBreath * 0.08f) * beamGain *
-                    (bi == 1 ? 1.12f : 0.88f);
+                const float len =
+                    diag * (0.76f + 0.12f * sidePulse + 0.08f * m_entryBreath) * (bi == 1 ? 1.08f : 0.90f);
+                const float peakI = (m_kiaiMix * 0.065f + sidePulse * 0.135f + m_entryBreath * 0.08f) *
+                                    beamGain * (bi == 1 ? 1.12f : 0.88f);
 
                 emitVolumetricBeam(verts, vIdx, ox, oy, centerAngle, halfSpread, len, bcr, bcg, bcb, br, bg,
                                    bb, peakI);
