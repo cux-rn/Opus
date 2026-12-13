@@ -6018,12 +6018,40 @@ Item {
             readonly property bool orbitalLyricsActive: overlay.orbStageMode
                 && AppSettings.orbOrbitalLyrics && !Motion.reduceMotion
                 && overlay.hasLyrics && LyricsModel.synced && AppSettings.nowPlayingLyricsOpen
-            readonly property bool currentIsVocal: cinemaSubtitle.activeLineIdx >= 0
-                && cinemaSubtitle.primaryText !== "" && !Boolean(cinemaSubtitle.activeLine.isInterlude)
+            // Compensate for the 3D orbital cylinder's 180-deg spring travel time (~0.30 s beyond
+            // LyricsModel's 0.12 s 2D lead at omega=6.2) so each incoming lyric clears the Beat Orb's
+            // silhouette and arrives in crisp front-stage reading position right on the vocal downbeat.
+            // Uses cinemaSubtitle's base line duration (strict DAG, zero binding loop) and scales
+            // with playback speed since the spring runs in wall-clock seconds.
+            readonly property real orbitalExtraLeadSec: {
+                if (!orbitalLyricsActive || (!PlaybackController.playing && stage.smoothPosition < 0.05))
+                    return 0.0;
+                const rate = Math.max(0.25, PlaybackController.speed);
+                let baseDur = 3.0;
+                if (cinemaSubtitle.activeLineIdx >= 0) {
+                    const s0 = Number(cinemaSubtitle.activeLine.startSeconds ?? 0);
+                    let s1 = Number(cinemaSubtitle.activeLine.endSeconds ?? 0);
+                    if (s1 <= s0 + 0.05 && cinemaSubtitle.activeLineIdx + 1 < LyricsModel.count)
+                        s1 = Number(LyricsModel.lineAt(cinemaSubtitle.activeLineIdx + 1).startSeconds ?? 0);
+                    if (s1 > s0 + 0.05)
+                        baseDur = Math.max(0.20, (s1 - s0) / rate);
+                }
+                const urgency = Math.max(0.0, Math.min(1.0, (0.65 - baseDur) / 0.35));
+                return 0.30 * (1.0 - urgency * 0.52) * rate;
+            }
+            readonly property int orbitalLineIdx: orbitalLyricsActive
+                ? LyricsModel.lineIndexAt(stage.smoothPosition + orbitalExtraLeadSec)
+                : cinemaSubtitle.activeLineIdx
+            readonly property var orbitalLine: orbitalLineIdx >= 0 ? LyricsModel.lineAt(orbitalLineIdx) : ({})
+            readonly property string orbitalPrimaryText: String(orbitalLine.text ?? "")
+            readonly property string orbitalTransText: AppSettings.showLyricsTranslation ? String(orbitalLine.translation ?? "") : ""
+            readonly property string orbitalRomajiText: AppSettings.showRomajiLyrics ? String(orbitalLine.romaji ?? "") : ""
+            readonly property bool currentIsVocal: orbitalLineIdx >= 0
+                && orbitalPrimaryText !== "" && !Boolean(orbitalLine.isInterlude)
             readonly property int upcomingLineIdx: {
                 if (!overlay.immersiveStage || !overlay.hasLyrics || !LyricsModel.synced || LyricsModel.count <= 0)
                     return -1;
-                const startRow = cinemaSubtitle.activeLineIdx >= 0 ? (cinemaSubtitle.activeLineIdx + 1) : 0;
+                const startRow = orbitalLineIdx >= 0 ? (orbitalLineIdx + 1) : 0;
                 for (let r = startRow; r < LyricsModel.count && r < startRow + 6; ++r) {
                     const rowData = LyricsModel.lineAt(r);
                     if (!Boolean(rowData.isInterlude) && String(rowData.text ?? "").trim() !== "")
@@ -6298,21 +6326,21 @@ Item {
                 z: 1
                 frontPass: false
                 active: overlay.visible && orbStage.orbitalLyricsActive
-                currentLineIndex: orbStage.currentIsVocal ? cinemaSubtitle.activeLineIdx : -1
-                currentText: orbStage.currentIsVocal ? cinemaSubtitle.primaryText : ""
+                currentLineIndex: orbStage.currentIsVocal ? orbStage.orbitalLineIdx : -1
+                currentText: orbStage.currentIsVocal ? orbStage.orbitalPrimaryText : ""
                 currentTrans: {
                     if (!orbStage.currentIsVocal)
                         return "";
-                    const r = cinemaSubtitle.romajiText;
-                    const t = cinemaSubtitle.transText;
+                    const r = orbStage.orbitalRomajiText;
+                    const t = orbStage.orbitalTransText;
                     if (r !== "" && t !== "")
                         return r + "  ·  " + t;
                     return r !== "" ? r : t;
                 }
-                currentFontFamily: String(cinemaSubtitle.activeLine.textFont ?? Theme.fontFamily)
-                currentTransFontFamily: String(cinemaSubtitle.activeLine.translationFont ?? Theme.fontFamily)
-                currentLineStartSec: orbStage.currentIsVocal ? Number(cinemaSubtitle.activeLine.startSeconds ?? 0) : 0
-                currentLineEndSec: orbStage.currentIsVocal ? Number(cinemaSubtitle.activeLine.endSeconds ?? 0) : 0
+                currentFontFamily: String(orbStage.orbitalLine.textFont ?? Theme.fontFamily)
+                currentTransFontFamily: String(orbStage.orbitalLine.translationFont ?? Theme.fontFamily)
+                currentLineStartSec: orbStage.currentIsVocal ? Number(orbStage.orbitalLine.startSeconds ?? 0) : 0
+                currentLineEndSec: orbStage.currentIsVocal ? Number(orbStage.orbitalLine.endSeconds ?? 0) : 0
                 wordSynced: LyricsModel.wordSynced
                 nextLineIndex: orbStage.upcomingLineIdx
                 nextText: orbStage.upcomingLineIdx >= 0 ? String(orbStage.upcomingLine.text ?? "") : ""
