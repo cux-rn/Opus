@@ -868,18 +868,31 @@ Item {
                                     id: srcPill
                                     required property var modelData
                                     height: 22
-                                    width: srcPillLbl.implicitWidth + Theme.spacing.s12
+                                    width: srcPillRow.implicitWidth + Theme.spacing.s12
                                     radius: 11
                                     color: srcPill.modelData.active ? Theme.color.fillSelected : Theme.color.surfaceSunken
                                     border.width: srcPill.modelData.active ? 1 : 0
                                     border.color: Theme.color.accent
 
-                                    Label {
-                                        id: srcPillLbl
+                                    // An icon, not a "✓" character: the CJK faces lack it (DESIGN_SYSTEM §3.1).
+                                    Row {
+                                        id: srcPillRow
                                         anchors.centerIn: parent
-                                        text: srcPill.modelData.label + (srcPill.modelData.active ? " ✓" : "")
-                                        textStyle: Theme.typography.caption
-                                        color: srcPill.modelData.active ? Theme.color.accent : Theme.color.labelSecondary
+                                        spacing: Theme.spacing.s4
+
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: srcPill.modelData.label
+                                            textStyle: Theme.typography.caption
+                                            color: srcPill.modelData.active ? Theme.color.accent : Theme.color.labelSecondary
+                                        }
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: srcPill.modelData.active
+                                            name: "check"
+                                            size: 11
+                                            color: Theme.color.accent
+                                        }
                                     }
                                     MouseArea {
                                         anchors.fill: parent

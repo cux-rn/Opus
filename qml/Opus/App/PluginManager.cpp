@@ -3301,7 +3301,7 @@ void PluginManager::handleOnlineTrackFailure(const QString& reason, bool allowRe
     const bool hasQueueNext = m_onlineOrder && m_onlineOrder->count() > 1 && m_onlineQueueIndex >= 0;
     if (hasQueueNext && ++m_onlineAutoSkipStreak <= kMaxOnlineAutoSkipStreak) {
         m_onlineTracksError = title.isEmpty() ? tr("Skipped unplayable track: %1").arg(reason)
-                                              : tr("Skipped「%1」: %2").arg(title, reason);
+                                              : tr("Skipped “%1”: %2").arg(title, reason);
         emit onlineTracksChanged();
         advanceOnlineQueue(+1, /*fromAutoEnd=*/true);
         return;
@@ -3480,7 +3480,7 @@ void PluginManager::enqueueOnlineTrack(const QVariantMap& track) {
     m_onlineQueue.append(track);
     (void)m_onlineOrder->append();
     m_cloudActionOk = true;
-    m_cloudActionMessage = tr("Added「%1」to queue").arg(track.value(QStringLiteral("title")).toString());
+    m_cloudActionMessage = tr("Added “%1” to queue").arg(track.value(QStringLiteral("title")).toString());
     emit onlineQueueChanged();
     emit cloudActionChanged();
 }
@@ -3502,7 +3502,7 @@ void PluginManager::playNextOnlineTrack(const QVariantMap& track) {
     m_onlineQueue.append(track);
     (void)m_onlineOrder->insertAfter(m_onlineQueueIndex);
     m_cloudActionOk = true;
-    m_cloudActionMessage = tr("Playing「%1」next").arg(track.value(QStringLiteral("title")).toString());
+    m_cloudActionMessage = tr("Playing “%1” next").arg(track.value(QStringLiteral("title")).toString());
     emit onlineQueueChanged();
     emit cloudActionChanged();
 }

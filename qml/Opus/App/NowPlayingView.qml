@@ -510,7 +510,7 @@ Item {
 
     function loopBadgeText(): string {
         if (PlaybackController.loopA >= 0 && PlaybackController.loopB > PlaybackController.loopA)
-            return "A⇄B";
+            return "A→B"; // not U+21C4: Inter and YaHei lack it (DESIGN_SYSTEM §3.1)
         if (PlaybackController.loopA >= 0)
             return "A…";
         return "A-B";
@@ -2545,7 +2545,7 @@ Item {
                             // Instant jump to next osu! Kiai climax or loudest chorus drop (Ctrl+J)
                             Rectangle {
                                 id: dropJumpPill
-                                width: dropJumpLbl.implicitWidth + Theme.spacing.s12
+                                width: dropJumpRow.implicitWidth + Theme.spacing.s12
                                 height: 22
                                 radius: height / 2
                                 color: dropJumpArea.containsMouse ? Qt.rgba(1, 1, 1, 0.24)
@@ -2553,12 +2553,23 @@ Item {
                                         ? Qt.rgba(Theme.darkPalette.warning.r, Theme.darkPalette.warning.g, Theme.darkPalette.warning.b, 0.22)
                                         : Qt.rgba(1, 1, 1, 0.10))
 
-                                Label {
-                                    id: dropJumpLbl
+                                Row {
+                                    id: dropJumpRow
                                     anchors.centerIn: parent
-                                    text: PlaybackController.hasKiai ? qsTr("⚡ Kiai") : qsTr("⚡ Drop")
-                                    textStyle: Theme.typography.micro
-                                    color: PlaybackController.hasKiai ? Theme.darkPalette.warning : Theme.darkPalette.labelSecondary
+                                    spacing: Theme.spacing.s2
+
+                                    Icon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: "bolt"
+                                        size: 11
+                                        color: PlaybackController.hasKiai ? Theme.darkPalette.warning : Theme.darkPalette.labelSecondary
+                                    }
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: PlaybackController.hasKiai ? qsTr("Kiai") : qsTr("Drop")
+                                        textStyle: Theme.typography.micro
+                                        color: PlaybackController.hasKiai ? Theme.darkPalette.warning : Theme.darkPalette.labelSecondary
+                                    }
                                 }
                                 MouseArea {
                                     id: dropJumpArea
@@ -4262,10 +4273,10 @@ Item {
                                             border.width: 1
                                             border.color: activeState ? overlay.stageAccent : Qt.rgba(1, 1, 1, 0.12)
 
-                                            Label {
+                                            Icon {
                                                 anchors.centerIn: parent
-                                                text: "↻"
-                                                textStyle: Theme.typography.micro
+                                                name: "rotateCw"
+                                                size: 13
                                                 color: parent.activeState ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
                                             }
 
@@ -4290,10 +4301,10 @@ Item {
                                             border.width: 1
                                             border.color: activeState ? overlay.stageAccent : Qt.rgba(1, 1, 1, 0.12)
 
-                                            Label {
+                                            Icon {
                                                 anchors.centerIn: parent
-                                                text: "↺"
-                                                textStyle: Theme.typography.micro
+                                                name: "rotateCcw"
+                                                size: 13
                                                 color: parent.activeState ? Theme.darkPalette.labelPrimary : Theme.darkPalette.labelSecondary
                                             }
 
@@ -5771,7 +5782,7 @@ Item {
 
                     Rectangle {
                         height: 24
-                        width: lrclibChipLbl.implicitWidth + Theme.spacing.s16
+                        width: lrclibChipRow.implicitWidth + Theme.spacing.s16
                         radius: 12
                         color: AppSettings.onlineSourceLrclib
                             ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
@@ -5779,12 +5790,24 @@ Item {
                         border.width: AppSettings.onlineSourceLrclib ? 1 : 0
                         border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.48)
 
-                        Label {
-                            id: lrclibChipLbl
+                        Row {
+                            id: lrclibChipRow
                             anchors.centerIn: parent
-                            text: AppSettings.onlineSourceLrclib ? qsTr("LRCLIB ✓") : qsTr("LRCLIB")
-                            textStyle: Theme.typography.captionStrong
-                            color: AppSettings.onlineSourceLrclib ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            spacing: Theme.spacing.s4
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("LRCLIB")
+                                textStyle: Theme.typography.captionStrong
+                                color: AppSettings.onlineSourceLrclib ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                            Icon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: AppSettings.onlineSourceLrclib
+                                name: "check"
+                                size: 12
+                                color: overlay.stageAccent
+                            }
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -5798,7 +5821,7 @@ Item {
 
                     Rectangle {
                         height: 24
-                        width: plugLyrChipLbl.implicitWidth + Theme.spacing.s16
+                        width: plugLyrChipRow.implicitWidth + Theme.spacing.s16
                         radius: 12
                         color: AppSettings.onlineSourcePlugins
                             ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.24)
@@ -5806,14 +5829,24 @@ Item {
                         border.width: AppSettings.onlineSourcePlugins ? 1 : 0
                         border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.48)
 
-                        Label {
-                            id: plugLyrChipLbl
+                        Row {
+                            id: plugLyrChipRow
                             anchors.centerIn: parent
-                            text: AppSettings.onlineSourcePlugins
-                                ? qsTr("Plugins (%1) ✓").arg(PluginManager.enabledCount)
-                                : qsTr("Plugins (%1)").arg(PluginManager.enabledCount)
-                            textStyle: Theme.typography.captionStrong
-                            color: AppSettings.onlineSourcePlugins ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            spacing: Theme.spacing.s4
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Plugins (%1)").arg(PluginManager.enabledCount)
+                                textStyle: Theme.typography.captionStrong
+                                color: AppSettings.onlineSourcePlugins ? overlay.stageAccent : Theme.darkPalette.labelSecondary
+                            }
+                            Icon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: AppSettings.onlineSourcePlugins
+                                name: "check"
+                                size: 12
+                                color: overlay.stageAccent
+                            }
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -6116,7 +6149,8 @@ Item {
                                     const base = orbChartNotes.modeLabel
                                         + (orbChartNotes.difficultyName !== "" ? (" · " + orbChartNotes.difficultyName) : "");
                                     if (orbChartNotes.chartCount > 1) {
-                                        return base + " (" + (orbChartNotes.selectedChartIndex + 1) + "/" + orbChartNotes.chartCount + ") ▾";
+                                        // "▼", not "▾": no UI face has "▾" (DESIGN_SYSTEM §3.1).
+                                        return base + " (" + (orbChartNotes.selectedChartIndex + 1) + "/" + orbChartNotes.chartCount + ") ▼";
                                     }
                                     return base + " · " + Math.round(AppSettings.orbChartScrollSpeed);
                                 }

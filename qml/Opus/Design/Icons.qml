@@ -56,7 +56,11 @@ QtObject {
         "locate": { d: "M5.5 12a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3", filled: false },
         "power": { d: "M12 3.5v8M6.8 6.5a8 8 0 1 0 10.4 0", filled: false },
         "mic": { d: "M9 6.5a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6", filled: false },
-        "check": { d: "M5 12.5l4.5 4.5L19 7.5", filled: false }
+        "check": { d: "M5 12.5l4.5 4.5L19 7.5", filled: false },
+        "bolt": { d: "M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z", filled: false },
+        "rotateCw": { d: "M19 14.5a7.5 7.5 0 1 1-1.8-7.6L19.5 9.5M19.5 4.5v5h-5", filled: false },
+        "rotateCcw": { d: "M5 14.5a7.5 7.5 0 1 0 1.8-7.6L4.5 9.5M4.5 4.5v5h5", filled: false },
+        "sparkle": { d: "M12 3l1.9 7.1L21 12l-7.1 1.9L12 21l-1.9-7.1L3 12l7.1-1.9z", filled: true }
     })
 
     readonly property list<string> names: Object.keys(glyphs).filter(name => name !== "missing")

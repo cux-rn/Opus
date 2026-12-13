@@ -187,12 +187,12 @@
         <translation>还没有歌单，可在下方直接新建</translation>
     </message>
     <message>
-        <source>✓ Added</source>
-        <translation>✓ 已收藏</translation>
+        <source>Added</source>
+        <translation>已收藏</translation>
     </message>
     <message>
-        <source>+ Add</source>
-        <translation>+ 收藏</translation>
+        <source>Add</source>
+        <translation>收藏</translation>
     </message>
     <message>
         <source>New playlist name…</source>
@@ -1718,14 +1718,6 @@
         <translation>播放进度</translation>
     </message>
     <message>
-        <source>⚡ Kiai</source>
-        <translation>⚡ Kiai 高潮</translation>
-    </message>
-    <message>
-        <source>⚡ Drop</source>
-        <translation>⚡ 跳至高潮</translation>
-    </message>
-    <message>
         <source>+ Mark</source>
         <translation>+ 标记点</translation>
     </message>
@@ -1900,6 +1892,14 @@
     <message>
         <source>Re-translate Online</source>
         <translation>重新联网翻译</translation>
+    </message>
+    <message>
+        <source>Kiai</source>
+        <translation>Kiai 高潮</translation>
+    </message>
+    <message>
+        <source>Drop</source>
+        <translation>跳至高潮</translation>
     </message>
     <message>
         <source>Translating online…</source>
@@ -2134,16 +2134,8 @@
         <translation>信息源：</translation>
     </message>
     <message>
-        <source>LRCLIB ✓</source>
-        <translation>LRCLIB ✓</translation>
-    </message>
-    <message>
         <source>LRCLIB</source>
         <translation>LRCLIB</translation>
-    </message>
-    <message>
-        <source>Plugins (%1) ✓</source>
-        <translation>插件 (%1) ✓</translation>
     </message>
     <message>
         <source>Plugins (%1)</source>
@@ -2791,14 +2783,6 @@ Title - Artist
         <translation>%1 播放</translation>
     </message>
     <message>
-        <source>亿</source>
-        <translation>亿</translation>
-    </message>
-    <message>
-        <source>万</source>
-        <translation>万</translation>
-    </message>
-    <message>
         <source>Podcasts</source>
         <translation>播客</translation>
     </message>
@@ -2825,6 +2809,16 @@ Title - Artist
     <message>
         <source>Radio</source>
         <translation>电台</translation>
+    </message>
+    <message>
+        <source>%1 × 10^8</source>
+        <extracomment>Play count in units of 10^8: &quot;%1亿&quot; in Chinese, &quot;%1億&quot; in Japanese. Not shown in English.</extracomment>
+        <translation>%1亿</translation>
+    </message>
+    <message>
+        <source>%1 × 10^4</source>
+        <extracomment>Play count in units of 10^4: &quot;%1万&quot; in Chinese and Japanese. Not shown in English.</extracomment>
+        <translation>%1万</translation>
     </message>
     <message>
         <source>Network</source>
@@ -6407,6 +6401,18 @@ Title - Artist
         <translation>无法解析该曲目的可播放音频流。</translation>
     </message>
     <message>
+        <source>Skipped “%1”: %2</source>
+        <translation>已跳过「%1」：%2</translation>
+    </message>
+    <message>
+        <source>Added “%1” to queue</source>
+        <translation>已将「%1」加入播放队列</translation>
+    </message>
+    <message>
+        <source>Playing “%1” next</source>
+        <translation>将在下一首播放「%1」</translation>
+    </message>
+    <message>
         <source>Please paste a link or tracklist.</source>
         <translation>请粘贴歌单链接或曲目清单。</translation>
     </message>
@@ -6547,20 +6553,8 @@ Title - Artist
         <translation>已跳过无法播放的曲目：%1</translation>
     </message>
     <message>
-        <source>Skipped「%1」: %2</source>
-        <translation>已跳过「%1」：%2</translation>
-    </message>
-    <message>
         <source>Stopped after %1 consecutive unplayable tracks. Last error: %2</source>
         <translation>连续跳过 %1 首无法播放的曲目后已停止。最后错误：%2</translation>
-    </message>
-    <message>
-        <source>Added「%1」to queue</source>
-        <translation>已将「%1」加入播放队列</translation>
-    </message>
-    <message>
-        <source>Playing「%1」next</source>
-        <translation>将在下一首播放「%1」</translation>
     </message>
     <message>
         <source>Skipped download: only a short VIP preview clip is available for this track.</source>

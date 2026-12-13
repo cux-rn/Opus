@@ -220,19 +220,31 @@ Item {
                                 anchors.right: parent.right
                                 anchors.rightMargin: Theme.spacing.s8
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: plBadgeLbl.implicitWidth + 14
+                                width: plBadgeRow.implicitWidth + 14
                                 height: 22
                                 radius: 11
                                 color: plRow.contained
                                     ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.24)
                                     : root.pal.surfaceSunken
 
-                                Label {
-                                    id: plBadgeLbl
+                                // Icons, not "✓"/"+" characters: the CJK faces lack "✓" (DESIGN_SYSTEM §3.1).
+                                Row {
+                                    id: plBadgeRow
                                     anchors.centerIn: parent
-                                    text: plRow.contained ? qsTr("✓ Added") : qsTr("+ Add")
-                                    textStyle: Theme.typography.captionStrong
-                                    color: plRow.contained ? root.accentColor : root.pal.labelSecondary
+                                    spacing: Theme.spacing.s4
+
+                                    Icon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: plRow.contained ? "check" : "plus"
+                                        size: 12
+                                        color: plRow.contained ? root.accentColor : root.pal.labelSecondary
+                                    }
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: plRow.contained ? qsTr("Added") : qsTr("Add")
+                                        textStyle: Theme.typography.captionStrong
+                                        color: plRow.contained ? root.accentColor : root.pal.labelSecondary
+                                    }
                                 }
                             }
 

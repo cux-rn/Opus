@@ -43,13 +43,26 @@ Item {
     property string lastCloudPlaylistId: ""
     property int cloudLocatedFlashIndex: -1
 
+    /// Compact play count: Chinese and Japanese count in steps of 10^4 (万) and 10^8 (亿 / 億),
+    /// English in thousands (K, M, B).
     function formatPlayCount(n: real): string {
         if (!(n > 0))
             return "";
-        if (n >= 100000000)
-            return (n / 100000000).toFixed(1) + qsTr("亿");
-        if (n >= 10000)
-            return (n / 10000).toFixed(1) + qsTr("万");
+        if (LanguageManager.effectiveLanguage !== "en") {
+            if (n >= 1e8)
+                //: Play count in units of 10^8: "%1亿" in Chinese, "%1億" in Japanese. Not shown in English.
+                return qsTr("%1 × 10^8").arg((n / 1e8).toFixed(1));
+            if (n >= 1e4)
+                //: Play count in units of 10^4: "%1万" in Chinese and Japanese. Not shown in English.
+                return qsTr("%1 × 10^4").arg((n / 1e4).toFixed(1));
+            return String(Math.round(n));
+        }
+        if (n >= 1e9)
+            return (n / 1e9).toFixed(1) + "B";
+        if (n >= 1e6)
+            return (n / 1e6).toFixed(1) + "M";
+        if (n >= 1e3)
+            return (n / 1e3).toFixed(1) + "K";
         return String(Math.round(n));
     }
 

@@ -650,19 +650,31 @@ Item {
                                             return false;
                                         }
                                         height: 28
-                                        width: builtinCatLbl.implicitWidth + 2 * Theme.spacing.s12
+                                        width: builtinCatRow.implicitWidth + 2 * Theme.spacing.s12
                                         radius: height / 2
                                         color: active ? Theme.color.fillSelected
                                             : builtinCatArea.containsMouse ? Theme.color.fillHover : Theme.color.surfaceRaised
                                         border.width: 1
                                         border.color: active ? Theme.color.accent : Theme.color.separator
 
-                                        Label {
-                                            id: builtinCatLbl
+                                        // Icons, not "✓"/"+" characters: the CJK faces lack "✓" (DESIGN_SYSTEM §3.1).
+                                        Row {
+                                            id: builtinCatRow
                                             anchors.centerIn: parent
-                                            text: (builtinCatPill.active ? "✓ " : "+ ") + builtinCatPill.modelData.label
-                                            textStyle: builtinCatPill.active ? Theme.typography.captionStrong : Theme.typography.caption
-                                            color: builtinCatPill.active ? Theme.color.accent : Theme.color.labelSecondary
+                                            spacing: Theme.spacing.s4
+
+                                            Icon {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                name: builtinCatPill.active ? "check" : "plus"
+                                                size: 12
+                                                color: builtinCatPill.active ? Theme.color.accent : Theme.color.labelSecondary
+                                            }
+                                            Label {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: builtinCatPill.modelData.label
+                                                textStyle: builtinCatPill.active ? Theme.typography.captionStrong : Theme.typography.caption
+                                                color: builtinCatPill.active ? Theme.color.accent : Theme.color.labelSecondary
+                                            }
                                         }
                                         MouseArea {
                                             id: builtinCatArea

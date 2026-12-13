@@ -448,23 +448,36 @@ Item {
                                 id: trialBadge
                                 required property int index
                                 required property var modelData
-                                width: badgeLbl.implicitWidth + Theme.spacing.s12
+                                width: badgeRow.implicitWidth + Theme.spacing.s12
                                 height: 24
                                 radius: Theme.radius.r8
                                 color: Boolean(trialBadge.modelData.correct)
                                     ? Theme.color.fillSelected
                                     : Theme.color.surfaceSunken
 
-                                Label {
-                                    id: badgeLbl
+                                // Icons, not "✓"/"✗" characters: the CJK faces lack them (DESIGN_SYSTEM §3.1).
+                                Row {
+                                    id: badgeRow
                                     anchors.centerIn: parent
-                                    text: "#" + (trialBadge.index + 1) + " "
-                                        + (Boolean(trialBadge.modelData.xIsB) ? "B" : "A")
-                                        + (Boolean(trialBadge.modelData.correct) ? " ✓" : " ✗")
-                                    textStyle: Theme.typography.captionStrong
-                                    color: Boolean(trialBadge.modelData.correct)
-                                        ? Theme.color.accent
-                                        : Theme.color.labelSecondary
+                                    spacing: Theme.spacing.s4
+
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "#" + (trialBadge.index + 1) + " "
+                                            + (Boolean(trialBadge.modelData.xIsB) ? "B" : "A")
+                                        textStyle: Theme.typography.captionStrong
+                                        color: Boolean(trialBadge.modelData.correct)
+                                            ? Theme.color.accent
+                                            : Theme.color.labelSecondary
+                                    }
+                                    Icon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: Boolean(trialBadge.modelData.correct) ? "check" : "close"
+                                        size: 12
+                                        color: Boolean(trialBadge.modelData.correct)
+                                            ? Theme.color.accent
+                                            : Theme.color.labelSecondary
+                                    }
                                 }
                             }
                         }

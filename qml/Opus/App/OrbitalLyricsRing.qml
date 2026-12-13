@@ -561,10 +561,11 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Math.round(36 * rc.clampedScale)
 
-                Text {
+                // Icons, not "✦" characters: no UI face has that glyph (DESIGN_SYSTEM §3.1).
+                Icon {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "✦"
-                    font.pixelSize: Math.round(rc.pxSize * 0.42)
+                    name: "sparkle"
+                    size: Math.round(rc.pxSize * 0.42)
                     color: Qt.rgba(1, 1, 1, 0.50)
                 }
 
@@ -584,10 +585,10 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                 }
 
-                Text {
+                Icon {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "✦"
-                    font.pixelSize: Math.round(rc.pxSize * 0.42)
+                    name: "sparkle"
+                    size: Math.round(rc.pxSize * 0.42)
                     color: Qt.rgba(1, 1, 1, 0.50)
                 }
             }
