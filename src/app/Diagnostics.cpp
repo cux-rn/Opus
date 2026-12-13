@@ -56,11 +56,8 @@ void writeMessage(QtMsgType type, const QMessageLogContext& context, const QStri
         line += '\n';
         const QMutexLocker lock(&s.mutex);
         if (s.file.isOpen() && s.written + line.size() <= kMaxLogBytes) {
+            // The file is unbuffered: every line is on disk even if Opus crashes or is killed next.
             s.written += s.file.write(line);
-            // Warnings and errors reach the disk at once, in case a crash follows.
-            if (type != QtInfoMsg) {
-                s.file.flush();
-            }
         }
     }
     // After the file: for QtFatalMsg the previous handler aborts the process.
@@ -84,7 +81,7 @@ void installLogFile(const QString& directory) {
     {
         const QMutexLocker lock(&s.mutex);
         s.file.setFileName(current);
-        if (!s.file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        if (!s.file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Unbuffered)) {
             return;
         }
     }
