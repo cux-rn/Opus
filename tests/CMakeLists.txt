@@ -104,6 +104,7 @@ add_executable(opus_ui_tests
     unit/app/NetworkLibraryClientTest.cpp
     unit/app/OnlineEnrichmentClientTest.cpp
     unit/app/OverlayServerTest.cpp
+    unit/app/PluginCatalogTest.cpp
     unit/app/PluginManagerTest.cpp
     unit/app/PodcastClientTest.cpp
     unit/app/RadioStreamTest.cpp

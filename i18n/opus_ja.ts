@@ -294,10 +294,6 @@
         <translation>全画面</translation>
     </message>
     <message>
-        <source>Design Gallery</source>
-        <translation>デザインギャラリー</translation>
-    </message>
-    <message>
         <source>Settings</source>
         <translation>設定</translation>
     </message>
@@ -4626,6 +4622,66 @@ Title - Artist
         <translation>終了</translation>
     </message>
     <message>
+        <source>Get Plugins</source>
+        <translation>プラグインを入手</translation>
+    </message>
+    <message>
+        <source>Plugins from the official source use open or official services only. Every file is checked against its SHA-256 before it is installed, and new plugins start disabled.</source>
+        <translation>公式ソースのプラグインは、オープンまたは公式のサービスだけを使います。インストール前にすべてのファイルの SHA-256 を確認し、新しいプラグインは無効の状態で追加されます。</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>読み込み中…</translation>
+    </message>
+    <message>
+        <source>Press Refresh to see the plugins on offer.</source>
+        <translation>「更新」を押すと、入手できるプラグインが表示されます。</translation>
+    </message>
+    <message>
+        <source>Official</source>
+        <translation>公式</translation>
+    </message>
+    <message>
+        <source>Third-party · %1</source>
+        <translation>サードパーティ · %1</translation>
+    </message>
+    <message>
+        <source>Install</source>
+        <translation>インストール</translation>
+    </message>
+    <message>
+        <source>Update</source>
+        <translation>アップデート</translation>
+    </message>
+    <message>
+        <source>Installed</source>
+        <translation>インストール済み</translation>
+    </message>
+    <message>
+        <source>Plugin sources</source>
+        <translation>プラグインソース</translation>
+    </message>
+    <message>
+        <source>You can add other sources (the https address of an index.json). Opus does not review third-party sources or their plugins: add only sources you trust, and check the permissions a plugin asks for before you enable it.</source>
+        <translation>ほかのソース（index.json の https アドレス）を追加できます。Opus はサードパーティのソースやそのプラグインを審査しません。信頼できるソースだけを追加し、有効にする前にプラグインが求める権限を確認してください。</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>https://…/index.json</source>
+        <translation>https://…/index.json</translation>
+    </message>
+    <message>
+        <source>Add Source</source>
+        <translation>ソースを追加</translation>
+    </message>
+    <message>
+        <source>Enter the https address of an index.json that is not in the list yet.</source>
+        <translation>一覧にまだない index.json の https アドレスを入力してください。</translation>
+    </message>
+    <message>
         <source>Online covers, artist info &amp; lyrics</source>
         <translation>オンラインジャケット・アーティスト情報・歌詞</translation>
     </message>
@@ -6540,6 +6596,45 @@ Title - Artist
     <message>
         <source>Export failed: %1</source>
         <translation>書き出し失敗：%1</translation>
+    </message>
+</context>
+<context>
+    <name>opus::ui::PluginCatalog</name>
+    <message>
+        <source>Could not load the plugin source %1: %2</source>
+        <translation>プラグインソース %1 を読み込めませんでした：%2</translation>
+    </message>
+    <message>
+        <source>Could not use the plugin source %1: %2</source>
+        <translation>プラグインソース %1 を使用できません：%2</translation>
+    </message>
+    <message>
+        <source>Plugin %1 is not in that source any more. Refresh and try again.</source>
+        <translation>%1 はそのソースにもうありません。更新してからもう一度お試しください。</translation>
+    </message>
+    <message>
+        <source>%1 is larger than 4 MB</source>
+        <translation>%1 が 4 MB を超えています</translation>
+    </message>
+    <message>
+        <source>%1 does not match its SHA-256 in the source</source>
+        <translation>%1 がソースに記載された SHA-256 と一致しません</translation>
+    </message>
+    <message>
+        <source>Did not install %1: %2</source>
+        <translation>%1 をインストールしませんでした：%2</translation>
+    </message>
+    <message>
+        <source>its manifest does not match the source (id, version, permissions or entry file)</source>
+        <translation>manifest がソースの記載と一致しません（ID、バージョン、権限、エントリファイル）</translation>
+    </message>
+    <message>
+        <source>could not write to the plugins folder</source>
+        <translation>プラグインフォルダーに書き込めませんでした</translation>
+    </message>
+    <message>
+        <source>the installed copy is in use; close what uses it and try again</source>
+        <translation>インストール済みのコピーが使用中です。使用しているものを閉じてからもう一度お試しください</translation>
     </message>
 </context>
 <context>

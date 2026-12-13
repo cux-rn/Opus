@@ -51,6 +51,8 @@ qt_add_qml_module(opus_ui
         AppSettings.cpp
         UpdateChecker.h
         UpdateChecker.cpp
+        PluginCatalog.h
+        PluginCatalog.cpp
         DlnaCastController.h
         DlnaCastController.cpp
         GamepadController.h

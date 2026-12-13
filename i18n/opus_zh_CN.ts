@@ -294,10 +294,6 @@
         <translation>全屏</translation>
     </message>
     <message>
-        <source>Design Gallery</source>
-        <translation>设计一览</translation>
-    </message>
-    <message>
         <source>Settings</source>
         <translation>设置</translation>
     </message>
@@ -4594,6 +4590,66 @@ Title - Artist
         <translation>维护与缓存</translation>
     </message>
     <message>
+        <source>Get Plugins</source>
+        <translation>获取插件</translation>
+    </message>
+    <message>
+        <source>Plugins from the official source use open or official services only. Every file is checked against its SHA-256 before it is installed, and new plugins start disabled.</source>
+        <translation>官方源里的插件只使用开放或官方的服务。每个文件安装前都会核对 SHA-256，新装的插件默认关闭。</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>加载中…</translation>
+    </message>
+    <message>
+        <source>Press Refresh to see the plugins on offer.</source>
+        <translation>点「刷新」查看可安装的插件。</translation>
+    </message>
+    <message>
+        <source>Official</source>
+        <translation>官方</translation>
+    </message>
+    <message>
+        <source>Third-party · %1</source>
+        <translation>第三方 · %1</translation>
+    </message>
+    <message>
+        <source>Install</source>
+        <translation>安装</translation>
+    </message>
+    <message>
+        <source>Update</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>Installed</source>
+        <translation>已安装</translation>
+    </message>
+    <message>
+        <source>Plugin sources</source>
+        <translation>插件源</translation>
+    </message>
+    <message>
+        <source>You can add other sources (the https address of an index.json). Opus does not review third-party sources or their plugins: add only sources you trust, and check the permissions a plugin asks for before you enable it.</source>
+        <translation>你可以添加其他插件源（index.json 的 https 地址）。Opus 不审核第三方插件源和其中的插件：只添加你信任的源，启用插件前请看清它申请的权限。</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>https://…/index.json</source>
+        <translation>https://…/index.json</translation>
+    </message>
+    <message>
+        <source>Add Source</source>
+        <translation>添加插件源</translation>
+    </message>
+    <message>
+        <source>Enter the https address of an index.json that is not in the list yet.</source>
+        <translation>请输入一个不在列表里的 index.json 的 https 地址。</translation>
+    </message>
+    <message>
         <source>Online covers, artist info &amp; lyrics</source>
         <translation>在线封面、艺人信息与歌词</translation>
     </message>
@@ -6540,6 +6596,45 @@ Title - Artist
     <message>
         <source>Radio</source>
         <translation>电台</translation>
+    </message>
+</context>
+<context>
+    <name>opus::ui::PluginCatalog</name>
+    <message>
+        <source>Could not load the plugin source %1: %2</source>
+        <translation>无法加载插件源 %1：%2</translation>
+    </message>
+    <message>
+        <source>Could not use the plugin source %1: %2</source>
+        <translation>无法使用插件源 %1：%2</translation>
+    </message>
+    <message>
+        <source>Plugin %1 is not in that source any more. Refresh and try again.</source>
+        <translation>插件源里已经没有 %1 了，请刷新后再试。</translation>
+    </message>
+    <message>
+        <source>%1 is larger than 4 MB</source>
+        <translation>%1 超过 4 MB</translation>
+    </message>
+    <message>
+        <source>%1 does not match its SHA-256 in the source</source>
+        <translation>%1 与插件源里登记的 SHA-256 不一致</translation>
+    </message>
+    <message>
+        <source>Did not install %1: %2</source>
+        <translation>没有安装 %1：%2</translation>
+    </message>
+    <message>
+        <source>its manifest does not match the source (id, version, permissions or entry file)</source>
+        <translation>它的 manifest 与插件源登记的不一致（ID、版本、权限或入口文件）</translation>
+    </message>
+    <message>
+        <source>could not write to the plugins folder</source>
+        <translation>无法写入插件文件夹</translation>
+    </message>
+    <message>
+        <source>the installed copy is in use; close what uses it and try again</source>
+        <translation>已安装的版本正在被使用，请关闭占用它的程序后重试</translation>
     </message>
 </context>
 <context>

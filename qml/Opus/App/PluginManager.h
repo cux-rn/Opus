@@ -195,6 +195,8 @@ public:
                     UserLibrary* userLibrary = nullptr, QObject* lyrics = nullptr);
 
     [[nodiscard]] QString pluginsDirectory() const;
+    /// The same folder, for code without a PluginManager (PluginCatalog installs into it).
+    [[nodiscard]] static QString directoryPath();
     [[nodiscard]] QVariantList plugins() const;
     [[nodiscard]] int enabledCount() const;
     [[nodiscard]] QStringList containerExtensions() const;

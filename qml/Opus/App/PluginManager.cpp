@@ -495,6 +495,9 @@ void PluginManager::preloadEnabledContainerPlugins() {
     }
     const QFileInfoList subdirs = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for (const QFileInfo& sub : subdirs) {
+        if (sub.fileName().startsWith(u'.')) {
+            continue; // PluginCatalog's staging and replaced copies, never plugins
+        }
         QFile mf(QDir(sub.absoluteFilePath()).filePath(QStringLiteral("manifest.json")));
         if (!mf.open(QIODevice::ReadOnly)) {
             continue;
@@ -873,6 +876,10 @@ QString PluginManager::pluginsDirectory() const {
     return resolvePluginsDir();
 }
 
+QString PluginManager::directoryPath() {
+    return resolvePluginsDir();
+}
+
 QVariantList PluginManager::plugins() const {
     QVariantList out;
     out.reserve(static_cast<qsizetype>(m_plugins.size()));
@@ -1097,6 +1104,9 @@ void PluginManager::reloadPlugins() {
     if (root.exists()) {
         const QFileInfoList subdirs = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const QFileInfo& sub : subdirs) {
+            if (sub.fileName().startsWith(u'.')) {
+                continue; // PluginCatalog's staging and replaced copies, never plugins
+            }
             const QString manifestPath =
                 QDir(sub.absoluteFilePath()).filePath(QStringLiteral("manifest.json"));
             QFile mf(manifestPath);

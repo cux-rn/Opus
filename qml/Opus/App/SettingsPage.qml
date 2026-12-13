@@ -4923,6 +4923,246 @@ Item {
                     }
                 }
 
+                // Get Plugins (PluginCatalog, ADR-0005): plugins from the official source and from
+                // sources the user added. Nothing is fetched until Refresh is pressed.
+                Rectangle {
+                    width: parent.width
+                    height: storeCol.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: storeCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Theme.spacing.s16
+                        spacing: Theme.spacing.s12
+
+                        Item {
+                            width: parent.width
+                            height: Math.max(storeHeaderText.implicitHeight, storeRefresh.implicitHeight)
+
+                            Column {
+                                id: storeHeaderText
+                                anchors.left: parent.left
+                                anchors.right: storeRefresh.left
+                                anchors.rightMargin: Theme.spacing.s16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.s2
+
+                                Label {
+                                    width: parent.width
+                                    text: qsTr("Get Plugins")
+                                    textStyle: Theme.typography.body
+                                }
+                                Label {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: qsTr("Plugins from the official source use open or official services only. Every file is checked against its SHA-256 before it is installed, and new plugins start disabled.")
+                                    textStyle: Theme.typography.callout
+                                    color: Theme.color.labelSecondary
+                                }
+                            }
+                            Button {
+                                id: storeRefresh
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                variant: "secondary"
+                                enabled: !PluginCatalog.busy
+                                text: PluginCatalog.busy ? qsTr("Loading…") : qsTr("Refresh")
+                                onClicked: PluginCatalog.refresh()
+                            }
+                        }
+
+                        Label {
+                            visible: PluginCatalog.status !== ""
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: PluginCatalog.status
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.danger
+                        }
+                        Label {
+                            visible: PluginCatalog.available.length === 0 && !PluginCatalog.busy
+                            width: parent.width
+                            text: qsTr("Press Refresh to see the plugins on offer.")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelTertiary
+                        }
+
+                        Repeater {
+                            model: PluginCatalog.available
+
+                            delegate: Item {
+                                id: offer
+                                required property var modelData
+                                width: storeCol.width
+                                height: Math.max(offerText.implicitHeight, offerButton.implicitHeight)
+
+                                Column {
+                                    id: offerText
+                                    anchors.left: parent.left
+                                    anchors.right: offerButton.left
+                                    anchors.rightMargin: Theme.spacing.s16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.spacing.s2
+
+                                    Label {
+                                        width: parent.width
+                                        text: offer.modelData.name + "  " + offer.modelData.version
+                                        content: true
+                                        textStyle: Theme.typography.headline
+                                    }
+                                    Label {
+                                        width: parent.width
+                                        text: (offer.modelData.official ? qsTr("Official") : qsTr("Third-party · %1").arg(offer.modelData.sourceName))
+                                            + (offer.modelData.permissions.length > 0
+                                                ? "  ·  " + qsTr("Permissions: %1").arg(offer.modelData.permissions.join(", ")) : "")
+                                        textStyle: Theme.typography.caption
+                                        color: offer.modelData.official ? Theme.color.accent : Theme.color.warning
+                                    }
+                                    Label {
+                                        visible: offer.modelData.description !== ""
+                                        width: parent.width
+                                        wrapMode: Text.WordWrap
+                                        elide: Text.ElideNone
+                                        maximumLineCount: 3
+                                        text: offer.modelData.description
+                                        content: true
+                                        textStyle: Theme.typography.callout
+                                        color: Theme.color.labelSecondary
+                                    }
+                                }
+                                Button {
+                                    id: offerButton
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    variant: offer.modelData.state === "installed" ? "secondary" : "primary"
+                                    enabled: offer.modelData.state !== "installed" && !PluginCatalog.busy
+                                    text: offer.modelData.state === "install" ? qsTr("Install")
+                                        : offer.modelData.state === "update" ? qsTr("Update")
+                                        : qsTr("Installed")
+                                    onClicked: PluginCatalog.install(offer.modelData.sourceUrl, offer.modelData.id)
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: Theme.color.separator
+                        }
+
+                        Label {
+                            width: parent.width
+                            text: qsTr("Plugin sources")
+                            textStyle: Theme.typography.body
+                        }
+                        Label {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: qsTr("You can add other sources (the https address of an index.json). Opus does not review third-party sources or their plugins: add only sources you trust, and check the permissions a plugin asks for before you enable it.")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelTertiary
+                        }
+
+                        Repeater {
+                            model: PluginCatalog.sources
+
+                            delegate: Item {
+                                id: sourceRow
+                                required property string modelData
+                                required property int index
+                                width: storeCol.width
+                                height: Math.max(sourceLabel.implicitHeight, sourceRemove.implicitHeight)
+
+                                Label {
+                                    id: sourceLabel
+                                    anchors.left: parent.left
+                                    anchors.right: sourceRemove.left
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: (sourceRow.index === 0 ? qsTr("Official") + "  ·  " : "") + sourceRow.modelData
+                                    elide: Text.ElideMiddle
+                                    textStyle: Theme.typography.caption
+                                    color: Theme.color.labelSecondary
+                                }
+                                Button {
+                                    id: sourceRemove
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: sourceRow.index > 0
+                                    variant: "secondary"
+                                    text: qsTr("Remove")
+                                    onClicked: PluginCatalog.removeSource(sourceRow.modelData)
+                                }
+                            }
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Rectangle {
+                                width: parent.width - addSourceButton.implicitWidth - Theme.spacing.s8
+                                height: 32
+                                radius: Theme.radius.r8
+                                color: Theme.color.surfaceRaised
+                                border.width: 1
+                                border.color: sourceInput.activeFocus ? Theme.color.accent : Theme.color.separator
+
+                                TextInput {
+                                    id: sourceInput
+                                    property bool rejected: false
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.spacing.s12
+                                    anchors.rightMargin: Theme.spacing.s12
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Theme.color.labelPrimary
+                                    selectionColor: Theme.color.fillSelected
+                                    selectedTextColor: Theme.color.labelPrimary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.typography.caption.size
+                                    clip: true
+                                    onTextChanged: rejected = false
+                                    onAccepted: addSourceButton.clicked()
+
+                                    Label {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: sourceInput.text.length === 0
+                                        text: qsTr("https://…/index.json")
+                                        textStyle: Theme.typography.caption
+                                        color: Theme.color.labelTertiary
+                                    }
+                                }
+                            }
+                            Button {
+                                id: addSourceButton
+                                variant: "secondary"
+                                text: qsTr("Add Source")
+                                onClicked: {
+                                    if (PluginCatalog.addSource(sourceInput.text))
+                                        sourceInput.text = "";
+                                    else
+                                        sourceInput.rejected = true;
+                                }
+                            }
+                        }
+                        Label {
+                            visible: sourceInput.rejected
+                            width: parent.width
+                            text: qsTr("Enter the https address of an index.json that is not in the list yet.")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.danger
+                        }
+                    }
+                }
+
                 Rectangle {
                     width: parent.width
                     height: proxyCol.implicitHeight + 2 * Theme.spacing.s16

@@ -1634,6 +1634,18 @@ Window {
         onTriggered: UpdateChecker.checkIfDue()
     }
 
+    // A plugin installed from a source (Settings → Plugins → Get Plugins). Here rather than in the
+    // Settings page, so it also happens when the page is gone before the download finishes.
+    Connections {
+        target: PluginCatalog
+        function onInstalled(id: string, needsApproval: bool) {
+            // An update that asks for new permissions stays off until the user enables it again.
+            if (needsApproval)
+                PluginManager.setPluginEnabled(id, false);
+            PluginManager.reloadPlugins();
+        }
+    }
+
     // Floating playback error pill (only shown when a chosen track genuinely cannot be opened).
     Timer {
         id: errorToastTimer
