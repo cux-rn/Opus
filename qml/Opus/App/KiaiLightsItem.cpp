@@ -15,6 +15,8 @@ namespace {
 
 constexpr int kDomeAngles = 36;
 constexpr int kDomeRings = 7;
+constexpr int kHorizonAngles = 28;
+constexpr int kHorizonRings = 5;
 constexpr int kRimSegments = 16;
 constexpr int kMoteSegments = 8;
 
@@ -36,7 +38,6 @@ void harmonicAccent(const QColor& base, float hueShiftDeg, float liftWhite, floa
     float l = 0.0f;
     base.getHslF(&h, &s, &l);
     if (h < 0.0f) {
-        // Pure monochrome cover -> refined cool lunar platinum.
         h = 0.60f;
         s = 0.18f;
         l = 0.78f;
@@ -57,7 +58,6 @@ void harmonicAccent(const QColor& base, float hueShiftDeg, float liftWhite, floa
 }
 
 /// Emits one smooth half-elliptical 2D Gaussian bloom dome anchored along the left or right edge.
-/// Zero straight lines, zero rectangular crease bands — pure optical lens falloff.
 void emitSideGaussianDome(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float rx,
                           float ry, bool isRight, float coreR, float coreG, float coreB, float edgeR,
                           float edgeG, float edgeB, float peakIntensity) {
@@ -74,7 +74,6 @@ void emitSideGaussianDome(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float c
     for (int r = 0; r <= kDomeRings; ++r) {
         const float t = static_cast<float>(r) / static_cast<float>(kDomeRings);
         ringT[static_cast<std::size_t>(r)] = t;
-        // Smooth C-infinity Gaussian envelope reaching exact zero at the outer ring
         const float g = std::exp(-3.85f * t * t);
         const float edgeFade = (r == kDomeRings) ? 0.0f : (1.0f - t * t * t);
         ringI[static_cast<std::size_t>(r)] = peakIntensity * g * edgeFade;
@@ -88,7 +87,6 @@ void emitSideGaussianDome(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float c
         const float c1 = std::cos(a1);
         const float s1 = std::sin(a1);
 
-        // Gently attenuate the very top (~topBar controls) while keeping mid/lower flanks velvety lush
         const float topAtt0 = (s0 < 0.0f) ? (1.0f - 0.34f * (-s0) * (-s0)) : 1.0f;
         const float topAtt1 = (s1 < 0.0f) ? (1.0f - 0.34f * (-s1) * (-s1)) : 1.0f;
 
@@ -125,6 +123,68 @@ void emitSideGaussianDome(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float c
     }
 }
 
+/// Emits a curved upward Gaussian horizon dome along the bottom edge on Kiai ignition.
+void emitBottomHorizonDome(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float rx,
+                           float ry, float coreR, float coreG, float coreB, float edgeR, float edgeG,
+                           float edgeB, float peakIntensity) {
+    if (peakIntensity <= 0.001f || rx <= 1.0f || ry <= 1.0f) {
+        return;
+    }
+    constexpr float kPi = static_cast<float>(std::numbers::pi);
+    const float startA = -kPi;
+    const float stepA = kPi / static_cast<float>(kHorizonAngles);
+
+    std::array<float, kHorizonRings + 1> ringT{};
+    std::array<float, kHorizonRings + 1> ringI{};
+    for (int r = 0; r <= kHorizonRings; ++r) {
+        const float t = static_cast<float>(r) / static_cast<float>(kHorizonRings);
+        ringT[static_cast<std::size_t>(r)] = t;
+        const float g = std::exp(-3.6f * t * t);
+        const float fade = (r == kHorizonRings) ? 0.0f : (1.0f - t * t * t);
+        ringI[static_cast<std::size_t>(r)] = peakIntensity * g * fade;
+    }
+
+    for (int s = 0; s < kHorizonAngles; ++s) {
+        const float a0 = startA + static_cast<float>(s) * stepA;
+        const float a1 = startA + static_cast<float>(s + 1) * stepA;
+        const float c0 = std::cos(a0);
+        const float s0 = std::sin(a0);
+        const float c1 = std::cos(a1);
+        const float s1 = std::sin(a1);
+
+        for (int r = 0; r < kHorizonRings; ++r) {
+            const float t0 = ringT[static_cast<std::size_t>(r)];
+            const float t1 = ringT[static_cast<std::size_t>(r + 1)];
+            const float i0 = ringI[static_cast<std::size_t>(r)];
+            const float i1 = ringI[static_cast<std::size_t>(r + 1)];
+
+            const float cr0 = coreR + (edgeR - coreR) * t0;
+            const float cg0 = coreG + (edgeG - coreG) * t0;
+            const float cb0 = coreB + (edgeB - coreB) * t0;
+            const float cr1 = coreR + (edgeR - coreR) * t1;
+            const float cg1 = coreG + (edgeG - coreG) * t1;
+            const float cb1 = coreB + (edgeB - coreB) * t1;
+
+            const float x00 = cx + c0 * (rx * t0);
+            const float y00 = cy + s0 * (ry * t0);
+            const float x10 = cx + c1 * (rx * t0);
+            const float y10 = cy + s1 * (ry * t0);
+            const float x01 = cx + c0 * (rx * t1);
+            const float y01 = cy + s0 * (ry * t1);
+            const float x11 = cx + c1 * (rx * t1);
+            const float y11 = cy + s1 * (ry * t1);
+
+            setAdditive(verts[vIdx++], x00, y00, cr0, cg0, cb0, i0);
+            setAdditive(verts[vIdx++], x10, y10, cr0, cg0, cb0, i0);
+            setAdditive(verts[vIdx++], x01, y01, cr1, cg1, cb1, i1);
+
+            setAdditive(verts[vIdx++], x10, y10, cr0, cg0, cb0, i0);
+            setAdditive(verts[vIdx++], x11, y11, cr1, cg1, cb1, i1);
+            setAdditive(verts[vIdx++], x01, y01, cr1, cg1, cb1, i1);
+        }
+    }
+}
+
 /// Emits a whisper-thin vertically feathered optical rim filament flush against the screen edge.
 void emitEdgeFilament(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float w, float h, bool isRight,
                       float thickness, float r, float g, float b, float peakIntensity) {
@@ -133,8 +193,8 @@ void emitEdgeFilament(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float w, fl
     }
     const float xEdge = isRight ? w : 0.0f;
     const float xIn = isRight ? (w - thickness) : thickness;
-    const float yStart = h * 0.10f;
-    const float yEnd = h * 0.92f;
+    const float yStart = h * 0.08f;
+    const float yEnd = h * 0.94f;
     const float span = yEnd - yStart;
     constexpr float kPi = static_cast<float>(std::numbers::pi);
 
@@ -158,7 +218,84 @@ void emitEdgeFilament(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float w, fl
     }
 }
 
-/// Emits a tiny soft-feathered circular bokeh mote (8 radial triangles, zero sharp corners).
+/// Emits a velocity-aligned sleek tapered silk-light feather / shard (12 vertices).
+void emitLightFeather(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float dirX,
+                      float dirY, float headLen, float tailLen, float halfW, float r, float g, float b,
+                      float intensity) {
+    const float px = -dirY * halfW;
+    const float py = dirX * halfW;
+
+    const float hx = cx + dirX * headLen;
+    const float hy = cy + dirY * headLen;
+    const float tx = cx - dirX * tailLen;
+    const float ty = cy - dirY * tailLen;
+    const float lx = cx - px;
+    const float ly = cy - py;
+    const float rx = cx + px;
+    const float ry = cy + py;
+
+    const float coreI = std::min(1.0f, intensity * 1.05f);
+    const float edgeI = intensity * 0.42f;
+
+    setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, coreI);
+    setAdditive(verts[vIdx++], lx, ly, r, g, b, edgeI);
+    setAdditive(verts[vIdx++], hx, hy, 1.0f, 1.0f, 1.0f, 0.0f);
+
+    setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, coreI);
+    setAdditive(verts[vIdx++], hx, hy, 1.0f, 1.0f, 1.0f, 0.0f);
+    setAdditive(verts[vIdx++], rx, ry, r, g, b, edgeI);
+
+    setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, coreI);
+    setAdditive(verts[vIdx++], rx, ry, r, g, b, edgeI);
+    setAdditive(verts[vIdx++], tx, ty, r, g, b, 0.0f);
+
+    setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, coreI);
+    setAdditive(verts[vIdx++], tx, ty, r, g, b, 0.0f);
+    setAdditive(verts[vIdx++], lx, ly, r, g, b, edgeI);
+}
+
+/// Emits a sleek translucent crystalline prism diamond facet with light-catching glint (12 vertices).
+void emitPrismFacet(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float majorR,
+                    float minorR, float angle, float glint, float r, float g, float b, float intensity) {
+    const float ca = std::cos(angle);
+    const float sa = std::sin(angle);
+    const float tipX = ca * majorR;
+    const float tipY = sa * majorR;
+    const float wingX = -sa * minorR;
+    const float wingY = ca * minorR;
+
+    const float pTopX = cx + tipX;
+    const float pTopY = cy + tipY;
+    const float pBotX = cx - tipX;
+    const float pBotY = cy - tipY;
+    const float pLeftX = cx - wingX;
+    const float pLeftY = cy - wingY;
+    const float pRightX = cx + wingX;
+    const float pRightY = cy + wingY;
+
+    const float hiI = std::min(1.0f, intensity * (0.78f + 0.35f * glint));
+    const float bodyI = intensity * 0.42f;
+    const float tipI = intensity * 0.14f;
+
+    // 4 crisp translucent glass-prism facets meeting at a softly illuminated center
+    setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, hiI);
+    setAdditive(verts[vIdx++], pLeftX, pLeftY, r, g, b, bodyI);
+    setAdditive(verts[vIdx++], pTopX, pTopY, 1.0f, 1.0f, 1.0f, tipI);
+
+    setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, hiI);
+    setAdditive(verts[vIdx++], pTopX, pTopY, 1.0f, 1.0f, 1.0f, tipI);
+    setAdditive(verts[vIdx++], pRightX, pRightY, r, g, b, bodyI * 0.80f);
+
+    setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, hiI * 0.85f);
+    setAdditive(verts[vIdx++], pRightX, pRightY, r, g, b, bodyI * 0.80f);
+    setAdditive(verts[vIdx++], pBotX, pBotY, r, g, b, 0.0f);
+
+    setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, hiI * 0.85f);
+    setAdditive(verts[vIdx++], pBotX, pBotY, r, g, b, 0.0f);
+    setAdditive(verts[vIdx++], pLeftX, pLeftY, r, g, b, bodyI);
+}
+
+/// Emits a tiny soft-feathered circular bokeh mote (8 radial triangles = 24 vertices).
 void emitSoftMote(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float radius, float r,
                   float g, float b, float intensity) {
     constexpr float kTwoPi = static_cast<float>(2.0 * std::numbers::pi);
@@ -191,7 +328,8 @@ float KiaiLightsItem::nextRand() {
 
 void KiaiLightsItem::syncAnimating() {
     const bool want = m_active && (m_kiai || m_kiaiMix > 0.002f || m_leftFlash > 0.002f ||
-                                   m_rightFlash > 0.002f || m_entryBreath > 0.002f || m_activeMoteCount > 0);
+                                   m_rightFlash > 0.002f || m_entryBreath > 0.002f ||
+                                   m_activeParticleCount > 0);
     if (m_animating == want) {
         return;
     }
@@ -223,13 +361,15 @@ void KiaiLightsItem::setKiai(bool kiai) {
     const bool entering = kiai && !m_kiai;
     m_kiai = kiai;
     if (entering && m_active) {
-        // Silky balanced stereo breath when Kiai begins, then beat-alternating L -> R -> L -> R.
+        // Signature Kiai drop entrance: balanced stereo breath + curved bottom uplight +
+        // twin upward crystalline light plumes soaring from both lower corners!
         m_entryBreath = 1.0f;
-        m_leftFlash = std::max(m_leftFlash, 0.78f);
-        m_rightFlash = std::max(m_rightFlash, 0.78f);
+        m_leftFlash = std::max(m_leftFlash, 0.86f);
+        m_rightFlash = std::max(m_rightFlash, 0.86f);
         m_nextIsRight = false;
-        spawnSideMotes(false, 4, 1.0f);
-        spawnSideMotes(true, 4, 1.0f);
+        const int burstPerSide = m_ambientMode ? 7 : (m_stageMode ? 20 : 14);
+        spawnRisingPlume(false, burstPerSide, 1.18f);
+        spawnRisingPlume(true, burstPerSide, 1.18f);
     }
     syncAnimating();
     emit kiaiChanged();
@@ -252,6 +392,24 @@ void KiaiLightsItem::setStageMode(bool stageMode) {
         return;
     }
     m_stageMode = stageMode;
+    emit visualChanged();
+    update();
+}
+
+void KiaiLightsItem::setAmbientMode(bool ambientMode) {
+    if (m_ambientMode == ambientMode) {
+        return;
+    }
+    m_ambientMode = ambientMode;
+    emit visualChanged();
+    update();
+}
+
+void KiaiLightsItem::setLightSurface(bool lightSurface) {
+    if (m_lightSurface == lightSurface) {
+        return;
+    }
+    m_lightSurface = lightSurface;
     emit visualChanged();
     update();
 }
@@ -344,36 +502,101 @@ void KiaiLightsItem::reset() {
     m_lastBeatIndex = -999999;
     m_lastTpTimeMs = -1e12;
     m_nextIsRight = false;
-    for (Mote& m : m_motes) {
-        m.alive = false;
+    for (Particle& p : m_particles) {
+        p.alive = false;
     }
-    m_activeMoteCount = 0;
+    m_activeParticleCount = 0;
     syncAnimating();
     update();
 }
 
+void KiaiLightsItem::spawnRisingPlume(bool fromRight, int count, float power) {
+    const int n = std::clamp(count, 1, 24);
+    const float dirSign = fromRight ? -1.0f : 1.0f;
+    constexpr float kDegToRad = static_cast<float>(std::numbers::pi / 180.0);
+
+    for (int i = 0; i < n; ++i) {
+        Particle& p = m_particles[static_cast<std::size_t>(m_nextParticleCursor)];
+        m_nextParticleCursor = (m_nextParticleCursor + 1) % kMaxParticles;
+        if (!p.alive) {
+            ++m_activeParticleCount;
+        }
+        p.alive = true;
+        p.fromRight = fromRight;
+        p.age = 0.0f;
+
+        const float rKind = nextRand();
+        if (rKind < 0.50f) {
+            p.kind = ParticleKind::Feather;
+        } else if (rKind < 0.82f) {
+            p.kind = ParticleKind::Prism;
+        } else {
+            p.kind = ParticleKind::Mote;
+        }
+
+        // Launch cleanly along the outer bottom corners; in ambientMode stay strictly margin-hugging!
+        const float cornerSpread = m_ambientMode ? 0.025f : 0.065f;
+        const float ox = 0.008f + nextRand() * cornerSpread;
+        p.x = fromRight ? (1.0f - ox) : ox;
+        p.y = 0.99f - nextRand() * 0.04f;
+
+        // Steep graceful upward fountain angle (ambientMode keeps trajectory tight along outer margin)
+        const float minDeg = m_ambientMode ? 76.0f : 58.0f;
+        const float maxDeg = m_ambientMode ? 88.0f : 84.0f;
+        const float launchRad = (minDeg + nextRand() * (maxDeg - minDeg)) * kDegToRad;
+        const float speed =
+            (m_ambientMode ? (0.46f + nextRand() * 0.38f) : (0.56f + nextRand() * 0.54f)) *
+            (0.84f + 0.24f * power);
+
+        p.vx = dirSign * std::cos(launchRad) * speed * (m_ambientMode ? 0.45f : 0.68f);
+        p.vy = -std::sin(launchRad) * speed;
+        // Gentle optical air resistance + light parabolic arc (weightless & silk-smooth, not heavy rocks)
+        p.drag = 0.95f + nextRand() * 0.45f;
+        p.gravity = 0.34f + nextRand() * 0.16f;
+        p.life = 1.05f + nextRand() * 0.85f;
+        p.angle = nextRand() * static_cast<float>(2.0 * std::numbers::pi);
+        p.spin = (nextRand() - 0.5f) * 3.8f;
+        p.shimmerPhase = nextRand() * static_cast<float>(2.0 * std::numbers::pi);
+
+        if (p.kind == ParticleKind::Feather) {
+            p.size = (m_ambientMode ? 12.0f : 16.0f) + nextRand() * (m_ambientMode ? 12.0f : 22.0f);
+            p.alpha = 0.62f + nextRand() * 0.32f;
+        } else if (p.kind == ParticleKind::Prism) {
+            p.size = (m_ambientMode ? 3.8f : 4.8f) + nextRand() * (m_ambientMode ? 3.2f : 5.4f);
+            p.alpha = 0.56f + nextRand() * 0.34f;
+        } else {
+            p.size = 2.4f + nextRand() * 4.2f;
+            p.alpha = 0.48f + nextRand() * 0.34f;
+        }
+    }
+}
+
 void KiaiLightsItem::spawnSideMotes(bool fromRight, int count, float power) {
-    const int n = std::clamp(count, 1, 8);
+    const int n = std::clamp(count, 1, 6);
     const float dirSign = fromRight ? -1.0f : 1.0f;
     for (int i = 0; i < n; ++i) {
-        Mote& m = m_motes[static_cast<std::size_t>(m_nextMoteCursor)];
-        m_nextMoteCursor = (m_nextMoteCursor + 1) % kMaxMotes;
-        if (!m.alive) {
-            ++m_activeMoteCount;
+        Particle& p = m_particles[static_cast<std::size_t>(m_nextParticleCursor)];
+        m_nextParticleCursor = (m_nextParticleCursor + 1) % kMaxParticles;
+        if (!p.alive) {
+            ++m_activeParticleCount;
         }
-        m.alive = true;
-        m.fromRight = fromRight;
-        const float inset = 0.006f + nextRand() * 0.048f;
-        m.x = fromRight ? (1.0f - inset) : inset;
-        m.y = 0.16f + nextRand() * 0.72f;
-        // Weightless inward breeze + gentle upward buoyancy (optical dust in side-light)
-        m.vx = dirSign * (0.032f + nextRand() * 0.068f) * (0.85f + 0.25f * power);
-        m.vy = -(0.020f + nextRand() * 0.055f);
-        m.age = 0.0f;
-        m.life = 1.15f + nextRand() * 1.10f;
-        m.radius = 2.0f + nextRand() * 3.8f;
-        m.alpha = 0.34f + nextRand() * 0.36f;
-        m.shimmerPhase = nextRand() * static_cast<float>(2.0 * std::numbers::pi);
+        p.alive = true;
+        p.fromRight = fromRight;
+        p.kind = ParticleKind::Mote;
+        const float inset = 0.006f + nextRand() * (m_ambientMode ? 0.025f : 0.048f);
+        p.x = fromRight ? (1.0f - inset) : inset;
+        p.y = 0.18f + nextRand() * 0.70f;
+        p.vx = dirSign * (0.026f + nextRand() * (m_ambientMode ? 0.028f : 0.062f)) * (0.85f + 0.25f * power);
+        p.vy = -(0.022f + nextRand() * 0.055f);
+        p.drag = 1.15f;
+        p.gravity = 0.0f;
+        p.age = 0.0f;
+        p.life = 1.15f + nextRand() * 1.05f;
+        p.size = 2.0f + nextRand() * 3.6f;
+        p.angle = 0.0f;
+        p.spin = 0.0f;
+        p.alpha = 0.34f + nextRand() * 0.34f;
+        p.shimmerPhase = nextRand() * static_cast<float>(2.0 * std::numbers::pi);
     }
 }
 
@@ -396,7 +619,7 @@ void KiaiLightsItem::step(double dtMs) {
     const float rawE = static_cast<float>(m_energy);
     m_smoothEnergy += (rawE - m_smoothEnergy) * (1.0f - std::exp(-dtSec * 9.0f));
 
-    // 2. Authentic osu!lazer alternating Left <-> Right beat flash trigger.
+    // 2. Authentic osu!lazer alternating Left <-> Right beat flash + bar-downbeat rising echo wisps.
     if (m_kiai && m_playing) {
         const double currentTrackTime = m_trackPositionMs + m_beatOffsetMs;
         double tpTime = 0.0;
@@ -431,13 +654,11 @@ void KiaiLightsItem::step(double dtMs) {
                     std::clamp((0.72f + 0.32f * m_smoothEnergy) * intensity * (isDownbeat ? 1.12f : 0.94f),
                                0.35f, 1.25f);
 
-                // Strictly alternate Left -> Right -> Left -> Right on consecutive beats!
                 const bool flashRight = m_nextIsRight;
                 m_nextIsRight = !m_nextIsRight;
 
                 if (flashRight) {
                     m_rightFlash = std::max(m_rightFlash, std::min(1.0f, power));
-                    // Subtle sympathetic resonance on the opposite side on downbeats only
                     if (isDownbeat) {
                         m_leftFlash = std::max(m_leftFlash, power * 0.24f);
                     }
@@ -448,15 +669,18 @@ void KiaiLightsItem::step(double dtMs) {
                     }
                 }
 
-                // Release a light wisp of delicate floating optical motes from the glowing flank
-                spawnSideMotes(flashRight, isDownbeat ? 3 : 2, power);
+                // Every bar downbeat sends up a crisp, refined crystalline echo plume from the active side!
+                if (isDownbeat) {
+                    spawnRisingPlume(flashRight, m_ambientMode ? 2 : (m_stageMode ? 6 : 4), power * 0.88f);
+                }
+                spawnSideMotes(flashRight, m_ambientMode ? 1 : (isDownbeat ? 3 : 2), power);
             }
             m_lastBeatIndex = beatIdx;
             m_lastTpTimeMs = tpTime;
         }
     }
 
-    // 3. Silky exponential decay calibrated to feel smooth & comfortable (zero strobe harshness).
+    // 3. Silky exponential decays.
     const float flashDecay = std::exp(-dtSec * 4.4f);
     m_leftFlash *= flashDecay;
     if (m_leftFlash < 0.002f) {
@@ -466,29 +690,31 @@ void KiaiLightsItem::step(double dtMs) {
     if (m_rightFlash < 0.002f) {
         m_rightFlash = 0.0f;
     }
-    m_entryBreath *= std::exp(-dtSec * 3.2f);
+    m_entryBreath *= std::exp(-dtSec * 2.7f);
     if (m_entryBreath < 0.002f) {
         m_entryBreath = 0.0f;
     }
 
-    // 4. Advance weightless floating micro-motes with gentle air drag.
+    // 4. Advance optical particles with individual air drag & light parabolic arc.
     int aliveCount = 0;
-    const float drag = std::exp(-dtSec * 1.15f);
-    for (Mote& m : m_motes) {
-        if (!m.alive) {
+    for (Particle& p : m_particles) {
+        if (!p.alive) {
             continue;
         }
-        m.age += dtSec;
-        if (m.age >= m.life || m.y < -0.04f || m.x < -0.04f || m.x > 1.04f) {
-            m.alive = false;
+        p.age += dtSec;
+        if (p.age >= p.life || p.y < -0.08f || p.y > 1.08f || p.x < -0.05f || p.x > 1.05f) {
+            p.alive = false;
             continue;
         }
-        m.vx *= drag;
-        m.x += m.vx * dtSec;
-        m.y += m.vy * dtSec;
+        const float dragFactor = std::exp(-dtSec * p.drag);
+        p.vx *= dragFactor;
+        p.vy = p.vy * dragFactor + p.gravity * dtSec;
+        p.x += p.vx * dtSec;
+        p.y += p.vy * dtSec;
+        p.angle += p.spin * dtSec;
         ++aliveCount;
     }
-    m_activeMoteCount = aliveCount;
+    m_activeParticleCount = aliveCount;
 
     syncAnimating();
     update();
@@ -514,7 +740,8 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     const float h = static_cast<float>(height());
     const bool drawAnything =
         m_active && w > 8.0f && h > 8.0f &&
-        (m_kiaiMix > 0.002f || m_leftFlash > 0.002f || m_rightFlash > 0.002f || m_activeMoteCount > 0);
+        (m_kiaiMix > 0.002f || m_leftFlash > 0.002f || m_rightFlash > 0.002f || m_entryBreath > 0.002f ||
+         m_activeParticleCount > 0);
 
     QSGGeometry* geom = node->geometry();
     if (!drawAnything) {
@@ -529,13 +756,15 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     }
 
     // Fixed single-draw-call vertex budget (zero per-frame GPU buffer reallocations):
-    // - Layer 1: Left & Right curved elliptical Gaussian domes (2 * kDomeAngles * kDomeRings * 6)
-    // - Layer 2: Left & Right whisper-thin optical rim filaments (2 * kRimSegments * 6)
-    // - Layer 3: Delicate soft-feathered floating motes (kMaxMotes * kMoteSegments * 3)
+    // - Layer 1: Left & Right elliptical Gaussian domes (2 * kDomeAngles * kDomeRings * 6)
+    // - Layer 2: Curved bottom-horizon Kiai entry uplight wave (kHorizonAngles * kHorizonRings * 6)
+    // - Layer 3: Left & Right whisper-thin optical rim filaments (2 * kRimSegments * 6)
+    // - Layer 4: Rising crystalline feathers / prism facets / optical bokeh motes (kMaxParticles * 24)
     constexpr int kDomeVerts = 2 * kDomeAngles * kDomeRings * 6;
+    constexpr int kHorizonVerts = kHorizonAngles * kHorizonRings * 6;
     constexpr int kRimVerts = 2 * kRimSegments * 6;
-    constexpr int kMoteVerts = kMaxMotes * kMoteSegments * 3;
-    constexpr int kMaxVerts = kDomeVerts + kRimVerts + kMoteVerts;
+    constexpr int kParticleVerts = kMaxParticles * 24;
+    constexpr int kMaxVerts = kDomeVerts + kHorizonVerts + kRimVerts + kParticleVerts;
 
     if (geom->vertexCount() < kMaxVerts) {
         geom->allocate(kMaxVerts);
@@ -543,7 +772,7 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     auto* verts = geom->vertexDataAsColoredPoint2D();
     int vIdx = 0;
 
-    // Pure cover-faithful harmonic palette (zero forced yellow wash!)
+    // Pure cover-faithful harmonic palette
     float leftR = 1.0f, leftG = 0.42f, leftB = 0.72f;
     harmonicAccent(m_accentColor, -8.0f, 0.06f, leftR, leftG, leftB);
 
@@ -556,17 +785,22 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     float coreR_R = 0.92f, coreR_G = 0.95f, coreR_B = 1.0f;
     harmonicAccent(m_accentColor, +14.0f, 0.46f, coreR_R, coreR_G, coreR_B);
 
-    // Beat Orb Stage mode gets rich atmospheric bloom; Split Now Playing stays gracefully framed.
-    const float modeGain = m_stageMode ? 1.0f : 0.74f;
-    const float ambientBase = m_kiaiMix * 0.085f;
+    // Master luminance gain calibrated per surface:
+    // - Beat Orb Stage: full atmospheric punch (1.0)
+    // - Split Now Playing: framed elegance (0.76)
+    // - Collapsed Main Window (dark): refined non-distracting edge presence (0.46)
+    // - Collapsed Main Window (light): ultra-delicate glass sheen (0.20)
+    const float modeGain = m_ambientMode ? (m_lightSurface ? 0.20f : 0.46f)
+                                         : (m_stageMode ? 1.0f : 0.76f);
+    const float ambientBase = m_kiaiMix * (m_ambientMode ? 0.065f : 0.085f);
     const float leftEnergy = std::min(1.0f, ambientBase + m_leftFlash * (0.28f + 0.09f * m_entryBreath));
     const float rightEnergy = std::min(1.0f, ambientBase + m_rightFlash * (0.28f + 0.09f * m_entryBreath));
 
     // -------------------------------------------------------------------------
     // Layer 1: Alternating Left <-> Right Smooth Elliptical Gaussian Side-Blooms
     // -------------------------------------------------------------------------
-    const float baseRx = w * (m_stageMode ? 0.27f : 0.20f);
-    const float baseRy = h * 0.62f;
+    const float baseRx = w * (m_ambientMode ? 0.13f : (m_stageMode ? 0.27f : 0.20f));
+    const float baseRy = h * (m_ambientMode ? 0.56f : 0.62f);
     const float cy = h * 0.52f;
 
     const float leftRx = baseRx * (0.86f + 0.42f * m_leftFlash);
@@ -580,34 +814,82 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
                          rightG, rightB, rightEnergy * modeGain);
 
     // -------------------------------------------------------------------------
-    // Layer 2: Precision Whisper-Thin Optical Rim Light Filaments
+    // Layer 2: Curved Bottom-Horizon Kiai Entry Uplight Wave
     // -------------------------------------------------------------------------
-    const float rimThick = m_stageMode ? 5.0f : 3.5f;
+    const float uplightI = (m_entryBreath * 0.26f + m_kiaiMix * 0.035f) * modeGain;
+    if (uplightI > 0.002f) {
+        const float midR = 0.5f * (leftR + rightR);
+        const float midG = 0.5f * (leftG + rightG);
+        const float midB = 0.5f * (leftB + rightB);
+        const float midCoreR = 0.5f * (coreL_R + coreR_R);
+        const float midCoreG = 0.5f * (coreL_G + coreR_G);
+        const float midCoreB = 0.5f * (coreL_B + coreR_B);
+        const float horRx = w * (m_ambientMode ? 0.46f : 0.62f) * (0.88f + 0.22f * (1.0f - m_entryBreath));
+        const float horRy = h * (m_ambientMode ? 0.16f : 0.24f) * (0.75f + 0.45f * m_entryBreath);
+        emitBottomHorizonDome(verts, vIdx, w * 0.5f, h * 1.04f, horRx, horRy, midCoreR, midCoreG, midCoreB,
+                              midR, midG, midB, uplightI);
+    }
+
+    // -------------------------------------------------------------------------
+    // Layer 3: Precision Whisper-Thin Optical Rim Light Filaments
+    // -------------------------------------------------------------------------
+    const float rimThick = m_ambientMode ? 3.0f : (m_stageMode ? 5.0f : 3.5f);
     emitEdgeFilament(verts, vIdx, w, h, false, rimThick * (0.8f + 0.6f * m_leftFlash), coreL_R, coreL_G,
                      coreL_B, (m_kiaiMix * 0.10f + m_leftFlash * 0.48f) * modeGain);
     emitEdgeFilament(verts, vIdx, w, h, true, rimThick * (0.8f + 0.6f * m_rightFlash), coreR_R, coreR_G,
                      coreR_B, (m_kiaiMix * 0.10f + m_rightFlash * 0.48f) * modeGain);
 
     // -------------------------------------------------------------------------
-    // Layer 3: Delicate Weightless Optical Light Motes Drifting from Active Flank
+    // Layer 4: Twin Rising Crystalline Light Plumes & Floating Optical Motes
     // -------------------------------------------------------------------------
-    if (m_activeMoteCount > 0) {
+    if (m_activeParticleCount > 0) {
         const float pxScale = std::clamp(std::min(w, h) / 900.0f, 0.65f, 1.45f);
-        for (const Mote& m : m_motes) {
-            if (!m.alive) {
+        const float particleGain = m_ambientMode ? (m_lightSurface ? 0.25f : 0.68f) : modeGain;
+
+        for (const Particle& p : m_particles) {
+            if (!p.alive) {
                 continue;
             }
-            const float u = std::clamp(m.age / std::max(0.05f, m.life), 0.0f, 1.0f);
-            const float envelope = std::sin(u * static_cast<float>(std::numbers::pi));
-            const float shimmer = 0.78f + 0.22f * std::sin(m.age * 5.2f + m.shimmerPhase);
-            const float alpha = m.alpha * envelope * envelope * shimmer * modeGain;
+            const float u = std::clamp(p.age / std::max(0.05f, p.life), 0.0f, 1.0f);
+            const float fadeIn = std::min(1.0f, u * 8.0f);
+            const float fadeOut = std::pow(1.0f - u, 1.45f);
+            const float glint = 0.5f + 0.5f * std::sin(p.age * 7.2f + p.shimmerPhase);
+            const float alpha = p.alpha * fadeIn * fadeOut * (0.76f + 0.24f * glint) * particleGain;
             if (alpha < 0.008f) {
                 continue;
             }
-            const float mr = m.fromRight ? coreR_R : coreL_R;
-            const float mg = m.fromRight ? coreR_G : coreL_G;
-            const float mb = m.fromRight ? coreR_B : coreL_B;
-            emitSoftMote(verts, vIdx, m.x * w, m.y * h, m.radius * pxScale, mr, mg, mb, alpha);
+
+            const float px = p.x * w;
+            const float py = p.y * h;
+            const float mr = p.fromRight ? coreR_R : coreL_R;
+            const float mg = p.fromRight ? coreR_G : coreL_G;
+            const float mb = p.fromRight ? coreR_B : coreL_B;
+            const float bodyR = p.fromRight ? rightR : leftR;
+            const float bodyG = p.fromRight ? rightG : leftG;
+            const float bodyB = p.fromRight ? rightB : leftB;
+
+            if (p.kind == ParticleKind::Feather) {
+                const float vpx = p.vx * w;
+                const float vpy = p.vy * h;
+                const float speedPx = std::hypot(vpx, vpy);
+                const float dirX = speedPx > 1.0f ? (vpx / speedPx) : 0.0f;
+                const float dirY = speedPx > 1.0f ? (vpy / speedPx) : -1.0f;
+                const float stretch = std::clamp(speedPx * 0.028f, 0.35f, 2.0f);
+                const float tailLen = p.size * pxScale * (0.70f + 0.75f * stretch) * (1.0f - 0.35f * u);
+                const float headLen = std::max(3.0f, tailLen * 0.22f);
+                const float halfW = std::clamp(p.size * 0.085f * pxScale, 1.1f, 2.6f) * (1.0f - 0.30f * u);
+                emitLightFeather(verts, vIdx, px, py, dirX, dirY, headLen, tailLen, halfW, bodyR, bodyG,
+                                 bodyB, alpha);
+            } else if (p.kind == ParticleKind::Prism) {
+                const float scaleBreath = 0.75f + 0.35f * std::sin(u * static_cast<float>(std::numbers::pi));
+                const float majorR = p.size * pxScale * scaleBreath;
+                const float minorR = majorR * (0.34f + 0.26f * std::abs(std::cos(p.age * 4.5f + p.shimmerPhase)));
+                emitPrismFacet(verts, vIdx, px, py, majorR, minorR, p.angle, glint, bodyR, bodyG, bodyB,
+                               alpha);
+            } else {
+                const float env = std::sin(u * static_cast<float>(std::numbers::pi));
+                emitSoftMote(verts, vIdx, px, py, p.size * pxScale, mr, mg, mb, alpha * env);
+            }
         }
     }
 
