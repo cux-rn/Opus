@@ -12,14 +12,12 @@
 
 namespace opus::ui {
 
-/// Single-draw-call GPU additive Kiai Time stage lighting tailored to Opus's liquid-glass aesthetic:
-/// 1. Vivid alternating Left <-> Right curved elliptical Gaussian side-blooms + luminous edge rims
-///    pulsing cleanly on odd/even beats like osu!lazer Kiai flashes (zero straight cones).
-/// 2. Dual lower-corner radial starburst blooms + curved bottom-horizon Kiai ignition wave +
-///    subtle full-stage beat breath wash.
-/// 3. Grand one-shot luminous glass-bubble fountain (hollow translucent rim + crisp specular
-///    glass glint + buoyant sinusoidal wobble) erupting upward from both lower corners ONCE right
-///    when entering each Kiai section.
+/// Single-draw-call GPU additive Kiai Time stage lighting:
+/// 1. Calibrated alternating Left <-> Right curved elliptical Gaussian side-blooms + edge rims.
+/// 2. Optional redesigned cinematic soft-Gaussian sweeping concert beams ("side" / "beams" / "both" / "off").
+/// 3. Authentic osu!-style twin vertical `StarFountain` geysers flanking the Beat Orb: a continuous
+///    ~0.62 s upward stream of soft-bloomed 5-pointed stars erupting ONCE right at Kiai entry,
+///    building a luminous pillar at the base and fanning gracefully under gravity at the crest.
 ///
 /// Costs 0.00 ms when idle outside Kiai Time. Respects reduce-motion via `active`.
 /// [thread: ui / render]
@@ -35,7 +33,7 @@ class KiaiLightsItem : public QQuickItem {
     Q_PROPERTY(QString lightStyle READ lightStyle WRITE setLightStyle NOTIFY visualChanged)
     /// Brightness multiplier in [0.30, 1.60] (calibrated so 1.0 never clips/overexposes).
     Q_PROPERTY(double lightIntensity READ lightIntensity WRITE setLightIntensity NOTIFY visualChanged)
-    /// Enables the one-shot rising translucent glass-bubble fountain at Kiai entry.
+    /// Enables the one-shot twin vertical osu! StarFountain geyser at Kiai entry.
     Q_PROPERTY(bool bubblesEnabled READ bubblesEnabled WRITE setBubblesEnabled NOTIFY visualChanged)
     Q_PROPERTY(QColor accentColor READ accentColor WRITE setAccentColor NOTIFY visualChanged)
     Q_PROPERTY(double trackPositionMs READ trackPositionMs WRITE setTrackPositionMs NOTIFY timingChanged)
@@ -47,7 +45,7 @@ class KiaiLightsItem : public QQuickItem {
     Q_PROPERTY(bool animating READ animating NOTIFY animatingChanged)
 
 public:
-    static constexpr int kMaxBubbles = 96;
+    static constexpr int kMaxStars = 128;
 
     explicit KiaiLightsItem(QQuickItem* parent = nullptr);
 
@@ -95,10 +93,10 @@ public:
 
     [[nodiscard]] bool animating() const { return m_animating; }
 
-    /// Advances smooth Kiai envelope, alternating left/right beat flashes, and rising bubbles.
+    /// Advances smooth Kiai envelope, alternating left/right beat flashes, and StarFountain geyser.
     Q_INVOKABLE void step(double dtMs);
 
-    /// Immediately clears all active glow and bubbles (e.g. on track change or reduce-motion).
+    /// Immediately clears all active glow and stars (e.g. on track change or reduce-motion).
     Q_INVOKABLE void reset();
 
 signals:
@@ -120,27 +118,25 @@ private:
         int meter = 4;
     };
 
-    struct Bubble {
+    struct Star {
         bool alive = false;
         bool fromRight = false;
         float x = 0.0f;  ///< normalized [0..1] viewport X
         float y = 0.0f;  ///< normalized [0..1] viewport Y
         float vx = 0.0f; ///< normalized units / sec
         float vy = 0.0f; ///< normalized units / sec
-        float buoyancy = -0.06f; ///< gentle upward lift so bubbles float gracefully instead of plummeting
-        float drag = 1.1f;
-        float wobbleAmp = 0.015f;
-        float wobbleFreq = 3.5f;
-        float wobblePhase = 0.0f;
+        float gravity = 1.15f;
+        float drag = 0.45f;
         float age = 0.0f;
-        float life = 2.0f;
-        float radius = 14.0f; ///< pixels at reference scale
-        float alpha = 0.80f;
+        float life = 1.6f;
+        float radius = 24.0f; ///< pixels at reference scale
+        float angle = 0.0f;
+        float spin = 0.0f;
+        float alpha = 0.85f;
     };
 
     float nextRand();
-    void spawnEntryBubbles(bool fromRight, int count);
-    void spawnEdgeBubble(bool fromRight);
+    void spawnFountainStar(bool fromRight);
     void syncAnimating();
 
     bool m_active = false;
@@ -174,11 +170,15 @@ private:
     float m_entryBreath = 0.0f;
     float m_smoothEnergy = 0.0f;
 
-    // Deterministic fast PRNG & fixed-capacity optical bubble pool
+    // One-shot Kiai-entry continuous StarFountain geyser timer (emits ~0.62 s column, then stops)
+    float m_fountainTimeLeft = 0.0f;
+    float m_fountainSpawnAcc = 0.0f;
+
+    // Deterministic fast PRNG & fixed-capacity soft-bloomed 5-pointed star pool
     std::uint32_t m_rngState = 0x5A17C931u;
-    std::array<Bubble, kMaxBubbles> m_bubbles{};
-    int m_nextBubbleCursor = 0;
-    int m_activeBubbleCount = 0;
+    std::array<Star, kMaxStars> m_stars{};
+    int m_nextStarCursor = 0;
+    int m_activeStarCount = 0;
 };
 
 } // namespace opus::ui

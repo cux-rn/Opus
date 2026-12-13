@@ -23,11 +23,12 @@ constexpr int kRimSegments = 16;
 constexpr int kBeamsPerSide = 3;
 constexpr int kBeamSlices = 6;
 constexpr int kBeamLongSteps = 4;
-constexpr int kBubbleSegs = 18;
-constexpr int kSpecularSegs = 6;
-// Per bubble: inner translucent fan (kBubbleSegs * 3) + glowing shell ring (kBubbleSegs * 6) +
-// outer soft halo feather (kBubbleSegs * 6) + upper-left specular highlight dot (kSpecularSegs * 3)
-constexpr int kVertsPerBubble = kBubbleSegs * (3 + 6 + 6) + kSpecularSegs * 3;
+constexpr int kHaloSegs = 12;
+// Per osu!-style soft bloomed 5-pointed star:
+// - Outer soft circular Gaussian glow halo (kHaloSegs * 3)
+// - Inner plump 5-pointed glowing star core (5 points x 2 triangles x 3 = 30)
+// - Soft feathered star rim skirt (5 points x 2 quads x 6 = 60)
+constexpr int kVertsPerStar = kHaloSegs * 3 + 30 + 60;
 
 /// Hardware-additive premultiplied vertex (`ONE, ONE_MINUS_SRC_ALPHA` with `a = 0` -> `dst + src`).
 inline void setAdditive(QSGGeometry::ColoredPoint2D& v, float x, float y, float r, float g, float b,
@@ -65,7 +66,7 @@ void harmonicAccent(const QColor& base, float hueShiftDeg, float liftWhite, floa
     outB = static_cast<float>(c.blueF()) * (1.0f - liftWhite) + liftWhite;
 }
 
-/// Emits one smooth, lush half-elliptical 2D Gaussian bloom dome anchored along the left or right edge.
+/// Emits one smooth half-elliptical 2D Gaussian bloom dome anchored along the left or right edge.
 void emitSideGaussianDome(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float rx,
                           float ry, bool isRight, float coreR, float coreG, float coreB, float edgeR,
                           float edgeG, float edgeB, float peakIntensity) {
@@ -131,7 +132,7 @@ void emitSideGaussianDome(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float c
     }
 }
 
-/// Emits a lush quarter-circle radial starburst bloom anchored at the bottom-left or bottom-right corner.
+/// Emits a soft quarter-circle radial bloom anchored at the bottom-left or bottom-right corner.
 void emitCornerBloom(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float radius,
                      bool isRight, float coreR, float coreG, float coreB, float outerR, float outerG,
                      float outerB, float peakIntensity) {
@@ -301,7 +302,6 @@ void emitVolumetricBeam(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float ox,
     for (int s = 0; s <= kBeamSlices; ++s) {
         const float u = -1.0f + 2.0f * (static_cast<float>(s) / static_cast<float>(kBeamSlices));
         angOffset[static_cast<std::size_t>(s)] = u * halfSpreadRad;
-        // True smooth Gaussian profile vanishing strictly to 0 at u = +-1 (zero hard edges!)
         const float g = std::exp(-3.6f * u * u);
         latWeight[static_cast<std::size_t>(s)] = (s == 0 || s == kBeamSlices) ? 0.0f : (g * (1.0f - u * u));
     }
@@ -351,87 +351,89 @@ void emitVolumetricBeam(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float ox,
     }
 }
 
-/// Emits a translucent, hollow liquid-glass light bubble with a crisp luminous shell rim,
-/// soft outer glow halo, and an upper-left glass specular highlight dot (`kVertsPerBubble` verts).
-void emitLightBubble(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float radius,
-                     float r, float g, float b, float coreR, float coreG, float coreB, float intensity) {
+/// Emits an authentic osu! `star2`-inspired soft-bloomed plump 5-pointed star (`kVertsPerStar` verts):
+/// 1. Creamy outer Gaussian bloom halo so dense vertical streams fuse into a radiant pillar.
+/// 2. Soft plump 5-pointed white-hot star core with feathered glowing edges (zero jagged hard polygons).
+void emitSoftFivePointStar(QSGGeometry::ColoredPoint2D* verts, int& vIdx, float cx, float cy, float radius,
+                           float angle, float haloR, float haloG, float haloB, float intensity) {
     constexpr float kTwoPi = static_cast<float>(2.0 * std::numbers::pi);
-    const float stepA = kTwoPi / static_cast<float>(kBubbleSegs);
 
-    const float rInner = radius * 0.72f;
-    const float rRim = radius * 0.94f;
-    const float rOuter = radius * 1.16f;
-
-    // Hollow airy interior (0.07 -> 0.16) -> blazing luminous glass meniscus rim (0.86) -> soft halo (0.0)
-    const float centerI = intensity * 0.07f;
-    const float innerI = intensity * 0.16f;
-    const float rimI = std::min(1.0f, intensity * 0.88f);
-
-    for (int s = 0; s < kBubbleSegs; ++s) {
-        const float a0 = static_cast<float>(s) * stepA;
-        const float a1 = static_cast<float>(s + 1) * stepA;
-        const float c0 = std::cos(a0);
-        const float s0 = std::sin(a0);
-        const float c1 = std::cos(a1);
-        const float s1 = std::sin(a1);
-
-        // Directional Fresnel-like rim shimmer: upper-left catches slightly more silk-white light
-        const float f0 = 0.78f + 0.22f * std::max(0.0f, -0.707f * c0 - 0.707f * s0);
-        const float f1 = 0.78f + 0.22f * std::max(0.0f, -0.707f * c1 - 0.707f * s1);
-
-        const float ix0 = cx + c0 * rInner;
-        const float iy0 = cy + s0 * rInner;
-        const float ix1 = cx + c1 * rInner;
-        const float iy1 = cy + s1 * rInner;
-
-        const float rx0 = cx + c0 * rRim;
-        const float ry0 = cy + s0 * rRim;
-        const float rx1 = cx + c1 * rRim;
-        const float ry1 = cy + s1 * rRim;
-
-        const float ox0 = cx + c0 * rOuter;
-        const float oy0 = cy + s0 * rOuter;
-        const float ox1 = cx + c1 * rOuter;
-        const float oy1 = cy + s1 * rOuter;
-
-        // 1. Hollow translucent bubble interior fan
-        setAdditive(verts[vIdx++], cx, cy, r, g, b, centerI);
-        setAdditive(verts[vIdx++], ix0, iy0, r, g, b, innerI);
-        setAdditive(verts[vIdx++], ix1, iy1, r, g, b, innerI);
-
-        // 2. Crisp glowing meniscus shell wall (accent -> bright silk core)
-        setAdditive(verts[vIdx++], ix0, iy0, r, g, b, innerI);
-        setAdditive(verts[vIdx++], rx0, ry0, coreR, coreG, coreB, rimI * f0);
-        setAdditive(verts[vIdx++], ix1, iy1, r, g, b, innerI);
-
-        setAdditive(verts[vIdx++], rx0, ry0, coreR, coreG, coreB, rimI * f0);
-        setAdditive(verts[vIdx++], rx1, ry1, coreR, coreG, coreB, rimI * f1);
-        setAdditive(verts[vIdx++], ix1, iy1, r, g, b, innerI);
-
-        // 3. Soft feathered outer bloom halo
-        setAdditive(verts[vIdx++], rx0, ry0, coreR, coreG, coreB, rimI * f0);
-        setAdditive(verts[vIdx++], ox0, oy0, r, g, b, 0.0f);
-        setAdditive(verts[vIdx++], rx1, ry1, coreR, coreG, coreB, rimI * f1);
-
-        setAdditive(verts[vIdx++], ox0, oy0, r, g, b, 0.0f);
-        setAdditive(verts[vIdx++], ox1, oy1, r, g, b, 0.0f);
-        setAdditive(verts[vIdx++], rx1, ry1, coreR, coreG, coreB, rimI * f1);
+    // 1. Creamy soft circular Gaussian glow halo behind the star
+    const float glowR = radius * 1.65f;
+    const float glowI = intensity * 0.34f;
+    const float hStep = kTwoPi / static_cast<float>(kHaloSegs);
+    for (int s = 0; s < kHaloSegs; ++s) {
+        const float a0 = static_cast<float>(s) * hStep;
+        const float a1 = static_cast<float>(s + 1) * hStep;
+        setAdditive(verts[vIdx++], cx, cy, haloR, haloG, haloB, glowI);
+        setAdditive(verts[vIdx++], cx + std::cos(a0) * glowR, cy + std::sin(a0) * glowR, haloR, haloG, haloB,
+                    0.0f);
+        setAdditive(verts[vIdx++], cx + std::cos(a1) * glowR, cy + std::sin(a1) * glowR, haloR, haloG, haloB,
+                    0.0f);
     }
 
-    // 4. Crisp upper-left liquid-glass specular reflection glint inside the bubble
-    const float specX = cx - radius * 0.34f;
-    const float specY = cy - radius * 0.34f;
-    const float specR = std::max(1.5f, radius * 0.24f);
-    const float specI = std::min(1.0f, intensity * 0.92f);
-    const float specStep = kTwoPi / static_cast<float>(kSpecularSegs);
-    for (int s = 0; s < kSpecularSegs; ++s) {
-        const float a0 = static_cast<float>(s) * specStep;
-        const float a1 = static_cast<float>(s + 1) * specStep;
-        setAdditive(verts[vIdx++], specX, specY, 1.0f, 1.0f, 1.0f, specI);
-        setAdditive(verts[vIdx++], specX + std::cos(a0) * specR, specY + std::sin(a0) * specR, coreR, coreG,
-                    coreB, 0.0f);
-        setAdditive(verts[vIdx++], specX + std::cos(a1) * specR, specY + std::sin(a1) * specR, coreR, coreG,
-                    coreB, 0.0f);
+    // 2. Plump 5-pointed star vertices (osu! star2 silhouette: inner waist = 0.48 * R)
+    //    Plus an expanded feathered skirt (+0.26 * R -> 0 alpha) so edges glow smoothly like a blurred PNG!
+    constexpr float kStep5 = kTwoPi / 5.0f;
+    constexpr float kHalfStep5 = kStep5 * 0.5f;
+    const float rTip = radius * 0.92f;
+    const float rNotch = radius * 0.46f;
+    const float rTipOut = radius * 1.24f;
+    const float rNotchOut = radius * 0.68f;
+
+    std::array<float, 5> tipX{}, tipY{}, notchX{}, notchY{};
+    std::array<float, 5> tipOX{}, tipOY{}, notchOX{}, notchOY{};
+    for (int k = 0; k < 5; ++k) {
+        const auto uk = static_cast<std::size_t>(k);
+        const float aTip = angle + static_cast<float>(k) * kStep5;
+        const float aNotch = aTip + kHalfStep5;
+        const float ct = std::cos(aTip);
+        const float st = std::sin(aTip);
+        const float cn = std::cos(aNotch);
+        const float sn = std::sin(aNotch);
+        tipX[uk] = cx + ct * rTip;
+        tipY[uk] = cy + st * rTip;
+        notchX[uk] = cx + cn * rNotch;
+        notchY[uk] = cy + sn * rNotch;
+        tipOX[uk] = cx + ct * rTipOut;
+        tipOY[uk] = cy + st * rTipOut;
+        notchOX[uk] = cx + cn * rNotchOut;
+        notchOY[uk] = cy + sn * rNotchOut;
+    }
+
+    const float coreI = std::min(1.0f, intensity * 0.96f);
+    const float edgeTipI = intensity * 0.46f;
+    const float edgeNotchI = intensity * 0.68f;
+
+    for (int k = 0; k < 5; ++k) {
+        const auto uk = static_cast<std::size_t>(k);
+        const auto uPrev = static_cast<std::size_t>((k + 4) % 5);
+
+        // Inner white-hot star core (2 triangles per point)
+        setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, coreI);
+        setAdditive(verts[vIdx++], notchX[uPrev], notchY[uPrev], 1.0f, 0.99f, 0.96f, edgeNotchI);
+        setAdditive(verts[vIdx++], tipX[uk], tipY[uk], haloR, haloG, haloB, edgeTipI);
+
+        setAdditive(verts[vIdx++], cx, cy, 1.0f, 1.0f, 1.0f, coreI);
+        setAdditive(verts[vIdx++], tipX[uk], tipY[uk], haloR, haloG, haloB, edgeTipI);
+        setAdditive(verts[vIdx++], notchX[uk], notchY[uk], 1.0f, 0.99f, 0.96f, edgeNotchI);
+
+        // Feathered outer glow skirt along both edges of each star arm (2 quads = 12 verts)
+        setAdditive(verts[vIdx++], notchX[uPrev], notchY[uPrev], haloR, haloG, haloB, edgeNotchI * 0.72f);
+        setAdditive(verts[vIdx++], notchOX[uPrev], notchOY[uPrev], haloR, haloG, haloB, 0.0f);
+        setAdditive(verts[vIdx++], tipX[uk], tipY[uk], haloR, haloG, haloB, edgeTipI * 0.72f);
+
+        setAdditive(verts[vIdx++], notchOX[uPrev], notchOY[uPrev], haloR, haloG, haloB, 0.0f);
+        setAdditive(verts[vIdx++], tipOX[uk], tipOY[uk], haloR, haloG, haloB, 0.0f);
+        setAdditive(verts[vIdx++], tipX[uk], tipY[uk], haloR, haloG, haloB, edgeTipI * 0.72f);
+
+        setAdditive(verts[vIdx++], tipX[uk], tipY[uk], haloR, haloG, haloB, edgeTipI * 0.72f);
+        setAdditive(verts[vIdx++], tipOX[uk], tipOY[uk], haloR, haloG, haloB, 0.0f);
+        setAdditive(verts[vIdx++], notchX[uk], notchY[uk], haloR, haloG, haloB, edgeNotchI * 0.72f);
+
+        setAdditive(verts[vIdx++], tipOX[uk], tipOY[uk], haloR, haloG, haloB, 0.0f);
+        setAdditive(verts[vIdx++], notchOX[uk], notchOY[uk], haloR, haloG, haloB, 0.0f);
+        setAdditive(verts[vIdx++], notchX[uk], notchY[uk], haloR, haloG, haloB, edgeNotchI * 0.72f);
     }
 }
 
@@ -454,7 +456,8 @@ float KiaiLightsItem::nextRand() {
 void KiaiLightsItem::syncAnimating() {
     const bool want = m_active && (m_kiai || m_kiaiMix > 0.002f || m_leftFlash > 0.002f ||
                                    m_rightFlash > 0.002f || m_beatBreath > 0.002f ||
-                                   m_entryBreath > 0.002f || m_activeBubbleCount > 0);
+                                   m_entryBreath > 0.002f || m_fountainTimeLeft > 0.0f ||
+                                   m_activeStarCount > 0);
     if (m_animating == want) {
         return;
     }
@@ -486,16 +489,20 @@ void KiaiLightsItem::setKiai(bool kiai) {
     const bool entering = kiai && !m_kiai;
     m_kiai = kiai;
     if (entering && m_active) {
-        // Grand ONE-SHOT Kiai drop bubble eruption (fires ONLY once at Kiai start!)
+        // Trigger ONE continuous osu! StarFountain geyser (~0.62 s vertical jet) at Kiai start!
         m_entryBreath = 1.0f;
         m_beatBreath = 1.0f;
         m_leftFlash = 1.0f;
         m_rightFlash = 1.0f;
         m_nextIsRight = false;
         if (m_bubblesEnabled) {
-            const int burstPerSide = m_stageMode ? 34 : 26;
-            spawnEntryBubbles(false, burstPerSide);
-            spawnEntryBubbles(true, burstPerSide);
+            m_fountainTimeLeft = 0.62f;
+            m_fountainSpawnAcc = 0.0f;
+            // Seed initial 3 stars per side right on frame 0 so the jet erupts with zero delay
+            for (int i = 0; i < 3; ++i) {
+                spawnFountainStar(false);
+                spawnFountainStar(true);
+            }
         }
     }
     syncAnimating();
@@ -553,10 +560,12 @@ void KiaiLightsItem::setBubblesEnabled(bool enabled) {
     }
     m_bubblesEnabled = enabled;
     if (!m_bubblesEnabled) {
-        for (Bubble& b : m_bubbles) {
-            b.alive = false;
+        m_fountainTimeLeft = 0.0f;
+        m_fountainSpawnAcc = 0.0f;
+        for (Star& s : m_stars) {
+            s.alive = false;
         }
-        m_activeBubbleCount = 0;
+        m_activeStarCount = 0;
         syncAnimating();
     }
     emit visualChanged();
@@ -649,89 +658,51 @@ void KiaiLightsItem::reset() {
     m_beatBreath = 0.0f;
     m_entryBreath = 0.0f;
     m_smoothEnergy = 0.0f;
+    m_fountainTimeLeft = 0.0f;
+    m_fountainSpawnAcc = 0.0f;
     m_lastBeatIndex = -999999;
     m_lastTpTimeMs = -1e12;
     m_nextIsRight = false;
-    for (Bubble& b : m_bubbles) {
-        b.alive = false;
+    for (Star& s : m_stars) {
+        s.alive = false;
     }
-    m_activeBubbleCount = 0;
+    m_activeStarCount = 0;
     syncAnimating();
     update();
 }
 
-void KiaiLightsItem::spawnEntryBubbles(bool fromRight, int count) {
-    const int n = std::clamp(count, 1, 38);
-    const float dirSign = fromRight ? -1.0f : 1.0f;
+void KiaiLightsItem::spawnFountainStar(bool fromRight) {
+    Star& s = m_stars[static_cast<std::size_t>(m_nextStarCursor)];
+    m_nextStarCursor = (m_nextStarCursor + 1) % kMaxStars;
+    if (!s.alive) {
+        ++m_activeStarCount;
+    }
+    s.alive = true;
+    s.fromRight = fromRight;
+    s.age = 0.0f;
+
+    // Authentic osu! StarFountain columns flanking the Beat Orb (left ~13.5%, right ~86.5%)
+    const float baseAnchor = m_stageMode ? 0.135f : 0.085f;
+    const float jitterX = (nextRand() - 0.5f) * 0.022f;
+    s.x = fromRight ? (1.0f - baseAnchor + jitterX) : (baseAnchor + jitterX);
+    s.y = 1.02f - nextRand() * 0.02f;
+
+    // Tight vertical geyser stream (~90 deg +- 7 deg) so stars fuse into a radiant upward pillar
+    // and fan out gracefully at the crest under gravity!
     constexpr float kDegToRad = static_cast<float>(std::numbers::pi / 180.0);
+    const float spreadDeg = (nextRand() - 0.5f) * 14.0f;
+    const float launchRad = (90.0f + spreadDeg) * kDegToRad;
+    const float speed = 1.12f + nextRand() * 0.42f;
 
-    for (int i = 0; i < n; ++i) {
-        Bubble& b = m_bubbles[static_cast<std::size_t>(m_nextBubbleCursor)];
-        m_nextBubbleCursor = (m_nextBubbleCursor + 1) % kMaxBubbles;
-        if (!b.alive) {
-            ++m_activeBubbleCount;
-        }
-        b.alive = true;
-        b.fromRight = fromRight;
-        b.age = 0.0f;
-
-        // Launch cleanly from lower-left / lower-right stage corners
-        const float ox = 0.008f + nextRand() * 0.065f;
-        b.x = fromRight ? (1.0f - ox) : ox;
-        b.y = 1.01f - nextRand() * 0.04f;
-
-        // Rich organic bubble size hierarchy: hero glass bubbles (16..29 px), medium (9..16 px), fizz (4..9 px)
-        const float tier = nextRand();
-        if (tier < 0.28f) {
-            b.radius = 16.0f + nextRand() * 13.0f;
-            b.alpha = 0.72f + nextRand() * 0.22f;
-        } else if (tier < 0.70f) {
-            b.radius = 9.0f + nextRand() * 7.5f;
-            b.alpha = 0.76f + nextRand() * 0.22f;
-        } else {
-            b.radius = 4.2f + nextRand() * 4.8f;
-            b.alpha = 0.70f + nextRand() * 0.26f;
-        }
-
-        // Joyous sweeping upward fan reaching 70..94% height, then gracefully decelerating into buoyant float!
-        const float launchDeg = 44.0f + nextRand() * 40.0f;
-        const float launchRad = launchDeg * kDegToRad;
-        const float speed = 0.85f + nextRand() * 0.78f;
-
-        b.vx = dirSign * std::cos(launchRad) * speed * 0.60f;
-        b.vy = -std::sin(launchRad) * speed;
-        // Authentic bubble drag + gentle buoyancy lift + natural side-to-side wobble as they rise
-        b.drag = 1.05f + nextRand() * 0.55f;
-        b.buoyancy = -(0.045f + nextRand() * 0.055f);
-        b.wobbleAmp = 0.012f + nextRand() * 0.022f;
-        b.wobbleFreq = 2.6f + nextRand() * 2.8f;
-        b.wobblePhase = nextRand() * static_cast<float>(2.0 * std::numbers::pi);
-        b.life = 1.65f + nextRand() * 1.15f;
-    }
-}
-
-void KiaiLightsItem::spawnEdgeBubble(bool fromRight) {
-    Bubble& b = m_bubbles[static_cast<std::size_t>(m_nextBubbleCursor)];
-    m_nextBubbleCursor = (m_nextBubbleCursor + 1) % kMaxBubbles;
-    if (!b.alive) {
-        ++m_activeBubbleCount;
-    }
-    b.alive = true;
-    b.fromRight = fromRight;
-    b.age = 0.0f;
-    const float inset = 0.012f + nextRand() * 0.055f;
-    b.x = fromRight ? (1.0f - inset) : inset;
-    b.y = 0.35f + nextRand() * 0.60f;
-    b.vx = (fromRight ? -1.0f : 1.0f) * (0.012f + nextRand() * 0.024f);
-    b.vy = -(0.08f + nextRand() * 0.10f);
-    b.drag = 0.65f;
-    b.buoyancy = -0.05f;
-    b.wobbleAmp = 0.010f + nextRand() * 0.014f;
-    b.wobbleFreq = 2.4f + nextRand() * 2.2f;
-    b.wobblePhase = nextRand() * static_cast<float>(2.0 * std::numbers::pi);
-    b.life = 1.60f + nextRand() * 1.10f;
-    b.radius = 4.5f + nextRand() * 6.5f;
-    b.alpha = 0.42f + nextRand() * 0.28f;
+    s.vx = std::cos(launchRad) * speed * 0.55f;
+    s.vy = -std::sin(launchRad) * speed;
+    s.drag = 0.36f + nextRand() * 0.18f;
+    s.gravity = 1.12f + nextRand() * 0.24f;
+    s.life = 1.35f + nextRand() * 0.55f;
+    s.radius = 19.0f + nextRand() * 14.0f;
+    s.angle = nextRand() * static_cast<float>(2.0 * std::numbers::pi);
+    s.spin = (nextRand() - 0.5f) * 5.2f;
+    s.alpha = 0.68f + nextRand() * 0.26f;
 }
 
 void KiaiLightsItem::step(double dtMs) {
@@ -754,7 +725,21 @@ void KiaiLightsItem::step(double dtMs) {
     const float rawE = static_cast<float>(m_energy);
     m_smoothEnergy += (rawE - m_smoothEnergy) * (1.0f - std::exp(-dtSec * 10.0f));
 
-    // 2. Bold alternating Left <-> Right osu!lazer beat flashes (NO mid-chorus fountain spam!).
+    // 2. Continuous ~0.62 s StarFountain geyser emission ONLY right at Kiai entry!
+    if (m_fountainTimeLeft > 0.0f && m_bubblesEnabled && m_playing) {
+        m_fountainTimeLeft = std::max(0.0f, m_fountainTimeLeft - dtSec);
+        // ~48 stars/sec per side builds a lush continuous vertical light column like osu! StarFountain
+        m_fountainSpawnAcc += dtSec * 48.0f;
+        while (m_fountainSpawnAcc >= 1.0f) {
+            m_fountainSpawnAcc -= 1.0f;
+            spawnFountainStar(false);
+            spawnFountainStar(true);
+        }
+    } else if (!m_playing) {
+        m_fountainTimeLeft = 0.0f;
+    }
+
+    // 3. Alternating Left <-> Right osu!lazer beat flashes.
     if (m_kiai && m_playing) {
         const double currentTrackTime = m_trackPositionMs + m_beatOffsetMs;
         double tpTime = 0.0;
@@ -804,17 +789,13 @@ void KiaiLightsItem::step(double dtMs) {
                         m_rightFlash = std::max(m_rightFlash, power * 0.34f);
                     }
                 }
-                // One tiny calm rising edge bubble on downbeats only (main eruption is entry-only!)
-                if (isDownbeat && m_bubblesEnabled) {
-                    spawnEdgeBubble(flashRight);
-                }
             }
             m_lastBeatIndex = beatIdx;
             m_lastTpTimeMs = tpTime;
         }
     }
 
-    // 3. Smooth exponential decays calibrated for vibrant yet silky-comfortable pulsing.
+    // 4. Smooth exponential decays calibrated for vibrant yet silky-comfortable pulsing.
     const float flashDecay = std::exp(-dtSec * 4.2f);
     m_leftFlash *= flashDecay;
     if (m_leftFlash < 0.002f) {
@@ -833,26 +814,26 @@ void KiaiLightsItem::step(double dtMs) {
         m_entryBreath = 0.0f;
     }
 
-    // 4. Advance buoyant optical bubbles with smooth drag & gentle sinusoidal drift wobble.
+    // 5. Advance StarFountain stars under gravity & spin.
     int aliveCount = 0;
-    for (Bubble& b : m_bubbles) {
-        if (!b.alive) {
+    for (Star& s : m_stars) {
+        if (!s.alive) {
             continue;
         }
-        b.age += dtSec;
-        if (b.age >= b.life || b.y < -0.10f || b.x < -0.08f || b.x > 1.08f) {
-            b.alive = false;
+        s.age += dtSec;
+        if (s.age >= s.life || s.y > 1.12f || s.x < -0.08f || s.x > 1.08f) {
+            s.alive = false;
             continue;
         }
-        const float dragFactor = std::exp(-dtSec * b.drag);
-        b.vx *= dragFactor;
-        b.vy = b.vy * dragFactor + b.buoyancy * dtSec;
-        const float wobbleVx = std::cos(b.age * b.wobbleFreq + b.wobblePhase) * b.wobbleAmp;
-        b.x += (b.vx + wobbleVx) * dtSec;
-        b.y += b.vy * dtSec;
+        const float dragFactor = std::exp(-dtSec * s.drag);
+        s.vx *= dragFactor;
+        s.vy = s.vy * dragFactor + s.gravity * dtSec;
+        s.x += s.vx * dtSec;
+        s.y += s.vy * dtSec;
+        s.angle += s.spin * dtSec;
         ++aliveCount;
     }
-    m_activeBubbleCount = aliveCount;
+    m_activeStarCount = aliveCount;
 
     syncAnimating();
     update();
@@ -879,7 +860,7 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     const bool drawAnything =
         m_active && w > 8.0f && h > 8.0f &&
         (m_kiaiMix > 0.002f || m_leftFlash > 0.002f || m_rightFlash > 0.002f || m_beatBreath > 0.002f ||
-         m_entryBreath > 0.002f || m_activeBubbleCount > 0);
+         m_entryBreath > 0.002f || m_activeStarCount > 0);
 
     QSGGeometry* geom = node->geometry();
     if (!drawAnything) {
@@ -900,9 +881,9 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     constexpr int kHorizonVerts = kHorizonAngles * kHorizonRings * 6;
     constexpr int kRimVerts = 2 * kRimSegments * 6;
     constexpr int kBeamVerts = 2 * kBeamsPerSide * kBeamSlices * kBeamLongSteps * 6;
-    constexpr int kBubbleVerts = kMaxBubbles * kVertsPerBubble;
+    constexpr int kStarVerts = kMaxStars * kVertsPerStar;
     constexpr int kMaxVerts =
-        kWashVerts + kDomeVerts + kCornerVerts + kHorizonVerts + kRimVerts + kBeamVerts + kBubbleVerts;
+        kWashVerts + kDomeVerts + kCornerVerts + kHorizonVerts + kRimVerts + kBeamVerts + kStarVerts;
 
     if (geom->vertexCount() < kMaxVerts) {
         geom->allocate(kMaxVerts);
@@ -910,7 +891,7 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     auto* verts = geom->vertexDataAsColoredPoint2D();
     int vIdx = 0;
 
-    // Vivid cover-faithful concert palette (rich saturation, never white-clipped!)
+    // Cover-faithful concert palette (rich saturation, calibrated so nothing overexposes)
     float leftR = 1.0f, leftG = 0.42f, leftB = 0.72f;
     harmonicAccent(m_accentColor, -6.0f, 0.04f, leftR, leftG, leftB);
 
@@ -927,7 +908,6 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     const float modeGain = (m_stageMode ? 1.0f : 0.78f) * userGain;
     const bool styleOff = (m_lightStyle == QLatin1String("off"));
     const bool showBeams = (m_lightStyle == QLatin1String("beams") || m_lightStyle == QLatin1String("both"));
-    // Carefully balanced weights so no layer combination ever overexposes / clips to flat white!
     const float sideWeight =
         styleOff ? 0.0f
                  : (m_lightStyle == QLatin1String("beams") ? 0.40f
@@ -936,7 +916,7 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         !showBeams ? 0.0f : (m_lightStyle == QLatin1String("both") ? 0.76f : 1.0f);
 
     // -------------------------------------------------------------------------
-    // Layer 0: Ultra-Delicate Stage Beat Breath (adds depth without ever turning milky)
+    // Layer 0: Ultra-Delicate Stage Beat Breath
     // -------------------------------------------------------------------------
     if (!styleOff) {
         const float washI = (m_kiaiMix * 0.012f + m_beatBreath * 0.022f + m_entryBreath * 0.036f) * modeGain;
@@ -978,7 +958,6 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
         emitSideGaussianDome(verts, vIdx, w * 1.02f, cy, rightRx, rightRy, true, coreR_R, coreR_G, coreR_B,
                              rightR, rightG, rightB, rightEnergy * sideGain);
 
-        // Soft Lower-Corner Blooms (calibrated so corner sum never clips to white)
         const float baseCornerR = std::min(w, h) * (m_stageMode ? 0.30f : 0.24f);
         const float leftCornerI =
             (m_kiaiMix * 0.065f + m_leftFlash * 0.14f + m_entryBreath * 0.15f) * sideGain;
@@ -992,7 +971,6 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
                         baseCornerR * (0.88f + 0.22f * m_rightFlash + 0.16f * m_entryBreath), true, coreR_R,
                         coreR_G, coreR_B, rightR, rightG, rightB, rightCornerI);
 
-        // Curved Bottom-Horizon Kiai Entry Uplight Wave
         const float uplightI = (m_entryBreath * 0.18f + m_kiaiMix * 0.032f + m_beatBreath * 0.035f) * sideGain;
         if (uplightI > 0.002f) {
             const float midR = 0.5f * (leftR + rightR);
@@ -1007,7 +985,6 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
                                   midCoreB, midR, midG, midB, uplightI);
         }
 
-        // Crisp Luminous Screen-Edge Rim Bands
         const float rimThick = m_stageMode ? 7.0f : 5.0f;
         emitEdgeFilament(verts, vIdx, w, h, false, rimThick * (0.80f + 0.55f * m_leftFlash), coreL_R, coreL_G,
                          coreL_B, (m_kiaiMix * 0.08f + m_leftFlash * 0.36f) * sideGain);
@@ -1016,13 +993,12 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     }
 
     // -------------------------------------------------------------------------
-    // Layer 2: Redesigned Cinematic Soft-Gaussian Sweeping Concert Beams (zero hard cone edges!)
+    // Layer 2: Redesigned Cinematic Soft-Gaussian Sweeping Concert Beams
     // -------------------------------------------------------------------------
     if (beamWeight > 0.01f) {
         const float beamGain = modeGain * beamWeight;
         const float diag = std::hypot(w, h);
         constexpr float kDegToRad = static_cast<float>(std::numbers::pi / 180.0);
-        // Sweeping softly downward & inward from off-screen top-left / top-right stage rigging
         constexpr std::array<float, kBeamsPerSide> baseDegs{30.0f, 50.0f, 68.0f};
         constexpr std::array<float, kBeamsPerSide> sweepAmps{9.0f, 12.0f, 8.0f};
         constexpr std::array<float, kBeamsPerSide> sweepSpeeds{0.46f, 0.34f, 0.58f};
@@ -1045,7 +1021,6 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
                 const float phase = static_cast<float>(bi * 2.05 + side * 1.35);
                 const float sweepDeg =
                     baseDegs[ubi] + std::sin(m_timeSec * sweepSpeeds[ubi] + phase) * sweepAmps[ubi];
-                // Point downward-right from top-left, or downward-left from top-right
                 const float centerAngle = isRight ? (static_cast<float>(std::numbers::pi) - sweepDeg * kDegToRad)
                                                   : (sweepDeg * kDegToRad);
                 const float halfSpread = spreadDegs[ubi] * kDegToRad;
@@ -1062,34 +1037,34 @@ QSGNode* KiaiLightsItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
     }
 
     // -------------------------------------------------------------------------
-    // Layer 3: Translucent Hollow Liquid-Glass Light Bubbles
+    // Layer 3: Authentic osu! Twin Vertical StarFountain (Soft-Bloomed 5-Pointed Stars)
     // -------------------------------------------------------------------------
-    if (m_activeBubbleCount > 0 && m_bubblesEnabled) {
-        const float pxScale = std::clamp(std::min(w, h) / 860.0f, 0.75f, 1.55f);
-        const float bubbleGain = (m_stageMode ? 1.0f : 0.84f) * std::clamp(userGain, 0.65f, 1.25f);
+    if (m_activeStarCount > 0 && m_bubblesEnabled) {
+        const float pxScale = std::clamp(std::min(w, h) / 900.0f, 0.72f, 1.45f);
+        const float starGain = (m_stageMode ? 1.0f : 0.85f) * std::clamp(userGain, 0.65f, 1.25f);
 
-        for (const Bubble& b : m_bubbles) {
-            if (!b.alive) {
+        for (const Star& s : m_stars) {
+            if (!s.alive) {
                 continue;
             }
-            const float u = std::clamp(b.age / std::max(0.05f, b.life), 0.0f, 1.0f);
-            const float fadeIn = std::min(1.0f, u * 7.5f);
-            const float fadeOut = std::pow(1.0f - u, 1.25f);
-            const float alpha = std::clamp(b.alpha * fadeIn * fadeOut * bubbleGain, 0.0f, 0.90f);
+            const float u = std::clamp(s.age / std::max(0.05f, s.life), 0.0f, 1.0f);
+            const float fadeIn = std::min(1.0f, u * 10.0f);
+            const float fadeOut = std::pow(1.0f - u, 1.35f);
+            const float alpha = std::clamp(s.alpha * fadeIn * fadeOut * starGain, 0.0f, 0.92f);
             if (alpha < 0.008f) {
                 continue;
             }
-            const float popExpand =
-                (u > 0.75f) ? (1.0f + ((u - 0.75f) / 0.25f) * 0.20f) : (0.72f + 0.28f * fadeIn);
-            const float radius = b.radius * pxScale * popExpand;
-            const float bodyR = b.fromRight ? rightR : leftR;
-            const float bodyG = b.fromRight ? rightG : leftG;
-            const float bodyB = b.fromRight ? rightB : leftB;
-            const float cR = b.fromRight ? coreR_R : coreL_R;
-            const float cG = b.fromRight ? coreR_G : coreL_G;
-            const float cB = b.fromRight ? coreR_B : coreL_B;
 
-            emitLightBubble(verts, vIdx, b.x * w, b.y * h, radius, bodyR, bodyG, bodyB, cR, cG, cB, alpha);
+            // Cover-harmonized warm starlight tint (pure cover accent blended gently with starlight cream)
+            const float baseR = s.fromRight ? rightR : leftR;
+            const float baseG = s.fromRight ? rightG : leftG;
+            const float baseB = s.fromRight ? rightB : leftB;
+            const float hR = baseR * 0.65f + 1.00f * 0.35f;
+            const float hG = baseG * 0.65f + 0.94f * 0.35f;
+            const float hB = baseB * 0.65f + 0.76f * 0.35f;
+
+            const float radius = s.radius * pxScale * (0.76f + 0.24f * fadeIn) * (1.0f - 0.16f * u);
+            emitSoftFivePointStar(verts, vIdx, s.x * w, s.y * h, radius, s.angle, hR, hG, hB, alpha);
         }
     }
 

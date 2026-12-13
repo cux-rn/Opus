@@ -2054,8 +2054,8 @@
         <translation>Kiai 舞台光效</translation>
     </message>
     <message>
-        <source>Entry Bubbles</source>
-        <translation>入段气泡</translation>
+        <source>Star Fountain</source>
+        <translation>入段星泉</translation>
     </message>
     <message>
         <source>Side Glow</source>

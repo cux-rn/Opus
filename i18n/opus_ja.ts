@@ -2126,8 +2126,8 @@
         <translation>Kiai ライティング</translation>
     </message>
     <message>
-        <source>Entry Bubbles</source>
-        <translation>突入バブル</translation>
+        <source>Star Fountain</source>
+        <translation>突入スター噴水</translation>
     </message>
     <message>
         <source>Side Glow</source>

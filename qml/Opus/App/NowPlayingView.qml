@@ -5163,7 +5163,7 @@ Item {
                                 Label {
                                     id: kiaiBubbleToggleLbl
                                     anchors.centerIn: parent
-                                    text: qsTr("Entry Bubbles")
+                                    text: qsTr("Star Fountain")
                                     textStyle: Theme.typography.micro
                                     color: AppSettings.kiaiBubblesEnabled ? overlay.stageAccent : Theme.darkPalette.labelSecondary
                                 }
