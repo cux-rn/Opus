@@ -25,8 +25,6 @@ Item {
     /// Temporarily hides the mini cover while the shared-element transition is in flight.
     property bool coverHiddenForTransition: false
     readonly property Item coverTarget: cover
-    readonly property color kiaiAccent: PlaybackController.hasCoverAccent ? PlaybackController.coverAccent : Theme.color.accent
-    readonly property bool kiaiGlow: PlaybackController.kiaiActive && PlaybackController.playing && !Motion.reduceMotion
 
     signal queueToggled()
     signal signalPathToggled()
@@ -63,63 +61,11 @@ Item {
         scale: 0.98
     }
 
-    // Subtle Kiai ambient under-glow hugging the floating capsule in the track's cover accent
-    Rectangle {
-        anchors.fill: parent
-        anchors.margins: -3
-        radius: height / 2
-        color: Qt.rgba(bar.kiaiAccent.r, bar.kiaiAccent.g, bar.kiaiAccent.b, Theme.dark ? 0.14 : 0.08)
-        opacity: bar.kiaiGlow ? 1.0 : 0.0
-        visible: opacity > 0.01
-
-        Behavior on opacity {
-            NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
-        }
-    }
-
     Material {
         anchors.fill: parent
         backdrop: bar.backdrop
         spec: Theme.material.regular
         radius: height / 2
-    }
-
-    // Crisp luminous Kiai rim sheen around the floating glass capsule
-    Rectangle {
-        anchors.fill: parent
-        radius: height / 2
-        color: "transparent"
-        border.width: 1
-        border.color: Qt.rgba(bar.kiaiAccent.r, bar.kiaiAccent.g, bar.kiaiAccent.b, Theme.dark ? 0.56 : 0.40)
-        opacity: bar.kiaiGlow ? 1.0 : 0.0
-        visible: opacity > 0.01
-
-        Behavior on opacity {
-            NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
-        }
-    }
-
-    // Whisper-thin top specular accent catch across the capsule during Kiai
-    Rectangle {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.leftMargin: 32
-        anchors.rightMargin: 32
-        anchors.topMargin: 1
-        height: 1
-        opacity: bar.kiaiGlow ? (Theme.dark ? 0.72 : 0.45) : 0.0
-        visible: opacity > 0.01
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: "transparent" }
-            GradientStop { position: 0.5; color: bar.kiaiAccent }
-            GradientStop { position: 1.0; color: "transparent" }
-        }
-
-        Behavior on opacity {
-            NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
-        }
     }
 
     Row {
@@ -375,30 +321,11 @@ Item {
             height: 12
             restThickness: 3
             hoverThickness: 5
-            fillColor: bar.kiaiGlow ? bar.kiaiAccent : Theme.color.labelSecondary
+            fillColor: Theme.color.labelSecondary
             enabled: bar.active && PlaybackController.duration > 0 && !PlaybackController.liveStream
             value: PlaybackController.duration > 0 ? PlaybackController.position / PlaybackController.duration : 0
             accessibleName: qsTr("Playback position")
             onCommitted: v => PlaybackController.seek(v * PlaybackController.duration)
-
-            // Subtle Kiai climax markers nestled cleanly beneath the mini scrubber
-            Repeater {
-                model: PlaybackController.duration > 0 ? PlaybackController.kiaiIntervals : []
-
-                delegate: Rectangle {
-                    id: miniKiaiBand
-                    required property var modelData
-                    readonly property real sFrac: Math.max(0, Math.min(1, Number(modelData.start) / Math.max(0.01, PlaybackController.duration)))
-                    readonly property real eFrac: Math.max(sFrac, Math.min(1, Number(modelData.end) / Math.max(0.01, PlaybackController.duration)))
-                    anchors.bottom: parent.bottom
-                    height: 2
-                    radius: 1
-                    x: sFrac * seekBar.width
-                    width: Math.max(2, (eFrac - sFrac) * seekBar.width)
-                    color: bar.kiaiAccent
-                    opacity: bar.kiaiGlow ? 0.78 : 0.42
-                }
-            }
         }
 
         // Elapsed and remaining time at the ends of the bar, while it is hovered or dragged.

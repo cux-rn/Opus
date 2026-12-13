@@ -914,39 +914,6 @@ Window {
             visible: opacity > 0.005
         }
 
-        // Subtle, margin-hugging Kiai ambient edge lighting while browsing the collapsed main window.
-        // Click-through, 0.00 ms idle cost outside Kiai Time, automatically yields when Now Playing opens.
-        KiaiLightsItem {
-            id: mainKiaiLights
-            anchors.fill: parent
-            ambientMode: true
-            lightSurface: !Theme.dark
-            active: !root.nowPlayingOpen && !Motion.reduceMotion
-            kiai: PlaybackController.kiaiActive
-            playing: PlaybackController.playing
-            accentColor: PlaybackController.hasCoverAccent ? PlaybackController.coverAccent : Theme.color.accent
-            timingPoints: PlaybackController.beatTimingPoints
-            playbackRate: PlaybackController.speed
-            beatOffsetMs: AppSettings.beatVisualOffsetMs
-            beatIntensity: AppSettings.orbBeatIntensity
-            energy: (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5
-
-            Connections {
-                target: PlaybackController
-                function onTrackChanged(): void {
-                    mainKiaiLights.reset();
-                }
-            }
-
-            FrameAnimation {
-                running: mainKiaiLights.animating
-                onTriggered: {
-                    mainKiaiLights.trackPositionMs = PlaybackController.extrapolatedPosition() * 1000.0;
-                    mainKiaiLights.step(Math.min(50.0, Math.max(0.5, frameTime * 1000.0)));
-                }
-            }
-        }
-
         PlayerBar {
             id: playerBar
             backdrop: pages
