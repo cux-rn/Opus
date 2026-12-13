@@ -7,6 +7,7 @@
     pwsh tools/package.ps1                                   # build windows-release and create portable zip
     pwsh tools/package.ps1 -SkipBuild                        # package an already-built windows-release
     pwsh tools/package.ps1 -SkipBuild -OutputDir .agy/dist -ZipPath .agy/Opus-portable.zip
+    pwsh tools/package.ps1 -SkipBuild -Installer             # also build the Inno Setup installer
 #>
 [CmdletBinding()]
 param(
@@ -15,7 +16,10 @@ param(
     [string]$OutputDir = '',
     [string]$ZipPath = '',
     [switch]$SkipBuild,
-    [switch]$NoZip
+    [switch]$NoZip,
+    # Builds tools/installer/opus.iss with Inno Setup 6 (ISCC.exe on PATH, in Program Files, or
+    # per-user under %LOCALAPPDATA%\Programs; or set OPUS_ISCC in tools/env.local.ps1).
+    [switch]$Installer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,13 +71,32 @@ Get-ChildItem -Path $buildDir -Filter '*.dll' -File | ForEach-Object {
     Copy-Item -Path $_.FullName -Destination $OutputDir
 }
 
-# 2. Include license and bilingual README files required for GPL-3.0-or-later redistribution.
-foreach ($doc in 'LICENSE', 'README.md', 'README.zh-CN.md') {
+# 2. Licenses: Opus's own (GPL-3.0-or-later), the third-party notices, and every bundled
+#    component's license text (THIRD_PARTY_NOTICES.md lists them; keep both in sync).
+#    The license documents get a .txt name so a double-click opens them, and Settings → About
+#    opens them by these names (AppSettings::bundledDocumentUrl).
+$docs = [ordered]@{ 'LICENSE' = 'LICENSE.txt'; 'THIRD_PARTY_NOTICES.md' = 'THIRD_PARTY_NOTICES.txt';
+                    'README.md' = 'README.md'; 'README.zh-CN.md' = 'README.zh-CN.md' }
+foreach ($doc in $docs.Keys) {
     $src = Join-Path $repo $doc
-    if (Test-Path $src) {
-        Copy-Item -Path $src -Destination $OutputDir
+    if (-not (Test-Path $src)) {
+        throw "$doc is missing: a build must not ship without its license notices."
     }
+    Copy-Item -Path $src -Destination (Join-Path $OutputDir $docs[$doc])
 }
+$licenseDir = Join-Path $OutputDir 'licenses'
+New-Item -ItemType Directory -Path $licenseDir | Out-Null
+$vcpkgShare = Join-Path $buildDir 'vcpkg_installed\x64-windows\share'
+foreach ($port in 'ffmpeg', 'rubberband', 'signalsmith-stretch', 'signalsmith-dsp', 'soxr', 'libsamplerate',
+                  'sleef', 'sqlite3', 'nlohmann-json', 'tl-expected') {
+    $src = Join-Path $vcpkgShare "$port\copyright"
+    if (-not (Test-Path $src)) {
+        throw "License text of $port not found at $src"
+    }
+    Copy-Item -Path $src -Destination (Join-Path $licenseDir "$port.txt")
+}
+Copy-Item -Path (Join-Path $repo 'resources\licenses\LGPL-3.0.txt') -Destination (Join-Path $licenseDir 'Qt-LGPL-3.0.txt')
+Copy-Item -Path (Join-Path $repo 'resources\fonts\Inter-LICENSE.txt') -Destination (Join-Path $licenseDir 'Inter-OFL.txt')
 
 # 3. Deploy Qt 6 runtime DLLs, QML modules, imageformat plugins, and TLS backend via windeployqt.
 $deployMode = if ($Preset -eq 'windows-debug') { '--debug' } else { '--release' }
@@ -109,4 +132,29 @@ if (-not $NoZip -and $ZipPath) {
     $sha = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash
     Write-Host "Portable archive: $ZipPath ($zipMb MB)"
     Write-Host "SHA-256: $sha"
+}
+
+if ($Installer) {
+    $cmake = Get-Content (Join-Path $repo 'CMakeLists.txt') -Raw
+    if ($cmake -notmatch 'project\(Opus\s+VERSION\s+([0-9.]+)') {
+        throw 'Could not read the project VERSION from CMakeLists.txt'
+    }
+    $version = $Matches[1]
+    $iscc = @($env:OPUS_ISCC,
+              (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source,
+              (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+              (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')) |
+        Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $iscc) {
+        throw 'Inno Setup 6 (ISCC.exe) not found. Install it or set OPUS_ISCC in tools/env.local.ps1.'
+    }
+    $installerOut = Split-Path -Parent $OutputDir
+    & $iscc "/DSourceDir=$OutputDir" "/DAppVersion=$version" "/DOutputDir=$installerOut" `
+        (Join-Path $repo 'tools\installer\opus.iss')
+    if ($LASTEXITCODE -ne 0) {
+        throw "ISCC failed with exit code $LASTEXITCODE"
+    }
+    $setup = Join-Path $installerOut "Opus-$version-windows-x64-setup.exe"
+    Write-Host "Installer: $setup"
+    Write-Host "SHA-256: $((Get-FileHash -Path $setup -Algorithm SHA256).Hash)"
 }
