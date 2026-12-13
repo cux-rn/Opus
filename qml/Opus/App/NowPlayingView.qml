@@ -2676,6 +2676,67 @@ Item {
                                 }
                             }
 
+                            // Inline custom Kiai pills (click to jump, click × to delete right where you marked it)
+                            Repeater {
+                                model: PlaybackController.kiaiSource === "custom"
+                                    ? (PlaybackController.kiaiIntervals.length > 4
+                                        ? PlaybackController.kiaiIntervals.slice(0, 4)
+                                        : PlaybackController.kiaiIntervals)
+                                    : []
+
+                                delegate: Rectangle {
+                                    id: inlineKiaiPill
+                                    required property var modelData
+                                    width: inlineKiaiRow.implicitWidth + Theme.spacing.s12
+                                    height: 22
+                                    radius: height / 2
+                                    color: inlineKiaiJumpArea.containsMouse
+                                        ? Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.30)
+                                        : Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.16)
+                                    border.width: 1
+                                    border.color: Qt.rgba(overlay.stageAccent.r, overlay.stageAccent.g, overlay.stageAccent.b, 0.50)
+
+                                    MouseArea {
+                                        id: inlineKiaiJumpArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: PlaybackController.seek(Number(inlineKiaiPill.modelData.start))
+                                    }
+
+                                    Row {
+                                        id: inlineKiaiRow
+                                        anchors.centerIn: parent
+                                        spacing: Theme.spacing.s4
+
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: overlay.formatTime(Number(inlineKiaiPill.modelData.start)) + "–" + overlay.formatTime(Number(inlineKiaiPill.modelData.end))
+                                            textStyle: Theme.typography.micro
+                                            tabularNumbers: true
+                                            color: Theme.darkPalette.labelPrimary
+                                        }
+
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "×"
+                                            textStyle: Theme.typography.micro
+                                            color: Theme.darkPalette.labelSecondary
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                anchors.margins: -Theme.spacing.s4
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: mouse => {
+                                                    mouse.accepted = true;
+                                                    PlaybackController.removeCustomKiaiInterval(Number(inlineKiaiPill.modelData.start));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             Rectangle {
                                 id: addBmPill
                                 width: addBmLbl.implicitWidth + Theme.spacing.s12
