@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+﻿# SPDX-License-Identifier: GPL-3.0-or-later
 <#
 .SYNOPSIS
     Package a self-contained portable Windows x64 build of Opus using windeployqt.
@@ -67,9 +67,11 @@ New-Item -ItemType Directory -Path $OutputDir | Out-Null
 
 # 1. Copy Opus.exe and all runtime DLLs staged alongside it by vcpkg (FFmpeg, soxr, rubberband, sqlite3, etc.).
 Copy-Item -Path $exePath -Destination $OutputDir
-Get-ChildItem -Path $buildDir -Filter '*.dll' -File | ForEach-Object {
-    Copy-Item -Path $_.FullName -Destination $OutputDir
-}
+Get-ChildItem -Path $buildDir -Filter '*.dll' -File |
+    Where-Object { $_.Name -notlike 'gtest*.dll' -and $_.Name -notlike 'gmock*.dll' } |
+    ForEach-Object {
+        Copy-Item -Path $_.FullName -Destination $OutputDir
+    }
 
 # 2. Licenses: Opus's own (GPL-3.0-or-later), the third-party notices, and every bundled
 #    component's license text (THIRD_PARTY_NOTICES.md lists them; keep both in sync).
@@ -140,8 +142,9 @@ if ($Installer) {
         throw 'Could not read the project VERSION from CMakeLists.txt'
     }
     $version = $Matches[1]
+    $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
     $iscc = @($env:OPUS_ISCC,
-              (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source,
+              $(if ($isccCmd) { $isccCmd.Source }),
               (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
               (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')) |
         Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
