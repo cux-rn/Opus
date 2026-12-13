@@ -125,10 +125,10 @@ Item {
             orb.rippleDurationMs = orb.activeBeatLenMs * 1.40;
             orb.rippleAmp = Math.min(1.2, orb.pendingImpactAmp * intensity);
         }
-        if (orb.pendingImpactKiai && intensity > 0.01 && orb.flashAlpha < 0.14) {
+        if (orb.pendingImpactKiai && intensity > 0.01 && orb.flashAlpha < 0.22) {
             orb.flashElapsedMs = Math.max(0.0, overshootMs);
-            orb.flashDurationMs = orb.activeBeatLenMs * 0.90;
-            orb.flashPeakAlpha = 0.12 * orb.pendingImpactAmp * Math.min(1.3, intensity);
+            orb.flashDurationMs = orb.activeBeatLenMs * 0.88;
+            orb.flashPeakAlpha = (orb.pendingImpactDownbeat ? 0.22 : 0.16) * orb.pendingImpactAmp * Math.min(1.3, intensity);
         }
     }
 
@@ -199,6 +199,22 @@ Item {
         if (!orb.playing) {
             orb.lastBeatIndex = -999999;
             orb.kickWarmth = 0.0;
+        }
+    }
+
+    onKiaiBoostChanged: {
+        if (orb.kiaiBoost && orb.playing && orb.active && !Motion.reduceMotion) {
+            // Immediate osu!lazer Kiai drop ignition on the Beat Orb itself
+            if (orb.rippleEnabled) {
+                orb.rippleElapsedMs = 0.0;
+                orb.rippleDurationMs = Math.max(420.0, orb.activeBeatLenMs * 1.65);
+                orb.rippleAmp = 1.15;
+            }
+            orb.flashElapsedMs = 0.0;
+            orb.flashDurationMs = 520.0;
+            orb.flashPeakAlpha = 0.28;
+            orb.flashAlpha = 0.28;
+            visualiser.pulseParticles(1.35);
         }
     }
 
@@ -529,18 +545,18 @@ Item {
                 visible: opacity > 0.004
             }
 
-            // Crisp osu!-signature luminous white outer rim ring
+            // Crisp osu!-signature luminous outer rim ring (warms to champagne-white glow in Kiai)
             Rectangle {
                 anchors.fill: parent
                 radius: width / 2
                 antialiasing: true
                 color: "transparent"
-                border.width: orb.stageMode ? 3.0 : 2.5
+                border.width: (orb.stageMode ? 3.0 : 2.5) + (orb.kiaiBoost ? 0.8 : 0.0)
                 border.color: Qt.rgba(
                     1.0,
-                    1.0,
-                    1.0,
-                    Math.min(0.92, (orb.stageMode ? 0.68 : 0.56) + orb.flashAlpha * 0.8 + orb.beatGlow * 0.22 + (orb.kiaiBoost ? 0.12 : 0.0)))
+                    orb.kiaiBoost ? 0.96 : 1.0,
+                    orb.kiaiBoost ? 0.86 : 1.0,
+                    Math.min(0.96, (orb.stageMode ? 0.68 : 0.56) + orb.flashAlpha * 0.85 + orb.beatGlow * 0.24 + (orb.kiaiBoost ? 0.18 : 0.0)))
             }
 
             // Click impact ring (OsuLogo.Impact())

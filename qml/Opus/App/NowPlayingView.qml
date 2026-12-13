@@ -715,6 +715,7 @@ Item {
             }
             function onTrackChanged(): void {
                 stage.smoothPosition = PlaybackController.position;
+                kiaiLights.reset();
             }
         }
 
@@ -729,6 +730,7 @@ Item {
             source: PlaybackController.artwork
             accentColor: overlay.stageAccent
             audioEnergy: overlay.bassEnergy
+            kiaiActive: PlaybackController.kiaiActive && !overlay.cinemaMode
             active: overlay.visible && !stage.hideFluidBackdrop
             opacity: stage.hideFluidBackdrop ? 0.0 : 1.0
             visible: opacity > 0.01
@@ -802,6 +804,30 @@ Item {
 
             Behavior on opacity {
                 NumberAnimation { duration: Motion.durationMedium; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
+            }
+        }
+
+        // osu!lazer-inspired Kiai Time climax lighting layer: single-draw-call GPU additive
+        // screen-edge rhythm curtains, sweeping concert beams, corner flares, and starlight fountains.
+        // Sits behind Beat Orb, lyrics, and all controls (0.00 ms idle cost outside Kiai Time).
+        KiaiLightsItem {
+            id: kiaiLights
+            anchors.fill: parent
+            active: overlay.visible && !overlay.cinemaMode && !Motion.reduceMotion
+            kiai: PlaybackController.kiaiActive
+            playing: PlaybackController.playing
+            stageMode: overlay.orbStageMode
+            accentColor: overlay.stageAccent
+            trackPositionMs: stage.smoothPosition * 1000.0
+            timingPoints: PlaybackController.beatTimingPoints
+            playbackRate: PlaybackController.speed
+            beatOffsetMs: AppSettings.beatVisualOffsetMs
+            beatIntensity: AppSettings.orbBeatIntensity
+            energy: Math.max(overlay.bassEnergy, (PlaybackController.meterLeftRms + PlaybackController.meterRightRms) * 0.5)
+
+            FrameAnimation {
+                running: kiaiLights.animating
+                onTriggered: kiaiLights.step(Math.min(50.0, Math.max(0.5, frameTime * 1000.0)))
             }
         }
 

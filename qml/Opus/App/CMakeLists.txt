@@ -91,6 +91,8 @@ qt_add_qml_module(opus_ui
         StoryboardBackdrop.cpp
         OrbVisualiserItem.h
         OrbVisualiserItem.cpp
+        KiaiLightsItem.h
+        KiaiLightsItem.cpp
         ChartNotesItem.h
         ChartNotesItem.cpp
     IMPORTS

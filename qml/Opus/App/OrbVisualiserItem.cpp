@@ -335,8 +335,15 @@ void OrbVisualiserItem::setKiai(bool kiai) {
     if (m_kiai == kiai) {
         return;
     }
+    const bool entering = kiai && !m_kiai;
     m_kiai = kiai;
+    if (entering && m_playing) {
+        m_kiaiIgnition = 1.0f;
+        m_beatBurst = std::max(m_beatBurst, 1.15f);
+        m_streakBoost = std::min(5.2f, m_streakBoost + 3.4f);
+    }
     emit kiaiChanged();
+    update();
 }
 
 void OrbVisualiserItem::pulseParticles(double strength) {
@@ -353,6 +360,8 @@ void OrbVisualiserItem::reset() {
     m_peakVelocity.fill(0.0f);
     m_beatBurst = 0.0f;
     m_transientFlux = 0.0f;
+    m_kiaiMix = 0.0f;
+    m_kiaiIgnition = 0.0f;
     m_streakBoost = 0.0f;
     m_ringRotation = 0.0f;
     m_innerArcAngle = 0.0f;
@@ -392,6 +401,17 @@ void OrbVisualiserItem::step(double dtMs) {
     } else {
         m_spectralFloor += (0.12f - m_spectralFloor) * (1.0f - std::exp(-dtSec * 3.0f));
         m_prevDrumEnergy *= std::exp(-dtSec * 8.0f);
+    }
+
+    // Smooth Kiai envelope & ignition flash decay
+    const float kiaiTarget = (m_kiai && m_playing) ? 1.0f : 0.0f;
+    m_kiaiMix += (kiaiTarget - m_kiaiMix) * (1.0f - std::exp(-dtSec * (kiaiTarget > m_kiaiMix ? 8.5f : 3.2f)));
+    if (m_kiaiMix < 0.002f && kiaiTarget == 0.0f) {
+        m_kiaiMix = 0.0f;
+    }
+    m_kiaiIgnition *= std::exp(-dtSec * 3.8f);
+    if (m_kiaiIgnition < 0.002f) {
+        m_kiaiIgnition = 0.0f;
     }
 
     // Crisp exponential decay for beat burst and transient flux.
@@ -556,6 +576,7 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     }
 
     const bool drawRipple = m_rippleProgress >= 0.0 && m_rippleProgress < 1.0 && m_rippleIntensity > 0.005;
+    const bool drawKiaiEchoRipple = drawRipple && (m_kiaiMix > 0.05f || m_kiaiIgnition > 0.05f);
     const int streakCount = m_particlesEnabled ? (m_stageMode ? kStreakCount : 16) : 0;
 
     // Single-draw-call geometry budget ("Nova Core" 5 layers):
@@ -563,14 +584,15 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     // - Layer 2: Dual counter-rotating precision orbital arcs (inner 3x24 + outer 2x28 quads)
     // - Layer 3: 64 high-contrast sculpted bars (wide soft glow 6 + crisp dual-tone capsule 9 = 15 verts/bar)
     // - Layer 4: 64 floating detached peak-hold diamond caps (6 verts/bar)
-    // - Layer 5: On-beat shockwave ring (kRippleSegments * 12) + kinetic radial shards (streakCount * 6)
+    // - Layer 5: On-beat shockwave ring (+ twin Kiai harmonic echo) + kinetic radial shards
     const int barCount = m_barCount;
     const int auraVerts = kAuraSegments * kAuraRings * 6;
     const int arcVerts =
         m_arcsEnabled ? ((kInnerArcCount * kInnerArcSegs + kOuterArcCount * kOuterArcSegs) * 6) : 0;
     const int barVerts = barCount * (6 + 9);
     const int peakVerts = m_peaksEnabled ? (barCount * 6) : 0;
-    const int rippleVerts = drawRipple ? (kRippleSegments * 2 * 6) : 0;
+    const int rippleVerts = (drawRipple ? (kRippleSegments * 2 * 6) : 0) +
+                            (drawKiaiEchoRipple ? (kRippleSegments * 2 * 6) : 0);
     const int streakVerts = streakCount * 6;
     const int totalVerts = auraVerts + arcVerts + barVerts + peakVerts + rippleVerts + streakVerts;
 
@@ -578,7 +600,7 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     // Monotonically grow GPU vertex buffer capacity and pad unused slots with degenerate zero-area
     // vertices so beat shockwaves never trigger twice-per-beat GPU buffer reallocations.
     if (geom->vertexCount() < totalVerts) {
-        const int cap = std::max(totalVerts, totalVerts + kRippleSegments * 12);
+        const int cap = std::max(totalVerts, totalVerts + kRippleSegments * 24);
         geom->allocate(cap);
     }
     const int geomCap = geom->vertexCount();
@@ -617,15 +639,26 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     const float rms = static_cast<float>(m_rmsLevel);
     const float visAlpha = static_cast<float>(std::clamp(m_intensityAlpha, 0.40, 1.0));
     const float burst = std::clamp(m_beatBurst, 0.0f, 1.25f);
+    const float kiaiMix = m_kiaiMix;
+    const float kiaiIgn = m_kiaiIgnition;
+    // Warm Kiai champagne-gold tint blended gently into aura/arcs/echo ring during Kiai Time
+    const float kiaiGoldR = 1.0f * 0.72f + tipR * 0.28f;
+    const float kiaiGoldG = 0.88f * 0.72f + tipG * 0.28f;
+    const float kiaiGoldB = 0.60f * 0.72f + tipB * 0.28f;
     int vIdx = 0;
 
     // -------------------------------------------------------------------------
-    // Layer 1: Tight, Energetic Neon Beat Aura (breathes sharply with beat burst)
+    // Layer 1: Tight, Energetic Neon Beat Aura (breathes sharply with beat & Kiai ignition)
     // -------------------------------------------------------------------------
     {
         const float auraPeak = (m_stageMode ? 0.34f : 0.27f) *
-                               (0.42f + burst * 0.72f + glow * 0.45f + rms * 0.25f + (m_kiai ? 0.30f : 0.0f));
-        const float auraSpread = innerR * (m_stageMode ? 0.65f : 0.44f) * (1.0f + burst * 0.18f);
+                               (0.42f + burst * 0.72f + glow * 0.45f + rms * 0.25f + kiaiMix * 0.44f +
+                                kiaiIgn * 0.55f);
+        const float auraSpread =
+            innerR * (m_stageMode ? 0.65f : 0.44f) * (1.0f + burst * 0.18f + kiaiMix * 0.18f + kiaiIgn * 0.22f);
+        const float auraR = primaryR * (1.0f - kiaiMix * 0.22f) + kiaiGoldR * (kiaiMix * 0.22f);
+        const float auraG = primaryG * (1.0f - kiaiMix * 0.22f) + kiaiGoldG * (kiaiMix * 0.22f);
+        const float auraB = primaryB * (1.0f - kiaiMix * 0.22f) + kiaiGoldB * (kiaiMix * 0.22f);
         const float rStart = innerR * 0.96f;
 
         std::array<float, kAuraRings + 1> ringR{};
@@ -651,13 +684,13 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
                 const float ii = ringI[static_cast<std::size_t>(r)];
                 const float io = ringI[static_cast<std::size_t>(r + 1)];
 
-                setAdditive(verts[vIdx++], cx + c0 * ri, cy + s0 * ri, primaryR, primaryG, primaryB, ii);
-                setAdditive(verts[vIdx++], cx + c1 * ri, cy + s1 * ri, primaryR, primaryG, primaryB, ii);
-                setAdditive(verts[vIdx++], cx + c0 * ro, cy + s0 * ro, primaryR, primaryG, primaryB, io);
+                setAdditive(verts[vIdx++], cx + c0 * ri, cy + s0 * ri, auraR, auraG, auraB, ii);
+                setAdditive(verts[vIdx++], cx + c1 * ri, cy + s1 * ri, auraR, auraG, auraB, ii);
+                setAdditive(verts[vIdx++], cx + c0 * ro, cy + s0 * ro, auraR, auraG, auraB, io);
 
-                setAdditive(verts[vIdx++], cx + c1 * ri, cy + s1 * ri, primaryR, primaryG, primaryB, ii);
-                setAdditive(verts[vIdx++], cx + c1 * ro, cy + s1 * ro, primaryR, primaryG, primaryB, io);
-                setAdditive(verts[vIdx++], cx + c0 * ro, cy + s0 * ro, primaryR, primaryG, primaryB, io);
+                setAdditive(verts[vIdx++], cx + c1 * ri, cy + s1 * ri, auraR, auraG, auraB, ii);
+                setAdditive(verts[vIdx++], cx + c1 * ro, cy + s1 * ro, auraR, auraG, auraB, io);
+                setAdditive(verts[vIdx++], cx + c0 * ro, cy + s0 * ro, auraR, auraG, auraB, io);
             }
         }
     }
@@ -840,6 +873,50 @@ QSGNode* OrbVisualiserItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
             setAdditive(verts[vIdx++], cx + c1 * rCrest, cy + s1 * rCrest, tipR, tipG, tipB, crestI);
             setAdditive(verts[vIdx++], cx + c1 * rOut, cy + s1 * rOut, tipR, tipG, tipB, 0.0f);
             setAdditive(verts[vIdx++], cx + c0 * rOut, cy + s0 * rOut, tipR, tipG, tipB, 0.0f);
+        }
+
+        // Twin golden-white Kiai harmonic echo ring trailing crisply behind the main shockwave
+        if (drawKiaiEchoRipple) {
+            const float u2 = std::clamp((u - 0.08f) / 0.92f, 0.0f, 1.0f);
+            const float eq2 = 1.0f - std::pow(1.0f - u2, 3.2f);
+            const float rCrest2 = innerR + eq2 * (maxTravel * 1.18f);
+            const float bandHW2 = (m_stageMode ? 3.2f : 2.2f) * (0.85f + 0.30f * eq2);
+            const float rIn2 = std::max(innerR * 0.98f, rCrest2 - bandHW2 * 1.35f);
+            const float rOut2 = rCrest2 + bandHW2 * 0.85f;
+            const float kiaiGate = std::min(1.0f, kiaiMix + kiaiIgn * 0.85f);
+            const float crestI2 =
+                (u > 0.08f) ? (static_cast<float>(m_rippleIntensity) * std::pow(1.0f - eq2, 1.30f) * 0.48f * kiaiGate)
+                            : 0.0f;
+            for (int s = 0; s < kRippleSegments; ++s) {
+                const float a0 = static_cast<float>(s) * rStep;
+                const float a1 = static_cast<float>(s + 1) * rStep;
+                const float c0 = std::cos(a0);
+                const float s0 = std::sin(a0);
+                const float c1 = std::cos(a1);
+                const float s1 = std::sin(a1);
+
+                setAdditive(verts[vIdx++], cx + c0 * rIn2, cy + s0 * rIn2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c1 * rIn2, cy + s1 * rIn2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                            crestI2);
+
+                setAdditive(verts[vIdx++], cx + c1 * rIn2, cy + s1 * rIn2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                            crestI2);
+                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                            crestI2);
+
+                setAdditive(verts[vIdx++], cx + c0 * rCrest2, cy + s0 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                            crestI2);
+                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                            crestI2);
+                setAdditive(verts[vIdx++], cx + c0 * rOut2, cy + s0 * rOut2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
+
+                setAdditive(verts[vIdx++], cx + c1 * rCrest2, cy + s1 * rCrest2, kiaiGoldR, kiaiGoldG, kiaiGoldB,
+                            crestI2);
+                setAdditive(verts[vIdx++], cx + c1 * rOut2, cy + s1 * rOut2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
+                setAdditive(verts[vIdx++], cx + c0 * rOut2, cy + s0 * rOut2, kiaiGoldR, kiaiGoldG, kiaiGoldB, 0.0f);
+            }
         }
     }
 

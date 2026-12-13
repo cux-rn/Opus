@@ -184,6 +184,8 @@ private:
     float m_prevDrumEnergy = 0.0f;
     float m_transientFlux = 0.0f;
     float m_beatBurst = 0.0f;
+    float m_kiaiMix = 0.0f;
+    float m_kiaiIgnition = 0.0f;
 
     // Up to 96 high-contrast spectrum bars + floating gravity peak-hold caps
     std::array<float, kMaxBarCount> m_barLevels{};

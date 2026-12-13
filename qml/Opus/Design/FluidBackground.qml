@@ -15,8 +15,11 @@ Item {
     property color accentColor: Theme.darkPalette.accentFill
     /// Real-time low-frequency audio energy [0..1] for subtle bass-reactive ambient breathing.
     property real audioEnergy: 0.0
+    /// True while playing inside an osu! Kiai Time climax section (gently warms backdrop vibrancy).
+    property bool kiaiActive: false
     readonly property real effectiveEnergy: (!active || Motion.reduceMotion)
         ? 0.0 : Math.max(0.0, Math.min(1.0, audioEnergy))
+    readonly property real effectiveKiai: (!active || Motion.reduceMotion || !kiaiActive) ? 0.0 : 1.0
     property bool activeIsA: true
     property bool hasArt: false
     property real driftSeconds: 0
@@ -258,20 +261,29 @@ Item {
         blurEnabled: true
         blur: 1.0
         blurMax: 48
-        saturation: 0.25
-        brightness: -0.18
+        saturation: 0.25 + 0.18 * bg.effectiveKiai
+        brightness: -0.18 + 0.05 * bg.effectiveKiai
+
+        Behavior on saturation {
+            enabled: !Motion.reduceMotion
+            NumberAnimation { duration: 360; easing.type: Easing.OutCubic }
+        }
+        Behavior on brightness {
+            enabled: !Motion.reduceMotion
+            NumberAnimation { duration: 360; easing.type: Easing.OutCubic }
+        }
 
         Behavior on opacity {
             NumberAnimation { duration: Motion.durationColor; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.easeStandard }
         }
     }
 
-    // Subtle bass-reactive ambient bloom (soft full-bleed wash without hard circular edges)
+    // Subtle bass-reactive & Kiai ambient bloom (soft full-bleed wash without hard circular edges)
     Rectangle {
         anchors.fill: parent
         color: bg.accentColor
-        opacity: 0.10 * bg.effectiveEnergy
-        visible: bg.effectiveEnergy > 0.01
+        opacity: 0.10 * bg.effectiveEnergy + 0.055 * bg.effectiveKiai
+        visible: opacity > 0.005
 
         Behavior on opacity {
             enabled: !Motion.reduceMotion
