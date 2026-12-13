@@ -6252,6 +6252,86 @@ Item {
                     }
                 }
             }
+
+            // About: version, and the "Appropriate Legal Notices" an interactive GPL program shows
+            // (GPL-3.0 §5(d)): copyright, no warranty, the license and where the source is.
+            Column {
+                id: aboutSection
+
+                readonly property string sourceUrl: "https://github.com/cux-rn/Opus"
+
+                width: parent.width
+                spacing: Theme.spacing.s12
+
+                Label {
+                    text: qsTr("About")
+                    textStyle: Theme.typography.title2
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: aboutColumn.implicitHeight + 2 * Theme.spacing.s16
+                    radius: Theme.radius.r12
+                    color: Theme.color.surfaceSunken
+
+                    Column {
+                        id: aboutColumn
+                        x: Theme.spacing.s16
+                        y: Theme.spacing.s16
+                        width: parent.width - 2 * Theme.spacing.s16
+                        spacing: Theme.spacing.s8
+
+                        Label {
+                            width: parent.width
+                            text: qsTr("Opus %1").arg(Qt.application.version)
+                            textStyle: Theme.typography.headline
+                        }
+                        Label {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: qsTr("Copyright © 2026 the Opus contributors. Opus is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY.")
+                            textStyle: Theme.typography.callout
+                            color: Theme.color.labelSecondary
+                        }
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spacing.s8
+
+                            Button {
+                                variant: "secondary"
+                                text: qsTr("Source Code")
+                                onClicked: Qt.openUrlExternally(aboutSection.sourceUrl)
+                            }
+                            Button {
+                                variant: "secondary"
+                                text: qsTr("License")
+                                onClicked: Qt.openUrlExternally(AppSettings.bundledDocumentUrl(
+                                    "LICENSE.txt", aboutSection.sourceUrl + "/blob/main/LICENSE"))
+                            }
+                            Button {
+                                variant: "secondary"
+                                text: qsTr("Third-Party Licenses")
+                                onClicked: Qt.openUrlExternally(AppSettings.bundledDocumentUrl(
+                                    "THIRD_PARTY_NOTICES.txt", aboutSection.sourceUrl + "/blob/main/THIRD_PARTY_NOTICES.md"))
+                            }
+                            Button {
+                                variant: "secondary"
+                                text: qsTr("Open Logs Folder")
+                                onClicked: Qt.openUrlExternally(AppSettings.logFolderUrl())
+                            }
+                        }
+                        Label {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: qsTr("When reporting a problem, attach opus.log from the logs folder (and the .dmp file if Opus crashed).")
+                            textStyle: Theme.typography.caption
+                            color: Theme.color.labelTertiary
+                        }
+                    }
+                }
+            }
         }
     }
 

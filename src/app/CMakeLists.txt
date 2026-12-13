@@ -13,10 +13,13 @@ qt_add_executable(Opus WIN32
     GlobalHotkeyBinder.cpp
     TrayBinder.h
     TrayBinder.cpp
+    Diagnostics.h
+    Diagnostics.cpp
     platform/ProcessTime.h
     platform/WindowChrome.h
     platform/MediaControls.h
-    platform/SystemTray.h)
+    platform/SystemTray.h
+    platform/CrashDumps.h)
 
 if(WIN32)
     target_sources(Opus PRIVATE
@@ -24,9 +27,11 @@ if(WIN32)
         platform/win/WindowChrome.cpp
         platform/win/MediaControls.cpp
         platform/win/SystemTray.cpp
+        platform/win/CrashDumps.cpp
         ${CMAKE_SOURCE_DIR}/resources/brand/opus.rc)
-    # windowsapp: C++/WinRT activation (SMTC); shlwapi/shcore: memory streams for the cover; shell32: tray icon.
-    target_link_libraries(Opus PRIVATE dwmapi windowsapp shlwapi shcore shell32)
+    # windowsapp: C++/WinRT activation (SMTC); shlwapi/shcore: memory streams for the cover; shell32: tray icon;
+    # dbghelp: crash minidumps.
+    target_link_libraries(Opus PRIVATE dwmapi windowsapp shlwapi shcore shell32 dbghelp)
 endif()
 
 target_compile_definitions(Opus PRIVATE OPUS_VERSION="${PROJECT_VERSION}")

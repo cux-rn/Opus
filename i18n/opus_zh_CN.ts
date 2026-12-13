@@ -4682,6 +4682,38 @@ Title - Artist
         <translation>导入 .ini…</translation>
     </message>
     <message>
+        <source>About</source>
+        <translation>关于</translation>
+    </message>
+    <message>
+        <source>Opus %1</source>
+        <translation>Opus %1</translation>
+    </message>
+    <message>
+        <source>Copyright © 2026 the Opus contributors. Opus is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY.</source>
+        <translation>Copyright © 2026 Opus 贡献者。Opus 是自由软件：你可以依据 GNU 通用公共许可证第 3 版或（由你选择）任何更新的版本重新发布和修改它。本程序不提供任何担保。</translation>
+    </message>
+    <message>
+        <source>Source Code</source>
+        <translation>源代码</translation>
+    </message>
+    <message>
+        <source>License</source>
+        <translation>许可证</translation>
+    </message>
+    <message>
+        <source>Third-Party Licenses</source>
+        <translation>第三方许可证</translation>
+    </message>
+    <message>
+        <source>Open Logs Folder</source>
+        <translation>打开日志文件夹</translation>
+    </message>
+    <message>
+        <source>When reporting a problem, attach opus.log from the logs folder (and the .dmp file if Opus crashed).</source>
+        <translation>报告问题时，请附上日志文件夹里的 opus.log（如果 Opus 崩溃了，再附上 .dmp 文件）。</translation>
+    </message>
+    <message>
         <source>Settings snapshot exported successfully.</source>
         <translation>配置快照已成功导出。</translation>
     </message>

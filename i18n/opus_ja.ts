@@ -4714,6 +4714,38 @@ Title - Artist
         <translation>.ini を読み込む…</translation>
     </message>
     <message>
+        <source>About</source>
+        <translation>このアプリについて</translation>
+    </message>
+    <message>
+        <source>Opus %1</source>
+        <translation>Opus %1</translation>
+    </message>
+    <message>
+        <source>Copyright © 2026 the Opus contributors. Opus is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY.</source>
+        <translation>Copyright © 2026 Opus の貢献者。Opus はフリーソフトウェアです。GNU 一般公衆利用許諾書のバージョン 3、または（任意で）それ以降のバージョンの条件のもとで再頒布・改変できます。本ソフトウェアは無保証です。</translation>
+    </message>
+    <message>
+        <source>Source Code</source>
+        <translation>ソースコード</translation>
+    </message>
+    <message>
+        <source>License</source>
+        <translation>ライセンス</translation>
+    </message>
+    <message>
+        <source>Third-Party Licenses</source>
+        <translation>サードパーティのライセンス</translation>
+    </message>
+    <message>
+        <source>Open Logs Folder</source>
+        <translation>ログフォルダーを開く</translation>
+    </message>
+    <message>
+        <source>When reporting a problem, attach opus.log from the logs folder (and the .dmp file if Opus crashed).</source>
+        <translation>問題を報告するときは、ログフォルダーの opus.log を添付してください（Opus がクラッシュした場合は .dmp ファイルも）。</translation>
+    </message>
+    <message>
         <source>Settings snapshot exported successfully.</source>
         <translation>設定スナップショットを書き出しました。</translation>
     </message>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AppSettings.h"
 #include "CoverImageProvider.h"
+#include "Diagnostics.h"
 #include "GamepadController.h"
 #include "GlobalHotkeyBinder.h"
 #include "LanguageManager.h"
@@ -14,14 +15,18 @@
 #include "TrayBinder.h"
 #include "UserLibrary.h"
 #include "WindowChromeBinder.h"
+#include "platform/CrashDumps.h"
 #include "platform/ProcessTime.h"
 
 #include <QtCore/QCommandLineParser>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QSysInfo>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
 #include <QtGui/QFontDatabase>
 #include <QtGui/QGuiApplication>
 #include <QtNetwork/QLocalServer>
@@ -75,22 +80,70 @@ void bringWindowToForeground(QQuickWindow* window) {
 #endif
 }
 
-bool notifyRunningInstance() {
+/// The files and folders named on the command line ("Open with Opus", drag onto the icon), as
+/// absolute paths; arguments that do not exist are dropped.
+QStringList filesFromArguments(const QStringList& arguments) {
+    QStringList files;
+    for (const QString& argument : arguments) {
+        if (const QFileInfo info(argument); info.exists()) {
+            files.append(info.absoluteFilePath());
+        }
+    }
+    return files;
+}
+
+/// Single-instance message: "ACTIVATE", then one "OPEN\t<path>" line per file to play.
+QStringList filesFromMessage(const QByteArray& message) {
+    QStringList files;
+    for (const QByteArray& line : message.split('\n')) {
+        if (line.startsWith("OPEN\t")) {
+            files.append(QString::fromUtf8(line.mid(5)));
+        }
+    }
+    return files;
+}
+
+/// Plays `files` (audio files and folders) as a new queue, like a drop onto the window.
+void playOpenedFiles(QQmlApplicationEngine& engine, const QStringList& files) {
+    if (files.isEmpty()) {
+        return;
+    }
+    qInfo("Opening %lld file(s) from the command line", static_cast<long long>(files.size()));
+    auto* playback =
+        engine.singletonInstance<opus::ui::PlaybackController*>("Opus.App", "PlaybackController");
+    if (playback == nullptr) {
+        return;
+    }
+    QList<QUrl> urls;
+    for (const QString& file : files) {
+        urls.append(QUrl::fromLocalFile(file));
+    }
+    (void)playback->playDroppedUrls(
+        urls, engine.singletonInstance<opus::ui::LibraryModel*>("Opus.App", "LibraryModel"), false);
+}
+
+/// Asks the running instance to come to the front and to play `files`, if any. `attempts` > 1
+/// retries every ~80 ms, for an instance that holds the mutex but may still be starting its server.
+bool notifyRunningInstance(const QStringList& files, int attempts) {
     QLocalSocket sock;
-    for (int attempt = 0; attempt < 4; ++attempt) {
+    for (int attempt = 0; attempt < attempts; ++attempt) {
         sock.connectToServer(kSingleInstanceServerName, QIODevice::WriteOnly);
         if (sock.waitForConnected(250)) {
 #ifdef _WIN32
             // Grant the existing Opus process permission to bring itself to the foreground.
             AllowSetForegroundWindow(ASFW_ANY);
 #endif
-            sock.write("ACTIVATE\n");
+            QByteArray message("ACTIVATE\n");
+            for (const QString& file : files) {
+                message += "OPEN\t" + file.toUtf8() + '\n';
+            }
+            sock.write(message);
             sock.flush();
             sock.waitForBytesWritten(300);
             sock.disconnectFromServer();
             return true;
         }
-        if (attempt < 3) {
+        if (attempt + 1 < attempts) {
             QThread::msleep(80);
         }
     }
@@ -115,6 +168,8 @@ int main(int argc, char* argv[]) {
     // No organization name: data lives directly in %APPDATA%\Opus and %LOCALAPPDATA%\Opus (ARCHITECTURE §6).
     QGuiApplication::setApplicationName(QStringLiteral("Opus"));
     QGuiApplication::setApplicationVersion(QStringLiteral(OPUS_VERSION));
+    // For bug reports: a minidump in %LOCALAPPDATA%/Opus/logs if Opus crashes (opus.log: below).
+    opus::app::platform::installCrashDumps(opus::ui::AppSettings::logDirectory());
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Opus music player"));
@@ -151,8 +206,11 @@ int main(int argc, char* argv[]) {
         QStringLiteral("Run Opus as a headless playback core with the HTTP remote/library/room server."));
     parser.addOptions({langOption, themeOption, galleryOption, settingsOption, captureOption,
                        captureDelayOption, reportOption, qmlOption, silentOption, headlessOption});
+    parser.addPositionalArgument(QStringLiteral("files"), QStringLiteral("Audio files or folders to play."),
+                                 QStringLiteral("[files...]"));
     parser.process(app);
     opus::ui::PlaybackController::setSilentOutput(parser.isSet(silentOption));
+    const QStringList openedFiles = filesFromArguments(parser.positionalArguments());
 
     if (parser.isSet(headlessOption)) {
         (void)opus::ui::AppSettings::initStartup({}, {});
@@ -197,17 +255,25 @@ int main(int argc, char* argv[]) {
         }
 #endif
         if (alreadyRunning) {
-            (void)notifyRunningInstance();
+            (void)notifyRunningInstance(openedFiles, 4);
             return 0;
         }
         // Fallback probe in case a previous instance created the IPC socket without holding our mutex.
-        if (notifyRunningInstance()) {
+        // One attempt: with no server it fails at once, and retrying (with its 80 ms sleeps) cost
+        // every normal start ~0.24 s.
+        if (notifyRunningInstance(openedFiles, 1)) {
             return 0;
         }
         QLocalServer::removeServer(kSingleInstanceServerName);
         singleInstanceServer = std::make_unique<QLocalServer>();
         singleInstanceServer->setSocketOptions(QLocalServer::UserAccessOption);
         (void)singleInstanceServer->listen(kSingleInstanceServerName);
+
+        // %LOCALAPPDATA%/Opus/logs/opus.log, for bug reports. Only the one running instance writes
+        // it (a second launch must not rotate the file under it), and developer runs (--capture,
+        // --qml, --gallery) leave the user's log alone.
+        opus::app::installLogFile(opus::ui::AppSettings::logDirectory());
+        qInfo("Opus %s (Qt %s, %s)", OPUS_VERSION, qVersion(), qPrintable(QSysInfo::prettyProductName()));
     }
 
     loadBundledFonts();
@@ -246,13 +312,22 @@ int main(int argc, char* argv[]) {
 
     if (singleInstanceServer) {
         QObject::connect(singleInstanceServer.get(), &QLocalServer::newConnection, window,
-                         [server = singleInstanceServer.get(), window] {
+                         [server = singleInstanceServer.get(), window, &engine] {
                              while (QLocalSocket* client = server->nextPendingConnection()) {
-                                 client->readAll();
-                                 client->disconnectFromServer();
-                                 client->deleteLater();
+                                 // The sender writes its whole message and then disconnects: read
+                                 // it once the connection has closed, not as soon as it opens.
+                                 const auto handle = [client, window, &engine] {
+                                     const QStringList files = filesFromMessage(client->readAll());
+                                     client->deleteLater();
+                                     bringWindowToForeground(window);
+                                     playOpenedFiles(engine, files);
+                                 };
+                                 if (client->state() == QLocalSocket::UnconnectedState) {
+                                     handle();
+                                 } else {
+                                     QObject::connect(client, &QLocalSocket::disconnected, window, handle);
+                                 }
                              }
-                             bringWindowToForeground(window);
                          });
     }
 
@@ -283,10 +358,13 @@ int main(int argc, char* argv[]) {
         if (libraryModel != nullptr) {
             QObject::connect(
                 window, &QQuickWindow::frameSwapped, window,
-                [window, libraryModel] {
-                    QTimer::singleShot(0, window, [libraryModel] {
+                [window, libraryModel, &engine, openedFiles] {
+                    QTimer::singleShot(0, window, [libraryModel, &engine, openedFiles] {
                         opus::ui::PluginManager::preloadEnabledContainerPlugins();
                         libraryModel->notifyFirstFrameRendered();
+                        // Files from "Open with Opus": played after the first frame, so opening
+                        // one costs no startup time (container plugins are loaded just above).
+                        playOpenedFiles(engine, openedFiles);
                     });
                 },
                 Qt::SingleShotConnection);

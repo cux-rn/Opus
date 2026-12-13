@@ -3052,6 +3052,15 @@ void AppSettings::copyToClipboard(const QString& text) const {
     }
 }
 
+QUrl AppSettings::bundledDocumentUrl(const QString& fileName, const QUrl& fallback) const {
+    const QString path = QDir(QCoreApplication::applicationDirPath()).filePath(fileName);
+    return QFileInfo::exists(path) ? QUrl::fromLocalFile(path) : fallback;
+}
+
+QString AppSettings::logDirectory() {
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/logs");
+}
+
 void AppSettings::setWindowClickThrough(QObject* window, bool enabled) {
 #ifdef _WIN32
     auto* qwin = qobject_cast<QWindow*>(window);

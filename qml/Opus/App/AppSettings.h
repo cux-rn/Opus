@@ -470,6 +470,12 @@ public:
     Q_INVOKABLE bool importSettingsIni(const QUrl& fileUrl);
     /// Copies plain text to the system clipboard.
     Q_INVOKABLE void copyToClipboard(const QString& text) const;
+    /// A document that ships next to Opus.exe (e.g. "LICENSE.txt"), or `fallback` when it is not
+    /// there (development builds).
+    Q_INVOKABLE QUrl bundledDocumentUrl(const QString& fileName, const QUrl& fallback) const;
+    /// Where the log file and crash dumps go: %LOCALAPPDATA%/Opus/logs.
+    [[nodiscard]] static QString logDirectory();
+    Q_INVOKABLE QUrl logFolderUrl() const { return QUrl::fromLocalFile(logDirectory()); }
     /// Enables or disables OS-level mouse click-through (Win32 WS_EX_TRANSPARENT) on `window`.
     Q_INVOKABLE void setWindowClickThrough(QObject* window, bool enabled);
     /// Attaches a render-thread frame pacer to a QQuickWindow so `targetFps` caps GPU/display FPS live.
